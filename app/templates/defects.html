@@ -91,6 +91,25 @@
     /* комментарий контролёра при регистрации и выявления в карточке */
     .reg-comment{margin:.5rem 0 0}
     .reg-comment textarea{width:100%;min-height:52px;resize:vertical}
+    /* фиксация: модель + строки «точка + код» (несколько точек за раз) */
+    .reg-model{margin:0 0 .6rem;max-width:340px}
+    .reg-model select{width:100%}
+    .rp-head,.rp-fields{display:grid;grid-template-columns:minmax(96px,170px) minmax(0,1fr) 44px;gap:.5rem;max-width:640px}
+    .rp-head .lbl{margin:0}
+    .rp-list{display:flex;flex-direction:column;gap:.45rem}
+    .rp-fields{align-items:center}
+    .rp-fields input,.rp-fields select{width:100%;min-width:0}
+    .rp-del{min-height:44px;min-width:44px;border:1px solid var(--border);background:none;border-radius:var(--r-sm);color:var(--muted);cursor:pointer;font-size:16px}
+    .rp-del:hover{color:var(--danger);border-color:var(--danger)}
+    .rp-del[hidden]{display:block;visibility:hidden}
+    .rp-info{font-size:12px;color:var(--muted);margin:.15rem 0 0;line-height:1.35;max-width:640px}
+    .rp-info:empty{display:none}
+    .rp-info.warn{color:var(--warn)}
+    .rp-info.bad{color:var(--danger);font-weight:600}
+    .rp-row.bad .rp-spot{border-color:var(--danger);box-shadow:0 0 0 1px var(--danger)}
+    .rp-tools{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;margin-top:.5rem}
+    .reg-submit{margin-top:.75rem;max-width:640px}
+    #regAlert{white-space:pre-line}
     .occ-list{margin:.25rem 0 .4rem}
     .occ-list ul{margin:.15rem 0 0 1.1rem;padding:0;font-size:13px}
     .occ-list li{margin:.1rem 0}
@@ -120,6 +139,11 @@
     .tg-banner.on{background:color-mix(in srgb,var(--success,#3fb950) 12%,transparent)}
     #regCard{margin-bottom:1rem}
     .tg-banner[hidden]{display:none}
+    .tg-linkbox{border:1px dashed var(--accent);border-radius:var(--r-sm);padding:.55rem .85rem;margin:-.5rem 0 1rem;font-size:13px}
+    .tg-linkbox[hidden]{display:none}
+    .tg-linkrow{display:flex;gap:.5rem;margin-top:.4rem}
+    .tg-linkrow input{flex:1;min-width:0;font-size:16px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:inherit}
+    @media (max-width:640px){ .tg-linkbox{margin:.5rem}  .tg-linkrow .btn{min-height:44px} .tg-linkrow input{min-height:44px} }
     .tg-banner span{min-width:0}
     /* уведомление о результате действия и загрузка карточки — на всех экранах */
     .toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:500;max-width:min(92vw,520px);width:max-content;
@@ -313,28 +337,30 @@
 
   <!-- ── Telegram-уведомления (баннер подключения; скрыт, если бот не настроен) ── -->
   <div id="tgBanner" class="tg-banner" hidden></div>
+  <div id="tgLinkBox" class="tg-linkbox" hidden>
+    <span class="muted">Ссылка на бота — скопируйте и откройте там, где установлен Telegram, затем нажмите Start:</span>
+    <div class="tg-linkrow">
+      <input id="tgLinkInput" readonly aria-label="Ссылка на бота Telegram">
+      <button class="btn btn-primary btn-sm" id="tgLinkCopy" type="button">Копировать</button>
+    </div>
+  </div>
 
   <!-- ── РЕГИСТРАЦИЯ (только ОТК/WeldTeam). На телефоне — окно, открывается кнопкой «＋» ── -->
   <div class="card" id="regCard" hidden>
     <div class="fs-head"><button type="button" class="fs-back" aria-label="Закрыть окно">←</button><div class="fs-title">Зафиксировать дефект</div></div>
     <div class="fs-body">
     <div class="card-title danger">Зафиксировать дефект УЗК</div>
-    <div class="g3-reg">
-      <div class="fgroup" style="margin:0">
-        <label class="lbl">Модель авто</label>
-        <select id="regModelSelect"><option value="">Выберите модель...</option></select>
-      </div>
-      <div class="fgroup" style="margin:0">
-        <label class="lbl">Номер точки</label>
-        <input type="text" id="regSpotInput" placeholder="Например: 16640">
-      </div>
-      <div class="fgroup" style="margin:0">
-        <label class="lbl">Код дефекта</label>
-        <select id="regCodeInput"><option value="">Выберите код...</option></select>
-      </div>
-      <div style="display:flex;align-items:flex-end">
-        <button class="btn btn-danger btn-full" id="regBtn">Зафиксировать</button>
-      </div>
+    <div class="fgroup reg-model">
+      <label class="lbl" for="regModelSelect">Модель авто</label>
+      <select id="regModelSelect"><option value="">Выберите модель...</option></select>
+    </div>
+    <!-- Несколько точек за раз: много дефектов на одной детали — каждая точка в своё поле,
+         каждая станет обычным отдельным дефектом. Код новой строки — как у первой. -->
+    <div class="rp-head" aria-hidden="true"><span class="lbl">Номер точки</span><span class="lbl">Код дефекта</span></div>
+    <div id="regPoints" class="rp-list"></div>
+    <div class="rp-tools">
+      <button type="button" class="btn btn-ghost btn-sm" id="regAddPoint">＋ Ещё точка</button>
+      <span class="text-sm text-muted">Много дефектов на детали — каждую точку в своё поле; фото и комментарий общие</span>
     </div>
     <div style="margin-top:.5rem;display:flex;align-items:center;gap:.6rem;flex-wrap:wrap">
       <label class="btn btn-ghost btn-sm">📷 Фото дефекта <span id="regPhotoStar" style="color:var(--danger)">*</span><input type="file" id="regPhoto" accept="image/*" multiple hidden></label>
@@ -345,6 +371,7 @@
       <textarea id="regComment" rows="2" maxlength="500" placeholder="Что увидели — попадёт в карточку дефекта"></textarea>
     </div>
     <div id="regAlert" class="hidden mt-alert"></div>
+    <div class="reg-submit"><button class="btn btn-danger btn-full" id="regBtn">Зафиксировать</button></div>
     <div style="margin-top:.5rem;text-align:right">
       <button class="btn btn-ghost btn-sm" id="toggleManualBtn" style="font-size:11px">Точка не найдена в БД? Ввести вручную →</button>
     </div>
@@ -601,20 +628,17 @@ window.addEventListener('hashchange', openFromHash);
 $('regFab').addEventListener('click', () => openSheet($('regCard'), {title: 'Зафиксировать дефект'}));
 
 // ── Telegram: баннер подключения ──
-// Телефон: над списком только приглашение подключиться, и его можно убрать — останется в окне фильтров.
-let tgDismissed = false;
-try { tgDismissed = localStorage.getItem('tgBannerDismissed') === '1'; } catch { /* нет хранилища: просто покажем снова */ }
-function tgDismiss(){
-  tgDismissed = true;
-  try { localStorage.setItem('tgBannerDismissed', '1'); } catch { /* запомним до перезагрузки страницы */ }
-  renderTgBanner(ME);
-}
+// Пока Telegram не подключён, приглашение висит над списком всегда (убрать его нельзя: без
+// уведомлений человек пропустит дефекты). Рядом — «Ссылка»: её можно скопировать и открыть на
+// другом устройстве, если кнопка «Подключить» не открыла Telegram. Подключён — на телефоне плашка
+// уходит в окно фильтров.
+try { localStorage.removeItem('tgBannerDismissed'); } catch { /* нет хранилища — нечего чистить */ }
 function renderTgBanner(me){
   const main = $('tgBanner'), mini = $('fTg');
   main.hidden = mini.hidden = true; main.innerHTML = mini.innerHTML = '';
+  $('tgLinkBox').hidden = true;
   if (!me.tg_available) return;                       // бот не настроен — баннер не показываем
-  const compact = isCompact();
-  const b = (compact && (me.tg_connected || tgDismissed)) ? mini : main;
+  const b = (isCompact() && me.tg_connected) ? mini : main;
   b.hidden = false;
   if (me.tg_connected){
     b.className = 'tg-banner on';
@@ -625,19 +649,43 @@ function renderTgBanner(me){
     b.className = 'tg-banner';
     b.innerHTML = '<span><span class="lng">🔔 Получайте уведомления о своих дефектах в Telegram</span><span class="sht">🔔 Уведомления в Telegram</span></span>' +
                   '<button class="btn btn-primary btn-sm" id="tgLinkBtn"><span class="lng">Подключить Telegram</span><span class="sht">Подключить</span></button>' +
-                  (compact && b === main ? '<button class="btn btn-ghost btn-sm" id="tgHideBtn" aria-label="Убрать приглашение Telegram" title="Убрать (останется в окне фильтров)">✕</button>' : '');
+                  '<button class="btn btn-ghost btn-sm" id="tgCopyBtn" title="Показать ссылку на бота — скопировать и открыть на другом устройстве">' +
+                  '<span class="lng">Копировать ссылку</span><span class="sht">Ссылка</span></button>';
     $('tgLinkBtn').onclick = tgLink;
-    if ($('tgHideBtn')) $('tgHideBtn').onclick = tgDismiss;
+    $('tgCopyBtn').onclick = tgShowLink;
   }
 }
-function tgLink(){
-  fetch('/api/tg/link', {method:'POST'}).then(r=>r.json()).then(res=>{
-    if (res.status === 'success' && res.link){
-      window.open(res.link, '_blank');            // откроется бот → Start → привязка
-      pollTgConnected();                          // подхватим подключение без перезагрузки
-    } else alert(res.message || 'Не удалось создать ссылку');
-  }).catch(() => toast('Нет связи с сервером — повторите'));
+function tgFetchLink(){
+  return fetch('/api/tg/link', {method:'POST'}).then(r => r.json()).then(res => {
+    if (res.status === 'success' && res.link) return res.link;
+    throw new Error(res.message || 'Не удалось создать ссылку');
+  });
 }
+function tgLink(){
+  // Окно открываем сразу по нажатию: открытое после ответа сервера телефон считает всплывающим
+  // и блокирует — кнопка «не нажималась». Не дали окно — переходим по ссылке в этой вкладке.
+  const w = window.open('', '_blank');
+  tgFetchLink().then(link => {
+    if (w && !w.closed){ w.location.href = link; pollTgConnected(); }   // бот → Start → привязка
+    else location.href = link;
+  }).catch(e => { if (w) w.close(); alert(e.message === 'Failed to fetch' ? 'Нет связи с сервером — повторите' : e.message); });
+}
+function tgShowLink(){
+  tgFetchLink().then(link => {
+    $('tgLinkInput').value = link;
+    $('tgLinkBox').hidden = false;
+    $('tgLinkInput').focus(); $('tgLinkInput').select();
+    pollTgConnected(40);                          // открыли на другом устройстве — подхватим подключение
+  }).catch(e => toast(e.message === 'Failed to fetch' ? 'Нет связи с сервером — повторите' : e.message));
+}
+$('tgLinkCopy').addEventListener('click', () => {
+  const inp = $('tgLinkInput');
+  const done = () => toast('Ссылка скопирована — откройте её там, где установлен Telegram');
+  // сайт цеха открыт по http — буфер обмена браузера там недоступен; тогда копируем через выделение
+  if (navigator.clipboard && window.isSecureContext){
+    navigator.clipboard.writeText(inp.value).then(done, () => { inp.select(); document.execCommand('copy') ? done() : toast('Выделите ссылку и скопируйте её вручную'); });
+  } else { inp.focus(); inp.select(); document.execCommand('copy') ? done() : toast('Выделите ссылку и скопируйте её вручную'); }
+});
 function tgUnlink(){
   if (!confirm('Отключить Telegram-уведомления?')) return;
   fetch('/api/tg/unlink', {method:'POST'}).then(r=>r.json()).then(()=>{ ME.tg_connected = false; renderTgBanner(ME); })
@@ -1431,9 +1479,122 @@ function flash(id, type, msg){
 // ── Регистрация (ОТК) ──
 function initRegistration(){
   fetch('/api/models').then(r=>r.json()).then(data => data.forEach(m => regModelSelect.add(new Option(m.display_name, m.UniqueID))));
+  let CODES = [];                                         // [{code, name}] — для строк «точка + код»
+  const regPoints = $('regPoints');
   fetch('/api/defect_codes').then(r=>r.json()).then(codes => {
-    [regCodeInput, manCodeInput].forEach(sel => codes.forEach(c => sel.add(new Option(`${c.code} — ${c.name}`, c.code))));
+    CODES = codes;
+    codes.forEach(c => manCodeInput.add(new Option(`${c.code} — ${c.name}`, c.code)));
+    regPoints.querySelectorAll('.rp-code').forEach(fillCodes);   // строка могла появиться раньше кодов
   });
+  // ── Строки «точка + код»: много дефектов на одной детали — каждая точка в своём поле.
+  // Код новой строки — как у первой (можно поменять); меняют код первой — за ним идут строки,
+  // где код не меняли руками. Под точкой — ган и станция по WB; точка на другом гане, чем
+  // первая с известным ганом, горит красным, и фиксация не отправляется (сервер проверит сам).
+  const rowsOf = () => [...regPoints.querySelectorAll('.rp-row')];
+  function fillCodes(sel){
+    const keep = sel.value || sel.dataset.want || '';
+    sel.length = 1;
+    CODES.forEach(c => sel.add(new Option(`${c.code} — ${c.name}`, c.code)));
+    sel.value = keep;
+  }
+  function addPointRow(focus){
+    const first = regPoints.querySelector('.rp-code');
+    const row = document.createElement('div');
+    row.className = 'rp-row';
+    row.innerHTML = `<div class="rp-fields">
+        <input type="text" class="rp-spot" inputmode="numeric" autocomplete="off" placeholder="Например: 16640" aria-label="Номер точки">
+        <select class="rp-code" aria-label="Код дефекта"><option value="">Код...</option></select>
+        <button type="button" class="rp-del" aria-label="Убрать точку" title="Убрать точку">✕</button>
+      </div><div class="rp-info" aria-live="polite"></div>`;
+    const spot = row.querySelector('.rp-spot'), sel = row.querySelector('.rp-code');
+    sel.dataset.want = first ? first.value : '';
+    fillCodes(sel);
+    spot.addEventListener('input', () => {             // прежняя подсказка — уже не про эту точку
+      clearTimeout(row._t);
+      row._seq = (row._seq || 0) + 1; row._chk = null; evalRows();
+      row._t = setTimeout(() => checkRow(row), 350);
+    });
+    spot.addEventListener('keydown', e => {             // Enter — к следующей точке (нет — новая строка)
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const rows = rowsOf(), next = rows[rows.indexOf(row) + 1];
+      if (next) next.querySelector('.rp-spot').focus(); else addPointRow(true);
+    });
+    sel.addEventListener('change', () => {
+      if (row !== rowsOf()[0]){ sel.dataset.own = '1'; return; }
+      rowsOf().slice(1).forEach(r => { const s = r.querySelector('.rp-code'); if (!s.dataset.own) s.value = sel.value; });
+    });
+    row.querySelector('.rp-del').addEventListener('click', () => {
+      if (rowsOf().length < 2) return;
+      const rows = rowsOf(), wasFirst = rows[0] === row;
+      row.remove();
+      if (wasFirst){ const s = rowsOf()[0].querySelector('.rp-code'); delete s.dataset.own; }
+      evalRows();
+    });
+    regPoints.appendChild(row);
+    evalRows();
+    if (focus) spot.focus();
+    return row;
+  }
+  function resetPoints(){
+    regPoints.innerHTML = '';
+    addPointRow(false);
+  }
+  async function checkRow(row){
+    const num = row.querySelector('.rp-spot').value.trim(), model = regModelSelect.value;
+    const seq = (row._seq || 0) + 1;
+    row._seq = seq;
+    row._chk = null;
+    if (!num || !model){ evalRows(); return; }
+    row._chk = {pending: true};
+    evalRows();
+    let res;
+    try {
+      res = await fetch(`/api/defects/spot_check?model_id=${encodeURIComponent(model)}&spot=${encodeURIComponent(num)}`).then(readJson);
+    } catch { res = {status: 'error'}; }
+    if (row._seq !== seq || !row.isConnected) return;   // ответ устарел: точку уже переписали
+    row._chk = res.status === 'success' ? res : null;
+    evalRows();
+  }
+  // Подсветка всех строк сразу: повтор точки в списке, другой ган, нет в базе. → есть ли блокирующие
+  function evalRows(){
+    const rows = rowsOf(), seen = new Map();
+    const ref = rows.find(r => r._chk && r._chk.gun_id != null);
+    let blocked = false, filled = 0;
+    rows.forEach((r, i) => {
+      const num = r.querySelector('.rp-spot').value.trim(), info = r.querySelector('.rp-info'), c = r._chk;
+      r.querySelector('.rp-del').hidden = rows.length < 2;
+      let text = '', cls = '';
+      const key = num.replace(/^0+(?=\d)/, '');
+      if (num) filled++;
+      if (num && seen.has(key)){ text = `⛔ Точка №${num} уже вписана выше — уберите повтор`; cls = 'bad'; }
+      else if (c && c.pending){ text = 'проверяем точку…'; }
+      else if (c && !c.found){ text = '⚠ Точки нет в базе — запишется вручную, уточнят при рассмотрении'; cls = 'warn'; }
+      else if (c && c.gun_id == null){ text = '⚠ Ган точки по Weld Balance не определён'; cls = 'warn'; }
+      else if (c && ref && c.gun_id !== ref._chk.gun_id){
+        const refNum = ref.querySelector('.rp-spot').value.trim();
+        text = `⛔ Другой ган: ${c.gun}, а у точки №${refNum} — ${ref._chk.gun}. Уберите точку или зафиксируйте отдельно`;
+        cls = 'bad';
+      }
+      else if (c){ text = [c.gun, c.station && `станция ${c.station}`].filter(Boolean).join(' · '); }
+      if (num) seen.set(key, i);
+      info.textContent = text;
+      info.className = 'rp-info' + (cls ? ' ' + cls : '');
+      r.classList.toggle('bad', cls === 'bad');
+      if (cls === 'bad') blocked = true;
+    });
+    const btn = $('regBtn');
+    if (!btn.disabled || btn.textContent !== 'Сохраняем…') btn.textContent = filled > 1 ? `Зафиксировать (${filled})` : 'Зафиксировать';
+    return blocked;
+  }
+  // Ответ сервера с «bad» (другой ган, повтор) — подсветить эти точки, даже если форма не успела проверить
+  function markBad(nums){
+    const set = new Set((nums || []).map(String));
+    rowsOf().forEach(r => { if (set.has(r.querySelector('.rp-spot').value.trim())) r.classList.add('bad'); });
+  }
+  regModelSelect.addEventListener('change', () => rowsOf().forEach(checkRow));
+  $('regAddPoint').addEventListener('click', () => addPointRow(true));
+  resetPoints();
   const reqPhoto = !!ME.require_defect_photo;             // обязательность фото — из /api/me
   const REG_HINT = reqPhoto ? 'фото обязательно (из WhatsApp) — сожмётся на устройстве' : 'фото (необязательно) — можно прикрепить';
   const MAN_HINT = reqPhoto ? 'фото обязательно' : 'фото (необязательно)';
@@ -1459,15 +1620,20 @@ function initRegistration(){
   }
   regPhoto.addEventListener('change', () => { regPhotoName.textContent = regPhoto.files.length ? `выбрано фото: ${regPhoto.files.length}` : REG_HINT; });
   $('regBtn').addEventListener('click', () => {
-    const a = $('regAlert'), model = regModelSelect.value, spot = regSpotInput.value.trim(), code = regCodeInput.value;
-    if (!model || !spot || !code){ showAlert(a, 'warn', 'Выберите модель, точку и код'); return; }
+    const a = $('regAlert'), model = regModelSelect.value;
+    // пустые строки (точку не вписали) не отправляем — это лишнее поле после Enter
+    const points = rowsOf().map(r => ({spot_number: r.querySelector('.rp-spot').value.trim(), problem_code: r.querySelector('.rp-code').value}))
+                           .filter(p => p.spot_number);
+    if (!model || !points.length){ showAlert(a, 'warn', 'Выберите модель, точку и код'); return; }
+    if (points.some(p => !p.problem_code)){ showAlert(a, 'warn', 'Выберите код дефекта у каждой точки'); return; }
+    if (evalRows()){ showAlert(a, 'danger', 'Уберите точки, отмеченные красным, — или зафиксируйте их отдельно'); return; }
     if (reqPhoto && !regPhoto.files.length){ showAlert(a, 'warn', 'Приложите фото дефекта — при фиксации это обязательно'); return; }
-    submitDefect($('regBtn'), a, '/api/defects/register', {model_id: model, spot_number: spot, problem_code: code, comment: $('regComment').value.trim()}, regPhoto, res => {
+    submitDefect($('regBtn'), a, '/api/defects/register', {model_id: model, points: JSON.stringify(points), comment: $('regComment').value.trim()}, regPhoto, res => {
       showAlert(a, res.status==='success' ? (res.serial ? 'warn' : (res.found_in_db===false ? 'warn':'success')) : 'danger', res.message);
-      if (res.status==='success'){ regSpotInput.value=''; regCodeInput.value=''; $('regComment').value=''; regPhoto.value=''; regPhotoName.textContent=REG_HINT; loadBoard(); }
-    });
+      if (res.status==='success'){ resetPoints(); $('regComment').value=''; regPhoto.value=''; regPhotoName.textContent=REG_HINT; loadBoard(); }
+      else markBad(res.bad);
+    }).then(evalRows);   // подпись кнопки — по строкам, что остались после ответа
   });
-  regSpotInput.addEventListener('keydown', e => { if (e.key==='Enter') $('regBtn').click(); });
   $('toggleManualBtn').addEventListener('click', () => {
     const form = $('manualRegForm'), vis = !form.classList.toggle('hidden');
     $('toggleManualBtn').textContent = vis ? '← Скрыть мануальный ввод' : 'Точка не найдена в БД? Ввести вручную →';

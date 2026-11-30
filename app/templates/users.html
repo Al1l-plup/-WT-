@@ -362,15 +362,20 @@ $('#areaSave').onclick = async () => {
 };
 
 $('#tempClose').onclick = () => $('#tempDlg').close();
-$('#tempCopy').onclick = async () => {
-  try { await navigator.clipboard.writeText($('#tempPw').textContent); $('#tempCopy').textContent = 'Скопировано ✓'; }
-  catch { /* нет доступа к буферу — пароль виден, перепишут вручную */ }
-};
+$('#tempCopy').onclick = () => copyText($('#tempPw'), $('#tempCopy'));
 $('#tgClose').onclick = () => { $('#tgDlg').close(); load(); };
-$('#tgCopy').onclick = async () => {
-  try { await navigator.clipboard.writeText($('#tgLink').textContent); $('#tgCopy').textContent = 'Скопировано ✓'; }
-  catch { /* нет доступа к буферу — ссылку видно, её можно выделить */ }
-};
+// Сайт цеха открыт по http — там буфера обмена браузера нет; тогда копируем выделением текста.
+function copyText(el, btn){
+  const ok = () => { btn.textContent = 'Скопировано ✓'; };
+  const viaSelection = () => {
+    const r = document.createRange(); r.selectNodeContents(el);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    if (document.execCommand('copy')) ok(); else btn.textContent = 'Выделите и скопируйте';
+  };
+  if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(el.textContent).then(ok, viaSelection);
+  else viaSelection();
+}
+$('#tgCopy').onclick = () => copyText($('#tgLink'), $('#tgCopy'));
 $('#tgShare').onclick = async () => {
   try { await navigator.share({title: 'Уведомления о дефектах', text: 'Подключите уведомления о дефектах — откройте ссылку и нажмите Start:', url: $('#tgLink').textContent}); }
   catch { /* отменили отправку */ }

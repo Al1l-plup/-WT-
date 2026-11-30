@@ -11,8 +11,9 @@ from app import defect_flow as df
 from app.constants import dept_label
 from app.db import get_db
 from app.errors import api_error
+from app.normalize import spot_key
 from app.snapshots import SNAP_CORRECTION, SNAP_REGISTRATION, snap_note, snapshot_defect
-from app.wb_source import point_gun
+from app.wb_source import point_gun, point_station
 
 bp = Blueprint('defects', __name__)
 
@@ -147,6 +148,7 @@ def _save_photos(db, defect_id, photos, uid, target):
     for f in photos:
         ext = os.path.splitext(f.filename)[1].lower()
         fname = f'{defect_id}_{uuid.uuid4().hex}{ext}'
+        f.stream.seek(0)   # одно фото на несколько точек — у каждого дефекта свой файл (удаление не задевает соседей)
         f.save(os.path.join(_photo_dir(), fname))
         db.execute("""INSERT INTO defect_photo
                         (defect_id, path, uploaded_by, stage_dept, stage_id, occurrence_id, taken_at_stage_id, ts)
@@ -194,44 +196,158 @@ def _repeat_message(db, res, code, spot_number):
     return f'{head} переоткрыт и вернулся отделу «{dept_label(res["stage"])}» на перерассмотрение.'
 
 
+def _gun_label(db, gun_id):
+    """'G.123' — номер пистолета для людей; нет пистолета — None."""
+    if gun_id is None:
+        return None
+    r = db.execute('SELECT g_num FROM gun WHERE UniqueID=?', (gun_id,)).fetchone()
+    return f'G.{r[0]}' if r else None
+
+
+@bp.route('/api/defects/spot_check')
+def spot_check():
+    """Подсказка формы фиксации по одной точке (модель + №): есть ли она в базе, каким ганом
+    варится и на какой станции — по Weld Balance. Форма по ней подсвечивает точку на другом
+    гане; окончательную проверку делает сама фиксация (_gun_conflict)."""
+    spot_number = (request.args.get('spot') or '').strip()
+    try:
+        model_id = int(request.args.get('model_id') or '')
+    except ValueError:
+        return jsonify({'status': 'error', 'message': 'Выберите модель авто'}), 400
+    if not spot_number:
+        return jsonify({'status': 'error', 'message': 'Укажите номер точки'}), 400
+    db = get_db()
+    row = _resolve_spot_gun(db, model_id, spot_number)
+    station = None
+    if row:
+        code = db.execute('SELECT model_code FROM model WHERE UniqueID=?', (model_id,)).fetchone()
+        sid = point_station(db, code[0] if code else None, spot_number)[0]
+        r = db.execute('SELECT station_name FROM station WHERE UniqueID=?', (sid,)).fetchone() if sid else None
+        station = r[0] if r else None
+    gun_id = row['gun_id'] if row else None
+    return jsonify({'status': 'success', 'found': bool(row), 'gun_id': gun_id,
+                    'gun': _gun_label(db, gun_id), 'station': station})
+
+
+_MAX_POINTS = 30   # точек за одну фиксацию — с запасом на «вся деталь в дефектах»
+
+
+def _reg_points(data):
+    """Точки фиксации → ([{'spot_number', 'problem_code'}, …], ошибка | None).
+
+    Форма шлёт points — JSON-список «точка + код»: контролёр видит много дефектов на одной
+    детали и вписывает каждую точку в своё поле. Без points — одна точка (spot_number +
+    problem_code), как раньше. Каждая точка дальше — обычный отдельный дефект."""
+    raw = data.get('points')
+    if raw in (None, ''):
+        raw = [{'spot_number': data.get('spot_number', ''), 'problem_code': data.get('problem_code', '')}]
+    elif isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            raw = None
+    if not isinstance(raw, list) or not raw or not all(isinstance(p, dict) for p in raw):
+        return None, 'Не удалось прочитать список точек — обновите страницу и повторите'
+    if len(raw) > _MAX_POINTS:
+        return None, f'За одну фиксацию — не больше {_MAX_POINTS} точек'
+    return [{'spot_number': str(p.get('spot_number') or '').strip(),
+             'problem_code': str(p.get('problem_code') or '').strip().upper()} for p in raw], None
+
+
+def _gun_conflict(db, points, rows):
+    """Точки на другом гане, чем первая точка с известным ганом → (сообщение, [№ точек]) или None.
+    Точки без гана (нет в базе, в WB не определён) не мешают — их уточнят при рассмотрении."""
+    known = [(p, r['gun_id']) for p, r in zip(points, rows) if r and r['gun_id'] is not None]
+    if not known:
+        return None
+    ref_point, ref_gun = known[0]
+    bad = [p['spot_number'] for p, g in known if g != ref_gun]
+    if not bad:
+        return None
+    nums = ', '.join(f'№{n}' for n in bad)
+    one = len(bad) == 1
+    msg = (f'{"Точка" if one else "Точки"} {nums} {"варится" if one else "варятся"} другим ганом, чем точка '
+           f'№{ref_point["spot_number"]} ({_gun_label(db, ref_gun)}). Уберите {"её" if one else "их"} '
+           'или зафиксируйте отдельно.')
+    return msg, bad
+
+
+def _register_point(db, model_id, point, row, uid, comment):
+    """Зафиксировать одну точку как отдельный дефект → (результат register_occurrence, сообщение)."""
+    code, num = point['problem_code'], point['spot_number']
+    if row:
+        res = df.register_occurrence(db, problem_code=code, spot_id=row['spot_id'],
+                                     gun_id=row['gun_id'], registered_by=uid, comment=comment)
+        msg = f'Дефект {code} на точке №{num} зафиксирован → отдел «{dept_label(res["stage"])}»'
+    else:
+        res = df.register_occurrence(db, problem_code=code, registered_by=uid, comment=comment,
+                                     manual_spot_number=num, manual_model_id=model_id)
+        msg = (f'Дефект {code} зарегистрирован → отдел «{dept_label(res["stage"])}». '
+               f'⚠ Точка №{num} не найдена в БД — уточните при рассмотрении.')
+    if res['serial']:
+        msg = _repeat_message(db, res, code, num)
+    return res, msg
+
+
 @bp.route('/api/defects/register', methods=['POST'])
 def register_defect():
+    """Фиксация УЗК: одна точка или несколько сразу (points). Каждая точка — отдельный
+    обычный дефект со своим кодом; фото и комментарий — общие, у каждого дефекта своя копия
+    фото. Всё или ничего: точка на другом гане, повтор точки в списке или сбой — не
+    записывается ни одна."""
     uid, dept, _is_admin, priv = _ctx()
     if not (dept == 'ОТК' or priv):
         return jsonify({'status': 'error', 'message': 'Регистрировать дефекты может УЗК'}), 403
     data, photos = _reg_input()
-    model_id     = data.get('model_id', '')
-    spot_number  = str(data.get('spot_number', '')).strip()
-    problem_code = str(data.get('problem_code', '')).strip().upper()
-    comment      = df.clean_comment(data.get('comment'))   # необязательно; хранится у этого выявления
-
-    if not model_id or not spot_number or not problem_code:
+    comment = df.clean_comment(data.get('comment'))   # необязательно; хранится у каждого выявления
+    points, perr = _reg_points(data)
+    if perr:
+        return jsonify({'status': 'error', 'message': perr}), 400
+    if not data.get('model_id') or any(not p['spot_number'] or not p['problem_code'] for p in points):
         return jsonify({'status': 'error', 'message': 'Укажите модель авто, номер точки и код дефекта'}), 400
-    err = _photo_required_error(get_db(), photos)
-    if err:
-        return err
+    try:
+        model_id = int(data.get('model_id'))
+    except (TypeError, ValueError):
+        return jsonify({'status': 'error', 'message': 'Выберите модель авто из списка'}), 400
+    seen, dups = set(), []
+    for p in points:
+        k = spot_key(p['spot_number'])
+        if k in seen:
+            dups.append(p['spot_number'])
+        seen.add(k)
+    if dups:
+        return jsonify({'status': 'error', 'bad': dups,
+                        'message': f'Точка №{dups[0]} вписана дважды — уберите повтор'}), 400
 
     db = get_db()
-    row = _resolve_spot_gun(db, int(model_id), spot_number)
+    err = _photo_required_error(db, photos)
+    if err:
+        return err
+    rows = [_resolve_spot_gun(db, model_id, p['spot_number']) for p in points]
+    conflict = _gun_conflict(db, points, rows)
+    if conflict:
+        return jsonify({'status': 'error', 'message': conflict[0], 'bad': conflict[1]}), 400
     try:
-        if row:
-            res = df.register_occurrence(db, problem_code=problem_code, spot_id=row['spot_id'],
-                                         gun_id=row['gun_id'], registered_by=uid, comment=comment)
-            msg = f'Дефект {problem_code} на точке №{spot_number} зафиксирован → отдел «{dept_label(res["stage"])}»'
-        else:
-            res = df.register_occurrence(db, problem_code=problem_code, registered_by=uid, comment=comment,
-                                         manual_spot_number=spot_number, manual_model_id=int(model_id))
-            msg = (f'Дефект {problem_code} зарегистрирован → отдел «{dept_label(res["stage"])}». '
-                   f'⚠ Точка №{spot_number} не найдена в БД — уточните при рассмотрении.')
-        if res['serial']:
-            msg = _repeat_message(db, res, problem_code, spot_number)
-        _save_photos(db, res['defect_id'], photos, uid, _registration_target(res))
+        done = []
+        for p, row in zip(points, rows):
+            res, msg = _register_point(db, model_id, p, row, uid, comment)
+            _save_photos(db, res['defect_id'], photos, uid, _registration_target(res))
+            done.append((p, row, res, msg))
         db.commit()
-        return jsonify({'status': 'success', 'message': msg, 'serial': res['serial'],
-                        'stage': res['stage'], 'defect_id': res['defect_id'], 'found_in_db': bool(row)})
     except Exception as e:
         db.rollback()
         return api_error(e)
+    first = done[0][2]
+    out = {'status': 'success', 'serial': any(r['serial'] for _p, _row, r, _m in done),
+           'stage': first['stage'], 'defect_id': first['defect_id'],
+           'found_in_db': all(bool(row) for _p, row, _r, _m in done),
+           'defects': [{'spot_number': p['spot_number'], 'defect_id': r['defect_id'], 'serial': r['serial'],
+                        'found_in_db': bool(row)} for p, row, r, _m in done]}
+    if len(done) == 1:
+        out['message'] = done[0][3]
+    else:
+        out['message'] = '\n'.join([f'Зафиксировано дефектов: {len(done)}'] + [m for *_x, m in done])
+    return jsonify(out)
 
 
 @bp.route('/api/defects/add', methods=['POST'])
