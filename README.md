@@ -124,6 +124,6 @@ pytest
 - [`docs/DATA_MAP.md`](docs/DATA_MAP.md) — таблицы базы и связи между ними
 - [`docs/DEFECTS_4M_WORKFLOW.md`](docs/DEFECTS_4M_WORKFLOW.md) — маршрут дефектов 4M, серийность, этапы
 - [`docs/DEPLOY_WINDOWS.md`](docs/DEPLOY_WINDOWS.md) — ручная установка на Windows Server
-- [`docs/STUD_MAP.md`](docs/STUD_MAP.md) — шпильки: запись по QR и 3D-карта дефектов, установка схем и реестра на сервер
+- [`docs/STUD_MAP.md`](docs/STUD_MAP.md) — шпильки: запись по QR, 3D-карта дефектов и 3D-карта по CAD (`/studs/3d`), установка схем, моделей и реестра на сервер
 - [`docs/PROGRESS.md`](docs/PROGRESS.md), [`docs/DEFECTS_BACKLOG.md`](docs/DEFECTS_BACKLOG.md) — история решений
   (снимки на свою дату; актуальное состояние — код и git log)

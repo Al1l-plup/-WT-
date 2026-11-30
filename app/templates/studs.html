@@ -23,6 +23,8 @@
     .sp-seg{display:inline-flex;padding:3px;gap:2px;border:1px solid var(--border);border-radius:10px;background:var(--card2)}
     .sp-seg button{min-height:40px;min-width:64px;padding:0 14px;border:0;border-radius:7px;background:none;color:var(--text);font:inherit;font-weight:600;cursor:pointer}
     .sp-seg button[aria-pressed=true]{background:var(--accent);color:#fff}
+    .sp-head{display:flex;justify-content:space-between;align-items:center;gap:.6rem;flex-wrap:wrap}
+    .sp-3d{min-height:44px;text-decoration:none}
     .sm-frame{display:block;width:100%;height:max(420px,min(72vh,760px));border:1px solid var(--border);border-radius:var(--r-sm);background:var(--bg)}
     /* iPhone и др. без Fullscreen API: карта просит «во весь экран» — окно карты поверх всей страницы */
     /* !important: высота карты для телефона (ниже, в @media) не должна перебивать «во весь экран» */
@@ -140,8 +142,9 @@
 </nav>
 
 <div class="page sp">
-  <div class="page-head">
+  <div class="page-head sp-head">
     <h1>Шпильки</h1>
+    <a class="btn btn-ghost sp-3d" href="/studs/3d">3D-карта шпилек</a>
   </div>
 
   <div id="loadAlert"></div>
