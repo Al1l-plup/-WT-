@@ -284,6 +284,7 @@
   const mapModelOf = code => (C && C.map3d && C.map3d[code]) || '';
   const has3d = () => !!(mapFrame && S.scheme && mapModelOf(S.scheme));
   function mapWin() { try { return mapFrame && mapFrame.contentWindow; } catch { return null; } }
+  const FPSQ = /[?&]fps=1\b/.test(location.search) ? '&fps=1' : '';   // /studs?fps=1 — счётчик скорости в 3D
   const mapNo = label => { const s = String(label ?? ''); return s.endsWith('?') ? s.slice(0, -1) + '*' : s; };
 
   function initMap() {
@@ -345,7 +346,7 @@
     $('smBox').hidden = !three;
     $('mapNote').hidden = true;
     if (three) {
-      const src = '/studs/3d?ctx=record&lock=1#' + mapModelOf(S.scheme);
+      const src = '/studs/3d?ctx=record&lock=1' + FPSQ + '#' + mapModelOf(S.scheme);
       if (src !== mapSrc) { mapSrc = src; mapFrame.src = src; }
     }
     markMapDone();

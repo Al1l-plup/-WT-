@@ -3,6 +3,7 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
+import {buildBVH,bvhHit} from './studmap3d-bvh.js?v=2';
 {
 if(window.STUDMAP_GO)window.STUDMAP_GO();
 const $=s=>document.querySelector(s);
@@ -35,7 +36,8 @@ const stage=$('#stage');
 const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
 const coarse=matchMedia('(pointer:coarse)').matches,TAP2=coarse?28*28:14*14;   // finger: 28 px around a stud counts as a tap on it
 // sharp picture at rest; while the body is being turned, phones draw at lower resolution so rotation stays smooth
-const PR_REST=Math.min(devicePixelRatio,coarse?1.5:2),PR_MOVE=coarse?Math.min(devicePixelRatio,1):PR_REST;let prNow=PR_REST;
+// one sharpness all the time: switching it at every start/stop of a turn re-allocated the canvas — a hitch each time
+const PR_REST=Math.min(devicePixelRatio,coarse?1.5:2),PR_MOVE=PR_REST;let prNow=PR_REST;
 renderer.setPixelRatio(PR_REST);
 const setPR=v=>{if(v!==prNow){prNow=v;renderer.setPixelRatio(v);ptsMat.uniforms.pr.value=v}};
 stage.prepend(renderer.domElement);
@@ -72,7 +74,7 @@ function buildMarkers(){
   cadUsed.clear();
   for(const s of STUDS.studs){const b=V(s.pos),d=V(s.dir).normalize();if(s.cad)cadUsed.add(s.cad);
     const asm=s.asm||(s.cad?s.cad.split('-')[0]:null)||((STUDS.stations[s.station]?.asm||[]).length>1?(s.pos[1]<0?'BS_L':'BS_R'):(STUDS.stations[s.station]?.asm||['EC'])[0]);
-    M.push({id:s.no,kind:'reg',n:DEF.studs?.[s.no]?.total||0,asm,base:b,dir:d,mp:b.clone().addScaledVector(d,8),tip:b.clone().addScaledVector(d,16),rec:s,L:s.L||16,D:s.D||7})}
+    M.push({id:s.no,kind:'reg',occ:true,n:DEF.studs?.[s.no]?.total||0,asm,base:b,dir:d,mp:b.clone().addScaledVector(d,8),tip:b.clone().addScaledVector(d,16),rec:s,L:s.L||16,D:s.D||7})}
   buildGlyphs();
 }
 // Registry studs are drawn as real 3D studs (flange + shank) in gold, never smaller than ~26 px on screen.
@@ -144,11 +146,40 @@ function status(){
   if(!cat)return;const R=M.filter(m=>m.kind==='reg'&&(!station||m.rec.station===station));
   $('#stats').textContent=`${station?station+' · '+(STUDS.stations[station]?.name||'')+' · ':''}${R.length} ${pl(R.length,'шпилька','шпильки','шпилек')}${DEFMODE?(n=>` · ${n} ${pl(n,'дефект','дефекта','дефектов')} с номером`)(R.reduce((a,m)=>a+m.n,0)):''}${fromCache&&fromCache===loaded?' · модель из памяти телефона':''}`;
 }
+// A model file is cut into pieces of ~600 mm (each would be a separate draw call, 70–150 per model) with positions
+// stored as integers + a per-piece offset/scale. Here the pieces of one assembly are baked to world space and merged:
+// metal and fasteners (_hw) — 2 meshes per assembly. Each merged mesh gets a BVH, so rays (is a stud hidden by
+// metal? what was tapped?) test only nearby triangles.
+let bvhMs=0;
+function bvhRaycast(raycaster,out){
+  const B=this.userData.bvh;if(!B||(this.parent&&!this.parent.visible))return;
+  const r=raycaster.ray,h=bvhHit(B,r.origin.x,r.origin.y,r.origin.z,r.direction.x,r.direction.y,r.direction.z,raycaster.near,raycaster.far);
+  if(!h)return;const P=B.P,o=h.tri*9,a=new THREE.Vector3(P[o],P[o+1],P[o+2]),b=new THREE.Vector3(P[o+3],P[o+4],P[o+5]),c=new THREE.Vector3(P[o+6],P[o+7],P[o+8]);
+  const n=new THREE.Vector3().subVectors(c,b).cross(new THREE.Vector3().subVectors(a,b)).normalize();
+  out.push({distance:h.t,point:r.at(h.t,new THREE.Vector3()),face:{a:h.tri*3,b:h.tri*3+1,c:h.tri*3+2,normal:n,materialIndex:0},faceIndex:h.tri,object:this});
+}
+// the body is shown first; its BVH is built right after, one mesh per task (the page stays responsive)
+const bvhQ=[];let bvhBusy=false;
+function queueBVH(mesh){bvhQ.push(mesh);if(!bvhBusy){bvhBusy=true;setTimeout(bvhNext,0)}}
+function bvhNext(){const mesh=bvhQ.shift();if(!mesh){bvhBusy=false;return}
+  const t0=performance.now();mesh.userData.bvh=buildBVH(mesh.geometry.attributes.position.array);bvhMs+=performance.now()-t0;
+  occPending=true;moveT=0;req();setTimeout(bvhNext,0)}
 function addModel(k,g){
-  const list=[];g.scene.traverse(o=>{if(o.isMesh)list.push(o)});
-  for(const o of list){const hw=/_hw$/.test(o.parent?.name||'')||/_hw$/.test(o.name);const ng=creased(o.geometry,hw?40:35);o.geometry.dispose();o.geometry=ng;
-    o.material=hw?hwMat:mats[k];o.userData.asm=k;o.userData.hw=hw;pickMeshes.push(o);tris+=ng.attributes.position.count/3}
-  g.scene.visible=asmOn[k]!==false;groups[k]=g.scene;scene.add(g.scene);loaded++;occPending=true;moveT=0;status();req();
+  g.scene.updateMatrixWorld(true);const parts={metal:[],hw:[]},v=new THREE.Vector3();
+  g.scene.traverse(o=>{if(!o.isMesh)return;const hw=/_hw$/.test(o.parent?.name||'')||/_hw$/.test(o.name);
+    const pos=o.geometry.attributes.position,n=pos.count,P=new Float32Array(n*3);
+    for(let i=0;i<n;i++){v.set(pos.getX(i),pos.getY(i),pos.getZ(i)).applyMatrix4(o.matrixWorld);P[3*i]=v.x;P[3*i+1]=v.y;P[3*i+2]=v.z}
+    const ng=new THREE.BufferGeometry();ng.setAttribute('position',new THREE.BufferAttribute(P,3));
+    const I=o.geometry.index?o.geometry.index.array:null,ix=new Uint32Array(I?I.length:n);if(I)ix.set(I);else for(let i=0;i<n;i++)ix[i]=i;
+    ng.setIndex(new THREE.BufferAttribute(ix,1));(hw?parts.hw:parts.metal).push(ng);o.geometry.dispose()});
+  const grp=new THREE.Group();grp.name=k;
+  for(const [kind,list] of Object.entries(parts)){if(!list.length)continue;
+    const merged=list.length>1?mergeGeometries(list,false):list[0];if(merged!==list[0])list.forEach(x=>x.dispose());
+    const hw=kind==='hw',cg=creased(merged,hw?40:35);merged.dispose();cg.computeBoundingSphere();
+    const mesh=new THREE.Mesh(cg,hw?hwMat:mats[k]);mesh.matrixAutoUpdate=false;mesh.userData.asm=k;mesh.userData.hw=hw;
+    mesh.raycast=bvhRaycast;queueBVH(mesh);
+    grp.add(mesh);pickMeshes.push(mesh);tris+=cg.attributes.position.count/3}
+  grp.visible=asmOn[k]!==false;groups[k]=grp;scene.add(grp);loaded++;occPending=true;moveT=0;status();req();
 }
 const getJ=(w,f,opt)=>(window[w]||fetch(f).then(r=>{if(!r.ok)throw new Error(f);return r.json()})).catch(e=>{if(opt)return opt;throw e});
 Promise.all([getJ('STUDMAP_CAT',BASE+'catalog.json'),getJ('STUDMAP_STUDS',BASE+'studs.json',{stations:{},studs:[],notes:{}}),
@@ -267,7 +298,7 @@ $('#glass').addEventListener('change',e=>{const on=e.target.checked;for(const m 
 
 function renderCard(){
   const c=$('#card');
-  if(!sel){c.innerHTML='<p class="hint">Нажмите на шпильку: увидите номер, участок, деталь и координаты. Видны только шпильки, обращённые к вам; шпильки на другой стороне листа — в виде «Снизу» или «Сверху». Участок выбирается кнопками вверху.</p>';return}
+  if(!sel){c.hidden=true;c.innerHTML='';return}c.hidden=false;   // card only for a chosen stud (no hint text)
   if(sel.kind==='reg'){regCard(c);return}
   const k=KIND[sel.kind],a=S.assign[sel.id]||{},b=sel.base;
   const dims=sel.kind==='stud'?`L ${sel.L} × Ø${sel.D} мм`:sel.kind==='nut'?sel.size.map(v=>Math.round(v)).join(' × ')+' мм':'';
@@ -322,23 +353,27 @@ $('#exr').addEventListener('click',()=>{S.excluded={};save();refresh();renderLis
 
 function select(m,quiet){sel=m;refresh();renderCard();$('#ro').textContent='';if(m&&m.kind!=='reg')readout(m.base,m.asm);   // stud: coordinates are in its card
   // «Записать»: a tapped stud goes to the page (defect type + photo); full screen closes so the page's card is seen
-  if(REC&&m&&m.kind==='reg'&&!quiet&&typeof window.__smRecordStud==='function'){fullscreen(false);window.__smRecordStud({no:m.id})}}
+  if(REC&&m&&m.kind==='reg'&&!quiet&&typeof window.__smRecordStud==='function'){fullscreen(false);window.__smRecordStud({no:m.id})}
+  // «Аналитика»: the panel under the map shows the tapped stud's card
+  if(CTX==='analytics'&&!quiet&&typeof window.__smPickStud==='function')window.__smPickStud(m&&m.kind==='reg'?{no:m.id}:null)}
 function readout(p,asm){$('#ro').textContent=`X ${f1(p.x)} · Y ${f1(p.y)} · Z ${f1(p.z)} мм · ${asmName(asm)}`}
 
 const ray=new THREE.Raycaster(),ndc=new THREE.Vector2(),tmp=new THREE.Vector3(),tmp3=new THREE.Vector3();
 // which studs are hidden by metal from the current viewpoint (run once the camera stops moving)
 const occMeshes=()=>pickMeshes.filter(o=>asmOn[o.userData.asm]!==false&&!o.userData.hw);
+const occReady=()=>occMeshes().every(o=>o.userData.bvh);   // all shown metal has its BVH
 const occK=()=>2*Math.tan(THREE.MathUtils.degToRad(camera.fov)/2)/(stage.clientHeight||1);
 function occOne(m,vis,k){
   const sc=Math.max(1,26*m.base.distanceTo(camera.position)*k/STUD_L);
   const p=tmp3.copy(m.base).addScaledVector(m.dir,STUD_L*sc*.55),dv=p.clone().sub(camera.position),dist=dv.length();   // middle of the drawn shank
   if(m.dir.dot(dv)>0){m.occ=true;return}                         // stud points away: it is on the other side of the sheet
   ray.set(camera.position,dv.normalize());ray.near=0;ray.far=dist;const h=ray.intersectObjects(vis,false)[0];m.occ=!!(h&&h.distance<dist-2)}
-function computeOcc(){const vis=occMeshes(),k=occK();for(const m of M)if(m.kind==='reg'&&visible(m))occOne(m,vis,k);req()}
+let occMs=0;
+function computeOcc(){const t0=performance.now(),vis=occMeshes(),k=occK();for(const m of M)if(m.kind==='reg'&&visible(m))occOne(m,vis,k);occMs=performance.now()-t0;req()}
 // While the body is being turned, studs are re-checked continuously (a few per frame, within a time budget), so a
 // stud that comes into view shows at once and one that goes behind metal hides at once — not only when the turn stops.
 let occI=0;
-function occStep(ms){const R=M.filter(m=>m.kind==='reg'&&visible(m));if(!R.length)return;const vis=occMeshes(),k=occK(),t0=performance.now();
+function occStep(ms){if(!occReady())return;const R=M.filter(m=>m.kind==='reg'&&visible(m));if(!R.length)return;const vis=occMeshes(),k=occK(),t0=performance.now();
   for(let n=0;n<R.length&&performance.now()-t0<ms;n++)occOne(R[occI++%R.length],vis,k)}
 const visMeshes=()=>pickMeshes.filter(o=>asmOn[o.userData.asm]!==false);
 function surfaceHit(x,y){const r=renderer.domElement.getBoundingClientRect();ndc.set((x-r.left)/r.width*2-1,-(y-r.top)/r.height*2+1);ray.near=0;ray.far=Infinity;ray.setFromCamera(ndc,camera);return ray.intersectObjects(visMeshes(),false)[0]}
@@ -353,9 +388,23 @@ function markerAt(x,y){
     const h=ray.intersectObjects(visMeshes(),false)[0];if(!h||h.distance>dist-14)return m}
   return null;
 }
-let down=null;
-renderer.domElement.addEventListener('pointerdown',e=>{down={x:e.clientX,y:e.clientY,t:performance.now()}});
-renderer.domElement.addEventListener('pointerup',e=>{if(!down)return;const ok=Math.hypot(e.clientX-down.x,e.clientY-down.y)<6&&performance.now()-down.t<600;down=null;if(ok)tap(e.clientX,e.clientY)});
+// Fingers. OrbitControls captures only the first finger: a second finger lifted over a number (or off the map) never
+// "ended" for it — after a pinch it kept a ghost finger, and one finger then zoomed/panned instead of turning the body.
+// So every finger is captured by the canvas; a move/lift that still lands elsewhere is handed to the canvas; and when
+// no finger is left on the screen, every remembered one is ended. A tap counts only for a single finger (not a pinch).
+const cv=renderer.domElement,ptrs=new Set();let down=null,multi=false;
+const ptrInit=e=>({pointerId:e.pointerId,pointerType:e.pointerType,isPrimary:e.isPrimary,clientX:e.clientX,clientY:e.clientY,
+  screenX:e.screenX,screenY:e.screenY,button:e.button,buttons:e.buttons,width:e.width,height:e.height,pressure:e.pressure,bubbles:true,cancelable:true});
+cv.addEventListener('pointerdown',e=>{ptrs.add(e.pointerId);try{cv.setPointerCapture(e.pointerId)}catch(err){}
+  if(ptrs.size>1){multi=true;down=null}else{multi=false;down={x:e.clientX,y:e.clientY,t:performance.now()}}});
+cv.addEventListener('pointerup',e=>{ptrs.delete(e.pointerId);if(!down||multi)return;
+  const ok=Math.hypot(e.clientX-down.x,e.clientY-down.y)<6&&performance.now()-down.t<600;down=null;if(ok)tap(e.clientX,e.clientY)});
+cv.addEventListener('pointercancel',e=>{ptrs.delete(e.pointerId);down=null});
+for(const t of ['pointermove','pointerup','pointercancel'])
+  addEventListener(t,e=>{if(e.target!==cv&&ptrs.has(e.pointerId))cv.dispatchEvent(new PointerEvent(t,ptrInit(e)))},true);
+for(const t of ['touchend','touchcancel'])
+  addEventListener(t,e=>{if(e.touches.length)return;   // a moment later: the real pointerup (if it comes) goes first
+    setTimeout(()=>{for(const id of [...ptrs]){down=null;cv.dispatchEvent(new PointerEvent('pointerup',{pointerId:id,pointerType:'touch',bubbles:true,cancelable:true}))}},80)},true);
 renderer.domElement.addEventListener('dblclick',e=>{const h=surfaceHit(e.clientX,e.clientY);if(h)animTo(h.point.clone(),camera.position.clone().add(h.point).sub(controls.target))});
 function tap(x,y){
   if(!cat)return;
@@ -440,11 +489,13 @@ lbls.addEventListener('click',e=>{if(e.detail)return;const b=e.target.closest('.
   const m=M.find(x=>x.kind==='reg'&&x.id===b.dataset.id);if(m)select(m)});
 // iPhone: a pinch over the map is the map's zoom, not the page's
 document.addEventListener('gesturestart',e=>e.preventDefault());
+// numbers move with transform (no page layout every frame) and are touched only when something changed
+const lbShow=(el,on)=>{if(el._on!==on){el._on=on;el.style.display=on?'block':'none'}};
 function updateLabels(){
   const on=labelsOn&&layers.reg,W=stage.clientWidth,H=stage.clientHeight,cand=[],placed=[];
   for(const m of M){if(m.kind!=='reg')continue;const el=lblEl[m.id];
-    if(!on||!visible(m)||(m.occ&&m!==sel)){if(el)el.style.display='none';continue}
-    tmp.copy(m.tip).project(camera);if(tmp.z>1||tmp.z<-1){if(el)el.style.display='none';continue}
+    if(!on||!visible(m)||(m.occ&&m!==sel)){if(el)lbShow(el,false);continue}
+    tmp.copy(m.tip).project(camera);if(tmp.z>1||tmp.z<-1){if(el)lbShow(el,false);continue}
     cand.push([m,(tmp.x+1)/2*W,(1-tmp.y)/2*H,tmp.z])}
   cand.sort((a,b)=>(b[0]===sel)-(a[0]===sel)||a[3]-b[3]);        // selected first, then nearest
   for(const [m,x,y] of cand){let el=lblEl[m.id];
@@ -453,9 +504,10 @@ function updateLabels(){
     // try above the stud tip, then below, right, left — numbers never overlap and are hidden only as a last resort
     const opts=[[0,-hh/2-8],[0,hh/2+8],[w/2+8,0],[-w/2-8,0],[w/2+6,-hh/2-6],[-w/2-6,-hh/2-6],[w/2+6,hh/2+6],[-w/2-6,hh/2+6],[0,-hh*1.5-10],[0,hh*1.5+10],[w+10,0],[-w-10,0]];let ok=null;
     for(const [dx,dy] of opts){const b=[x+dx-w/2,y+dy-hh/2,x+dx+w/2,y+dy+hh/2];if(m===sel||!hit(b)){ok=[dx,dy,b];break}}
-    if(!ok){el.style.display='none';continue}
-    placed.push(ok[2]);el.classList.toggle('sel',m===sel);
-    el.style.display='block';el.style.left=(x+ok[0])+'px';el.style.top=(y+ok[1])+'px'}
+    if(!ok){lbShow(el,false);continue}
+    placed.push(ok[2]);if(el._sel!==(m===sel)){el._sel=m===sel;el.classList.toggle('sel',el._sel)}
+    lbShow(el,true);const px=Math.round(x+ok[0]),py=Math.round(y+ok[1]);
+    if(el._x!==px||el._y!==py){el._x=px;el._y=py;el.style.transform=`translate(${px}px,${py}px) translate(-50%,-50%)`}}
 }
 const tag=$('#tag');
 function updateTag(){
@@ -487,18 +539,28 @@ window.SM={ready:false,
   select:no=>{const m=M.find(x=>x.kind==='reg'&&x.id===String(no));if(m){select(m,true);flyTo(m)}},
   station:k=>goHash(k||''),
   fullscreen:on=>fullscreen(on!==false),
+  // «Аналитика»: defects for the panel's filters (week, category) — studs recoloured, numbers with counts
+  setDefects:def=>{DEF=def||{studs:{},unnumbered:{},weeks:[]};for(const m of M)if(m.kind==='reg'){m.n=DEF.studs?.[m.id]?.total||0;paintLabel(m)}
+    colorGlyphs();renderDefects();status();req()},
 };
 const ro=new ResizeObserver(()=>{const w=stage.clientWidth,h=stage.clientHeight;if(!w||!h)return;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();occPending=true;req()});ro.observe(stage);
-renderer.setAnimationLoop(()=>{
+// ?fps=1 (also passed through by «Шпильки» and «Аналитика»): frames per second, JS time of a frame, the visibility
+// pass and the BVH build, draw calls and triangles — to measure on the phone itself
+const FPS=/[?&]fps=1\b/.test(location.search);let fpsEl=null,fpsN=0,fpsT=performance.now(),fpsJs=0,fpsMax=0;
+if(FPS){fpsEl=document.createElement('div');fpsEl.className='fpsm';stage.appendChild(fpsEl)}
+renderer.setAnimationLoop(()=>{const F0=performance.now();
   if(anim){const k=Math.min(1,(performance.now()-anim.t0)/450),e=1-(1-k)**3;controls.target.lerpVectors(anim.ft,anim.tt,e);camera.position.lerpVectors(anim.fp,anim.tp,e);if(k===1)anim=null}
   let moved=!!anim;if(controls.update())moved=true;
   const now=performance.now();
   if(moved){setPR(PR_MOVE);dirty=true;moveT=now;occPending=true;
     for(const m of M)if(m.kind==='reg'&&m.dir.dot(tmp3.copy(m.base).sub(camera.position))>0)m.occ=true;   // turned away: hide at once
-    occStep(coarse?4:6)}
-  else if(occPending&&now-moveT>140){occPending=false;setPR(PR_REST);dirty=true;computeOcc()}
+    occStep(coarse?3:4)}
+  else if(occPending&&now-moveT>140&&occReady()){occPending=false;setPR(PR_REST);dirty=true;computeOcc()}
   if(!dirty)return;dirty=false;
   head.position.copy(camera.position);head.target.position.copy(controls.target);
   updateGlyphs();renderer.render(scene,camera);updateTag();
+  if(FPS){const js=performance.now()-F0;fpsN++;fpsJs+=js;if(js>fpsMax)fpsMax=js;
+    if(F0-fpsT>1000){fpsEl.textContent=`${Math.round(fpsN*1000/(F0-fpsT))} кадр/с · кадр ${(fpsJs/fpsN).toFixed(1)} мс (макс ${fpsMax.toFixed(0)}) · видимость ${occMs.toFixed(0)} мс · BVH ${bvhMs.toFixed(0)} мс · ${renderer.info.render.calls} вызов. · ${Math.round(tris/1000)} тыс. треуг.`;
+      fpsN=0;fpsJs=0;fpsMax=0;fpsT=F0}}
 });
 }

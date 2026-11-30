@@ -4,41 +4,168 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#161b22">
-  <meta name="description" content="WeldTeam MES — аналитика: дефекты шпилек из журнала и 3D-карта шпилек">
+  <meta name="description" content="WeldTeam MES — аналитика: карта дефектов шпилек из журнала">
   <title>Аналитика · Шпильки — WeldTeam MES</title>
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/theme.js"></script>
   <style>
-    /* «Аналитика» → «Шпильки»: вкладки · период · сводка из журнала · 3D-карта с дефектами */
+    /* «Аналитика» → «Шпильки»: сверху — 3D по CAD (фрейм), под ней — панель «Карта дефектов шпилек»
+       прежней карты: та же разметка, стили и поведение (app/static/stud_analytics.js). Тема — как у сайта. */
     .sm-wide{max-width:1600px;margin:0 auto;padding:.75rem 1rem calc(1rem + env(safe-area-inset-bottom))}
-    .sm-row{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem 1rem;margin-bottom:.75rem}
-    .an-tabs,.sm-per{display:flex;gap:.4rem;flex-wrap:wrap}
-    .an-tabs a,.sm-per a{text-decoration:none}
+    .sm-row{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem 1rem;margin-bottom:.6rem}
+    .an-tabs{display:flex;gap:.4rem;flex-wrap:wrap}
+    .an-tabs a{text-decoration:none}
     .sm-src{margin-left:auto;font-size:12.5px;color:var(--muted)}
-    .sm-kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.6rem;margin-bottom:.75rem}
-    .sm-kpi .card{margin:0;padding:.75rem 1rem}
-    .sm-kpi b{display:block;font-size:1.6rem;line-height:1.15;font-variant-numeric:tabular-nums}
-    .sm-kpi span{color:var(--muted);font-size:13px}
-    .sm-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:.6rem;margin-bottom:.75rem}
-    .sm-grid .card{margin:0}
-    .sm-bars{display:grid;gap:5px;margin:0;padding:0;list-style:none}
-    .sm-bars li{display:grid;grid-template-columns:minmax(0,9.5em) minmax(0,1fr) 2.6em;align-items:center;gap:8px;font-size:13.5px}
-    .sm-bars li>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .sm-bars i{display:block;height:10px;border-radius:5px;background:var(--accent);min-width:4px}
-    .sm-bars b{text-align:right;font-variant-numeric:tabular-nums}
-    .sm-empty{padding:1.5rem;text-align:center;color:var(--muted)}
-    .sm-frame{display:block;width:100%;height:max(560px,calc(100vh - 128px));border:1px solid var(--border);border-radius:var(--r);background:var(--bg)}
-    /* iPhone и др. без Fullscreen API: карта просит «во весь экран» — окно карты поверх всей страницы.
-       !important: высота карты для телефона (ниже, в @media) не должна перебивать «во весь экран» */
+    .sm-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+    .sm-frame{display:block;width:100%;height:clamp(380px,62vh,640px);border:0;background:#eef0f2}
+    /* iPhone и др. без Fullscreen API: карта просит «во весь экран» — окно карты поверх всей страницы */
     .sm-frame.sm-fs{position:fixed !important;top:0 !important;left:0 !important;width:100vw !important;height:100vh !important;height:100dvh !important;z-index:1000;margin:0;border:0;border-radius:0;touch-action:none}
     html.sm-fs-on,html.sm-fs-on body{overflow:hidden;overscroll-behavior:none}
-    .sm-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-    @media (pointer:coarse){ .an-tabs a,.sm-per a{min-height:44px;display:inline-flex;align-items:center} }
-    @media (max-width:640px){
-      .sm-wide{padding:.6rem .5rem calc(1rem + env(safe-area-inset-bottom))}
-      .sm-src{margin-left:0;flex:1 1 100%}
-      .sm-frame{height:max(480px,calc(100vh - 160px))}
+    @media (pointer:coarse){ .an-tabs a{min-height:44px;display:inline-flex;align-items:center} }
+    @media (max-width:640px){ .sm-wide{padding:.6rem .5rem calc(1rem + env(safe-area-inset-bottom))} .sm-src{margin-left:0;flex:1 1 100%} .sm-frame{height:clamp(320px,56vh,560px)} }
+
+    /* ── панель прежней карты (стили — из app/static/stud-map/index.html, коммит b86fb92) ── */
+    @font-face { font-family: "Manrope"; font-style: normal; font-weight: 800; font-display: swap; src: url("/static/vendor/fonts/manrope-cyrillic-800-normal.woff2") format("woff2"); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+    @font-face { font-family: "Manrope"; font-style: normal; font-weight: 800; font-display: swap; src: url("/static/vendor/fonts/manrope-latin-800-normal.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+    @font-face { font-family: "IBM Plex Sans"; font-style: normal; font-weight: 400; font-display: swap; src: url("/static/vendor/fonts/ibm-plex-sans-cyrillic-400-normal.woff2") format("woff2"); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+    @font-face { font-family: "IBM Plex Sans"; font-style: normal; font-weight: 400; font-display: swap; src: url("/static/vendor/fonts/ibm-plex-sans-latin-400-normal.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+    @font-face { font-family: "IBM Plex Sans"; font-style: normal; font-weight: 600; font-display: swap; src: url("/static/vendor/fonts/ibm-plex-sans-cyrillic-600-normal.woff2") format("woff2"); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+    @font-face { font-family: "IBM Plex Sans"; font-style: normal; font-weight: 600; font-display: swap; src: url("/static/vendor/fonts/ibm-plex-sans-latin-600-normal.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+    @font-face { font-family: "IBM Plex Mono"; font-style: normal; font-weight: 600; font-display: swap; src: url("/static/vendor/fonts/ibm-plex-mono-cyrillic-600-normal.woff2") format("woff2"); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+    @font-face { font-family: "IBM Plex Mono"; font-style: normal; font-weight: 600; font-display: swap; src: url("/static/vendor/fonts/ibm-plex-mono-latin-600-normal.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+    .smp {
+      --bg: #F3F0EA; --panel: #FBFAF7; --ink: #22262B; --muted: #6A6F77; --line: #E1DCD2;
+      --accent: #2C5A8A; --accent-soft: #E3ECF5; --surf: #fff; --on-ink: #fff; --c-missing: #CF4339;
+      --font-display: "Manrope", "Segoe UI", system-ui, sans-serif;
+      --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+      --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+      color-scheme: light; color: var(--ink); background: var(--panel); font: 14px/1.45 var(--font-body);
+      border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
     }
+    html[data-theme="dark"] .smp {
+      --bg: #0d1117; --panel: #161b22; --ink: #e6edf3; --muted: #8b949e; --line: #30363d;
+      --accent: #4493f8; --accent-soft: rgba(68,147,248,.16); --surf: #21262d; --on-ink: #0d1117; color-scheme: dark;
+    }
+    .smp *, .smp *::before, .smp *::after { box-sizing: border-box; }
+    .smp [hidden] { display: none !important; }
+    .smp button { font: inherit; color: inherit; }
+    .smp .panel { background: var(--panel); padding: 22px max(28px, calc((100% - 1480px) / 2)) 44px; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 24px 32px; align-items: start; border-top: 1px solid var(--line); }
+    .smp .panel > * { grid-column: span 12; min-width: 0; }
+    @media (min-width: 1100px) {
+      .smp .s-week { grid-column: span 5; } .smp .s-cat { grid-column: span 7; }
+      .smp .s-cause, .smp .s-loc { grid-column: span 6; }
+      .smp .s-trend .ttab { font-size: 12.5px; max-width: 820px; }
+    }
+    @media (min-width: 700px) and (max-width: 1099px) { .smp .s-cause, .smp .s-loc { grid-column: span 6; } }
+    .smp h1 { font: 800 20px/1.2 var(--font-display); margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
+    .smp h2 { font: 800 12.5px/1.2 var(--font-display); margin: 0 0 8px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    .smp .seg { display: flex; flex-wrap: wrap; gap: 6px; }
+    .smp .chip { border: 1px solid var(--line); background: var(--surf); border-radius: 999px; padding: 5px 11px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; transition: background .15s, border-color .15s; }
+    .smp .chip:hover { border-color: #c9c2b5; }
+    .smp .chip[aria-pressed="true"] { background: var(--ink); color: var(--on-ink); border-color: var(--ink); }
+    .smp .chip .n { font: 600 11.5px var(--font-mono); color: var(--muted); }
+    .smp .chip[aria-pressed="true"] .n { color: #cfd3d8; }
+    html[data-theme="dark"] .smp .chip[aria-pressed="true"] .n { color: rgba(13,17,23,.65); }
+    .smp .chip.cat[aria-pressed="false"] { opacity: .45; }
+    .smp .chip.cat[aria-pressed="true"] { background: var(--surf); color: var(--ink); border-color: var(--ink); }
+    .smp .chip.cat[aria-pressed="true"] .n { color: var(--muted); }
+    .smp #cats.all .chip.cat[aria-pressed="true"] { border-color: var(--line); }
+    .smp #cats .chip[data-all] .n { margin-left: 2px; }
+    .smp .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; display: inline-block; }
+    .smp .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .smp .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+    @media (max-width: 640px) { .smp .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .smp .kpi { background: var(--surf); border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; }
+    .smp .kpi b { display: block; font: 800 22px/1.1 var(--font-display); font-variant-numeric: tabular-nums; }
+    .smp .kpi span { color: var(--muted); font-size: 11.5px; }
+    .smp .sumhd { display: flex; align-items: baseline; justify-content: flex-start; gap: 12px; }
+    .smp .morebtn { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; padding: 2px 6px; margin: -2px 0 0; color: var(--muted); font-size: 12px; cursor: pointer; border-radius: 6px; }
+    .smp .morebtn:hover { color: var(--ink); background: rgba(127,127,127,.12); }
+    .smp .morebtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .smp .morebtn svg { transition: transform .15s; }
+    .smp .morebtn[aria-expanded="true"] svg { transform: rotate(180deg); }
+    .smp .morebtn.dots, .smp #kMore { min-width: 30px; height: 22px; justify-content: center; padding: 0 7px; border-radius: 7px; border: 1px solid transparent; }
+    .smp .morebtn.dots { font: 700 16px/1 var(--font-body); letter-spacing: 1px; }
+    .smp #kMore { font-size: 0; }
+    .smp #kMore::before { content: "\22EF"; font: 700 16px/1 var(--font-body); letter-spacing: 1px; }
+    .smp .morebtn.dots[aria-expanded="true"], .smp #kMore[aria-expanded="true"] { color: var(--ink); background: var(--accent-soft); border-color: var(--line); }
+    .smp .bars { display: grid; grid-template-columns: auto 1fr auto; gap: 5px 8px; align-items: center; font-size: 12.5px; }
+    .smp .bars .lbl { white-space: nowrap; display: inline-flex; gap: 6px; align-items: center; }
+    .smp .bars .track { height: 8px; background: #EEEAE2; border-radius: 4px; overflow: hidden; }
+    html[data-theme="dark"] .smp .bars .track { background: #262c34; }
+    .smp .bars .fill { display: block; height: 100%; border-radius: 4px; }
+    .smp .bars .v { font: 600 12px var(--font-mono); text-align: right; font-variant-numeric: tabular-nums; }
+    .smp .bars .v small { color: var(--muted); font-weight: 500; }
+    .smp .h2x { text-transform: none; letter-spacing: 0; font-weight: 500; }
+    .smp .cbase { display: flex; flex-wrap: wrap; gap: 5px; margin: 0 0 10px; }
+    .smp .cbase .chip { padding: 3px 9px; font-size: 12px; }
+    .smp .cbase .chip .n { font: 500 11px var(--font-mono); color: var(--muted); }
+    .smp .cbase .chip[aria-pressed="true"] .n { color: rgba(255,255,255,.75); }
+    html[data-theme="dark"] .smp .cbase .chip[aria-pressed="true"] .n { color: rgba(13,17,23,.65); }
+    .smp .trend { position: relative; }
+    .smp .trend svg { display: block; width: 100%; height: auto; overflow: visible; max-width: 100%; }
+    .smp .trend .grid { stroke: #ECE7DE; stroke-width: 1; }
+    .smp .trend .base { stroke: #CFC8BC; stroke-width: 1; }
+    html[data-theme="dark"] .smp .trend .grid { stroke: #262c34; }
+    html[data-theme="dark"] .smp .trend .base { stroke: #3d444d; }
+    .smp .trend .tick { font: 500 11px var(--font-mono); fill: var(--muted); }
+    .smp .trend .wk { font: 500 12px var(--font-body); fill: var(--muted); }
+    .smp .trend .wk.on { fill: var(--ink); font-weight: 700; }
+    .smp .trend .selband { fill: rgba(44,90,138,.08); }
+    html[data-theme="dark"] .smp .trend .selband { fill: rgba(68,147,248,.12); }
+    .smp .trend .elink { fill: none; stroke: #CFC8BC; stroke-width: 1; }
+    html[data-theme="dark"] .smp .trend .elink { stroke: #3d444d; }
+    .smp .trend .elab { font: 500 12.5px var(--font-body); fill: var(--ink); }
+    .smp .trend .elab.minor { fill: var(--muted); }
+    .smp .trend .elab .ev { font: 700 12.5px var(--font-mono); }
+    .smp .trend .cross { stroke: #B8B2A7; stroke-width: 1; }
+    .smp .trend .hit { fill: transparent; cursor: pointer; outline: none; }
+    .smp .trend .hit:hover, .smp .trend .hit:focus-visible { fill: rgba(127,127,127,.06); }
+    .smp .ttip { position: absolute; top: 4px; z-index: 5; pointer-events: none; background: var(--surf); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 14px rgba(0,0,0,.08); padding: 7px 9px; font-size: 12px; min-width: 150px; }
+    .smp .ttip .th { font-weight: 600; margin-bottom: 2px; }
+    .smp .ttip .tv { color: var(--muted); font-size: 11.5px; margin-bottom: 3px; }
+    .smp .ttip .tr { display: grid; grid-template-columns: auto 1fr auto; gap: 6px; align-items: center; }
+    .smp .ttip .tr b { font: 600 11.5px var(--font-mono); }
+    .smp .tlegend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); margin-top: 4px; }
+    .smp .tlegend .li { display: inline-flex; align-items: center; gap: 5px; border: 0; background: none; padding: 2px 0; font: inherit; color: inherit; cursor: pointer; }
+    .smp .tlegend .li[aria-pressed="false"] { opacity: .4; text-decoration: line-through; }
+    .smp .tdet { margin-top: 8px; font-size: 12px; }
+    .smp .ttab { border-collapse: collapse; width: 100%; margin-top: 6px; font-size: 11.5px; }
+    .smp .ttab th, .smp .ttab td { padding: 3px 4px; border-bottom: 1px solid var(--line); text-align: right; }
+    .smp .ttab th:first-child, .smp .ttab td:first-child { text-align: left; }
+    .smp .ttab th { font-weight: 600; color: var(--muted); }
+    .smp .ttab td { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+    .smp .ttab td .dot { display: inline-block; width: 8px; height: 8px; margin-right: 5px; vertical-align: 0; }
+    .smp .ttab td:first-child { font-family: var(--font-body); white-space: nowrap; }
+    .smp .ttab tr.tot td { font-weight: 700; border-top: 1.5px solid var(--ink); }
+    .smp .ttab th.on, .smp .ttab td.on { background: var(--accent-soft); }
+    .smp .studlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 2px 24px; max-height: 196px; align-content: start; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(127,127,127,.25) transparent; }
+    @media (max-width: 860px) { .smp .studlist { max-height: 250px; } }
+    .smp .studbtn { display: grid; grid-template-columns: 52px 1fr auto; gap: 8px; align-items: center; text-align: left; border: 1px solid transparent; background: transparent; border-radius: 8px; padding: 5px 6px; cursor: pointer; }
+    .smp .studbtn:hover, .smp .studbtn[aria-current="true"] { background: var(--surf); border-color: var(--line); }
+    .smp .studbtn .no { font: 600 13px var(--font-mono); }
+    .smp .studbtn .cnt { font: 600 12px var(--font-mono); }
+    .smp .mid { display: flex; align-items: center; gap: 3px; }
+    .smp .mid .pn { font: 600 11.5px var(--font-mono); color: var(--muted); margin-left: 6px; }
+    .smp .card { background: var(--surf); border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+    .smp .card .head { display: flex; gap: 12px; align-items: center; }
+    .smp .card .photo { width: 64px; height: 64px; border-radius: 50%; background: #F1EEE8; flex: none; border: 1px solid var(--line); object-fit: contain; padding: 4px; }
+    html[data-theme="dark"] .smp .card .photo { background: #2d333b; }
+    .smp .card .title { font: 800 18px var(--font-display); }
+    .smp .card .pn { font: 600 12px var(--font-mono); color: var(--muted); }
+    .smp .hist { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+    .smp .hist div { display: grid; grid-template-columns: 44px 46px 1fr auto; gap: 6px; align-items: center; }
+    .smp .hist .off { opacity: .4; }
+    .smp .hist .c { display: inline-flex; gap: 6px; align-items: center; }
+    .smp .hist .x { display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 11.5px; }
+    .smp .tag { font-size: 11px; border-radius: 4px; padding: 1px 5px; background: #F6E3E1; color: var(--c-missing); white-space: nowrap; }
+    html[data-theme="dark"] .smp .tag { background: rgba(207,67,57,.2); color: #ff7b72; }
+    .smp .note { color: var(--muted); font-size: 12px; line-height: 1.5; margin: 0; }
+    .smp .empty { color: var(--muted); font-size: 12.5px; margin: 0; }
+    @media (max-width: 860px) { .smp .panel { padding: 18px 16px 32px; gap: 18px; } }
+    @media (max-width: 600px) { .smp .s-hdr { display: none; } }
+    @media (pointer: coarse) { .smp .chip, .smp .studbtn, .smp .tlegend .li { min-height: 44px; } .smp .morebtn, .smp #kMore { min-height: 44px; min-width: 44px; } }
+    @media (prefers-reduced-motion: reduce) { .smp .chip { transition: none; } }
   </style>
 </head>
 <body>
@@ -57,52 +184,83 @@
   </div>
 </nav>
 <div class="sm-wide">
-  <h1 class="sm-sr">Аналитика — дефекты шпилек</h1>
+  <h1 class="sm-sr">Аналитика — карта дефектов шпилек</h1>
   <div class="sm-row">
     <nav class="an-tabs" role="tablist" aria-label="Раздел аналитики">
       <a class="view-btn" href="/analytics" role="tab" aria-selected="false">Дефекты сварки</a>
       <a class="view-btn active" href="/analytics/studs" role="tab" aria-selected="true" aria-current="page">Шпильки</a>
     </nav>
-    <nav class="sm-per" aria-label="Период">
-      {% for w, name in periods %}<a class="view-btn{% if w == weeks %} active{% endif %}" href="/analytics/studs?weeks={{ w }}"{% if w == weeks %} aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}
-    </nav>
-    <span class="sm-src" id="smSrc">Записи журнала «Шпильки»{% if since %} с {{ since.strftime('%d.%m.%Y') }}{% else %} за всё время{% endif %}: {{ s.total }}</span>
+    <span class="sm-src" id="smSrc">Записи журнала «Шпильки»: {{ total }}</span>
   </div>
 
-  {% if not s.total %}
-  <div class="card sm-empty">За этот период записей в журнале «Шпильки» нет. Первая запись («Шпильки» → «Записать») появится здесь сразу.</div>
-  {% else %}
-  <div class="sm-kpi">
-    <div class="card"><b>{{ s.total }}</b><span>записей о дефектах</span></div>
-    <div class="card"><b>{{ s.cars }}</b><span>машин</span></div>
-    <div class="card"><b>{{ s.unreviewed }}</b><span>не разобрано</span></div>
-    <div class="card"><b>{{ s.weeks|length }}</b><span>{{ 'неделя' if s.weeks|length == 1 else 'недели' if s.weeks|length < 5 else 'недель' }} с записями</span></div>
-  </div>
-  {% macro bars(items, title, label=None) %}
-  {% set mx = (items|map(attribute=1)|max) if items else 1 %}
-  <div class="card"><div class="card-title">{{ title }}</div>
-    <ul class="sm-bars">{% for k, n in items %}<li><span title="{{ k }}">{{ label(k) if label else k }}</span><i style="width:{{ (n * 100 / mx)|round|int }}%"></i><b>{{ n }}</b></li>{% endfor %}</ul>
-  </div>
-  {% endmacro %}
-  {% macro week(k) %}{{ k[5:] }} · {{ k[:4] }}{% endmacro %}
-  <div class="sm-grid">
-    {{ bars(s.weeks, 'По неделям', week) }}
-    {{ bars(s.categories, 'Вид дефекта') }}
-    {{ bars(s.stations, 'Станция') }}
-    {{ bars(s.models, 'Модель') }}
-    {% if s.studs %}
-    <div class="card"><div class="card-title">Чаще всего — шпильки</div>
-      <ul class="sm-bars">{% for x in s.studs %}<li><span title="{{ x.model }} · {{ x.station }}">№ {{ x.no }} · {{ x.model }}</span><i style="width:{{ (x.n * 100 / s.studs[0].n)|round|int }}%"></i><b>{{ x.n }}</b></li>{% endfor %}</ul>
-    </div>
-    {% endif %}
-  </div>
-  {% endif %}
+  {% if data.models %}
+  <div class="smp">
+    <!-- 3D — новая карта по CAD; модель выбирают кнопками на ней, панель следует за моделью -->
+    <iframe class="sm-frame" id="smFrame" title="3D-карта дефектов шпилек" allow="fullscreen" allowfullscreen></iframe>
+    <aside class="panel" id="panel">
+      <header class="s-hdr"><h1>Карта дефектов шпилек</h1></header>
 
-  {% if map_model %}
-  <iframe class="sm-frame" title="3D-карта дефектов шпилек" allow="fullscreen" allowfullscreen
-          src="/studs/3d?ctx=analytics&amp;weeks={{ weeks }}#{{ map_model }}"></iframe>
+      <section class="s-week" aria-labelledby="h-week">
+        <h2 id="h-week">Неделя</h2>
+        <div class="row"><div class="seg" id="weeks" role="group" aria-label="Неделя"></div></div>
+      </section>
+
+      <section class="s-cat" aria-labelledby="h-cat">
+        <h2 id="h-cat">Категория дефекта</h2>
+        <div class="seg" id="cats" role="group" aria-label="Категории"></div>
+      </section>
+
+      <section class="s-sum" aria-labelledby="h-sum">
+        <div class="sumhd">
+          <h2 id="h-sum"><span id="sumTitle">—</span></h2>
+          <button class="morebtn" id="kMore" type="button" aria-expanded="false" aria-controls="kBodiesT kMapT">Ещё 2</button>
+        </div>
+        <div class="kpis">
+          <div class="kpi"><b id="kProd">—</b><span id="kProdLbl">выпуск не указан</span></div>
+          <div class="kpi"><b id="kTotal">—</b><span id="kTotalLbl">дефектных шпилек</span></div>
+          <div class="kpi kx" id="kBodiesT" hidden><b id="kBodies">—</b><span id="kBodiesLbl">кузовов с дефектом</span></div>
+          <div class="kpi kx" id="kMapT" hidden><b id="kMap">—</b><span id="kMapLbl">с № шпильки — точкой на схеме</span></div>
+        </div>
+      </section>
+
+      <section class="s-cause" aria-labelledby="h-catbars">
+        <div class="sumhd">
+          <h2 id="h-catbars">Виды дефектов <span class="h2x" id="catUnit"></span></h2>
+          <button class="morebtn dots" id="cbMore" type="button" aria-expanded="false" aria-controls="catBase" title="Процент — от шпилек: весь кузов или станция">⋯<span class="sm-sr">Процент от шпилек: весь кузов или станция</span></button>
+        </div>
+        <div class="cbase" id="catBase" role="group" aria-label="Процент — от шпилек" hidden></div>
+        <div class="bars" id="catBars"></div>
+      </section>
+      <section class="s-loc" aria-labelledby="h-locbars">
+        <h2 id="h-locbars">Станции <span class="h2x" id="locUnit"></span></h2>
+        <div class="bars" id="locBars"></div>
+      </section>
+
+      <section class="s-trend" aria-labelledby="h-trend">
+        <div class="sumhd">
+          <h2 id="h-trend">По неделям <span class="h2x" id="trendUnit">· дефектных шпилек</span></h2>
+          <button class="morebtn" id="tblMore" type="button" aria-expanded="false" aria-controls="trendTable">Таблица<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        </div>
+        <div class="trend" id="trend"></div>
+        <div class="tlegend" id="trendLegend"></div>
+        <div class="tdet" id="trendTable" hidden></div>
+      </section>
+
+      <section class="s-studs" aria-labelledby="h-studs">
+        <h2 id="h-studs"><span id="studsTitle">Дефектные шпильки на кузове</span></h2>
+        <div class="studlist" id="studList"></div>
+      </section>
+
+      <section class="s-info" aria-labelledby="h-info" id="infoSec">
+        <h2 id="h-info">Шпилька</h2>
+        <div id="info"><p class="empty">Нажмите на шпильку на схеме или в списке.</p></div>
+      </section>
+    </aside>
+  </div>
+  <script type="application/json" id="smData">{{ data|tojson }}</script>
+  <script src="/static/stud_analytics.js?v=6"></script>
   {% else %}
-  <div class="card sm-empty">Модели 3D-карты шпилек не установлены на сервере: папка <b>data\studmap3d</b> (по папке на модель). См. docs/STUD_MAP.md.</div>
+  <div class="card" style="padding:2rem;text-align:center;color:var(--muted)">Моделей 3D-карты шпилек на сервере нет (папка data\studmap3d).</div>
   {% endif %}
 </div>
 </body>

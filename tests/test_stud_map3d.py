@@ -191,7 +191,7 @@ def test_every_module_resolves(app):
             elif spec.startswith('three/addons/'):
                 todo.append(local(imap['three/addons/']) + spec[len('three/addons/'):])
             elif spec.startswith('.'):
-                todo.append(os.path.join(os.path.dirname(p), spec))
+                todo.append(os.path.join(os.path.dirname(p), spec.split('?')[0]))   # ./studmap3d-bvh.js?v=N
             else:
                 pytest.fail(f'{p}: импорт {spec!r} не из importmap')
     names = {os.path.relpath(p, static).replace(os.sep, '/') for p in seen}
@@ -247,3 +247,105 @@ def test_build_index_reports_broken_model(tmp_path):
     idx = sm3.build_index(str(tmp_path))
     assert idx['order'] == [] and 'studs.json не читается' in idx['skipped']['A01']
     assert sm3.build_index(str(tmp_path / 'nope')) == {'order': [], 'models': {}, 'skipped': {}}
+
+
+# ── скорость на телефоне ─────────────────────────────────────────────────────
+
+def test_map_is_light_on_phones(app, client):
+    """Куски модели склеиваются по узлам (2 вызова отрисовки на узел вместо 10–40), у склеенного куска — BVH
+    (лучи «закрыта ли шпилька металлом» и нажатия — только по ближним треугольникам), BVH строится после
+    показа кузова, по куску за раз; чёткость не переключается на каждом повороте (холст не пересоздаётся);
+    номерки двигаются через transform и только когда сдвинулись; счётчик ?fps=1."""
+    with open(os.path.join(app.static_folder, 'studmap3d.js'), encoding='utf-8') as f:
+        js = f.read()
+    assert "import {buildBVH,bvhHit} from './studmap3d-bvh.js?v=" in js
+    assert 'mergeGeometries(list,false)' in js and 'mesh.raycast=bvhRaycast;queueBVH(mesh)' in js
+    assert 'function bvhNext()' in js and 'setTimeout(bvhNext,0)' in js
+    assert "kind:'reg',occ:true" in js and 'occReady()' in js         # пока проверки нет — шпильки не просвечивают
+    assert 'PR_MOVE=PR_REST' in js
+    assert 'el.style.transform=`translate(${px}px,${py}px) translate(-50%,-50%)`' in js and 'el.style.left' not in js
+    assert r"const FPS=/[?&]fps=1\b/.test(location.search)" in js
+    assert client.get('/studs/3d/js/studmap3d-bvh.js').status_code == 200
+
+
+def test_every_finger_ends_at_the_canvas(app):
+    """После щипка один палец снова крутит кузов: каждый палец захватывает холст 3D (OrbitControls — только
+    первый), отрыв пальца над номерком или за картой передаётся холсту, а когда пальцев на экране не осталось —
+    «забытые» завершаются. Щипок не считается нажатием на шпильку."""
+    with open(os.path.join(app.static_folder, 'studmap3d.js'), encoding='utf-8') as f:
+        js = f.read()
+    assert "cv.addEventListener('pointerdown',e=>{ptrs.add(e.pointerId);try{cv.setPointerCapture(e.pointerId)}" in js
+    assert "for(const t of ['pointermove','pointerup','pointercancel'])" in js and 'cv.dispatchEvent(new PointerEvent(t,ptrInit(e)))' in js
+    assert "for(const t of ['touchend','touchcancel'])" in js
+    assert 'if(ptrs.size>1){multi=true;down=null}' in js and 'if(!down||multi)return;' in js
+
+
+def test_record_page_prefetches_map_code(app, client):
+    """«Шпильки»: код карты качается заранее (пока снимают QR) — те же адреса и версии, что у страницы карты."""
+    page = client.get('/studs').get_data(as_text=True)
+    with open(os.path.join(app.root_path, app.template_folder, 'stud_map3d.html'), encoding='utf-8') as f:
+        tpl = f.read()
+    with open(os.path.join(app.static_folder, 'studmap3d.js'), encoding='utf-8') as f:
+        bvh_v = re.search(r"studmap3d-bvh\.js\?v=(\d+)", f.read()).group(1)
+    pre = re.findall(r'<link rel="prefetch" href="([^"]+)">', page)
+    js_v = re.search(r'/studs/3d/js/studmap3d\.js\?v=\d+', tpl).group(0)
+    loader_v = re.search(r'/static/studmap3d-loader\.js\?v=\d+', tpl).group(0)
+    imap = json.loads(re.search(r'<script type="importmap">(.*?)</script>', tpl).group(1))['imports']
+    assert js_v in pre and loader_v in pre and f'/studs/3d/js/studmap3d-bvh.js?v={bvh_v}' in pre
+    assert imap['three'] in pre and imap['three/addons/'] + 'loaders/GLTFLoader.js' in pre
+    for url in pre:
+        assert client.get(url).status_code == 200, url
+
+
+def test_fps_meter_passes_through(app, client):
+    with open(os.path.join(app.static_folder, 'studs.js'), encoding='utf-8') as f:
+        assert "'/studs/3d?ctx=record&lock=1' + FPSQ + '#'" in f.read()
+    _model(app, 'A13T')
+    assert client.get('/analytics/studs?fps=1').status_code == 200
+    with open(os.path.join(app.static_folder, 'stud_analytics.js'), encoding='utf-8') as f:
+        assert r"const FPSQ = /[?&]fps=1\b/.test(location.search) ? '&fps=1' : '';" in f.read()
+
+
+@pytest.mark.skipif(shutil.which('node') is None, reason='node недоступен')
+def test_bvh_matches_brute_force(app, tmp_path):
+    """BVH даёт те же попадания луча, что полный перебор треугольников (случайный «лист металла», 400 лучей)."""
+    shutil.copy(os.path.join(app.static_folder, 'studmap3d-bvh.js'), tmp_path / 'bvh.mjs')
+    (tmp_path / 'check.mjs').write_text("""
+import {buildBVH, bvhHit} from './bvh.mjs';
+let seed = 7; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+const n = 20000, P = new Float32Array(n * 9);
+for (let t = 0; t < n; t++) { const cx = rnd()*4000-500, cy = rnd()*2000-1000, cz = rnd()*1500;
+  for (let v = 0; v < 3; v++) { P[t*9+v*3] = cx+rnd()*80-40; P[t*9+v*3+1] = cy+rnd()*80-40; P[t*9+v*3+2] = cz+rnd()*80-40; } }
+function brute(ox, oy, oz, dx, dy, dz) { let best = 1e9, bt = -1;
+  for (let t = 0; t < n; t++) { const o = t*9;
+    const e1x=P[o+3]-P[o], e1y=P[o+4]-P[o+1], e1z=P[o+5]-P[o+2], e2x=P[o+6]-P[o], e2y=P[o+7]-P[o+1], e2z=P[o+8]-P[o+2];
+    const px=dy*e2z-dz*e2y, py=dz*e2x-dx*e2z, pz=dx*e2y-dy*e2x, det=e1x*px+e1y*py+e1z*pz;
+    if (det > -1e-12 && det < 1e-12) continue;
+    const inv=1/det, sx=ox-P[o], sy=oy-P[o+1], sz=oz-P[o+2], u=(sx*px+sy*py+sz*pz)*inv; if (u < 0 || u > 1) continue;
+    const qx=sy*e1z-sz*e1y, qy=sz*e1x-sx*e1z, qz=sx*e1y-sy*e1x, v=(dx*qx+dy*qy+dz*qz)*inv; if (v < 0 || u+v > 1) continue;
+    const tt=(e2x*qx+e2y*qy+e2z*qz)*inv; if (tt > 0 && tt < best) { best = tt; bt = t; } }
+  return bt < 0 ? null : {t: best, tri: bt}; }
+const B = buildBVH(P); let bad = 0, hits = 0;
+for (let i = 0; i < 400; i++) { const ox = -4000, oy = rnd()*3000-1500, oz = rnd()*2500-500;
+  let dx = 1, dy = rnd()*.6-.3, dz = rnd()*.6-.3; const l = Math.hypot(dx, dy, dz); dx/=l; dy/=l; dz/=l;
+  const a = bvhHit(B, ox, oy, oz, dx, dy, dz, 0, 1e9), b = brute(ox, oy, oz, dx, dy, dz);
+  if (b) hits++; if (!((a === null && b === null) || (a && b && Math.abs(a.t - b.t) < 1e-3))) bad++; }
+const far = bvhHit(B, -4000, 0, 700, 1, 0, 0, 0, 10);    // tmax: nothing within 10 mm
+console.log(JSON.stringify({bad, hits, far}));
+""", encoding='utf-8')
+    r = subprocess.run(['node', str(tmp_path / 'check.mjs')], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    res = json.loads(r.stdout)
+    assert res['bad'] == 0 and res['hits'] > 10 and res['far'] is None
+
+
+def test_side_column_only_search_and_colour(app, client):
+    """Сбоку у карты — только «Поиск» и «Цвет кузова»: без подсказки, справки и блока «Для инженера»;
+    карточка шпильки появляется, только когда шпилька выбрана."""
+    _model(app, 'A13T')
+    html = client.get('/studs/3d').get_data(as_text=True)
+    assert 'class="about"' not in html and '#eng{display:none}' in html and '.card[hidden]{display:none}' in html
+    assert 'id="sf"' in html and 'data-body="silver"' in html and 'data-body="asphalt"' in html
+    with open(os.path.join(app.static_folder, 'studmap3d.js'), encoding='utf-8') as f:
+        js = f.read()
+    assert "if(!sel){c.hidden=true;c.innerHTML='';return}c.hidden=false;" in js and 'Нажмите на шпильку: увидите' not in js

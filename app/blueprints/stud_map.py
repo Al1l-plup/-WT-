@@ -1,41 +1,74 @@
-"""«Аналитика» → «Шпильки»: дефекты шпилек из журнала «Шпильки» (stud_defect) за период — сводка
-(недели, виды дефекта, станции, модели, шпильки с наибольшим числом записей) и 3D-карта по CAD, где
-шпильки раскрашены по числу дефектов (/studs/3d?ctx=analytics — app/blueprints/stud_map3d.py).
+"""«Аналитика» → «Шпильки»: как у прежней карты (она же сейчас в PROD) — панель «Карта дефектов шпилек»
+(неделя, категория дефекта, итоги, виды дефектов, станции, по неделям с таблицей, дефектные шпильки на
+кузове, карточка шпильки), а 3D над ней — новая, по CAD (/studs/3d?ctx=analytics — app/blueprints/stud_map3d.py).
 
-Данные — только записи сайта: прежняя 3D-карта (схемы data/stud_map, Excel-реестр цеха) убрана.
+Данные — только записи журнала «Шпильки» (stud_defect), в странице одним списком в формате прежней карты
+(model, week, date, category, studs, stud_no, location, body_no, mass); панель считает их сама
+(app/static/stud_analytics.js — перенос панели прежней карты), раскраску шпилек отдаёт 3D (window.SM.setDefects).
 Старый адрес /studs/map ведёт сюда. Доступ — как у раздела «Шпильки» (app/permissions.py).
 """
 from collections import Counter
+from urllib.parse import quote
 
-from flask import Blueprint, redirect, render_template, request
+from flask import Blueprint, redirect, render_template
 
+from app import studs as st
 from app.blueprints import stud_map3d as sm3
+from app.blueprints import studs as studs_bp
 from app.db import get_db
 
 bp = Blueprint('stud_map', __name__)
 
-PERIODS = ((4, '4 недели'), (12, '12 недель'), (0, 'Всё время'))
-DEFAULT_WEEKS = 12
-TOP_STUDS = 10
+# вид дефекта (код записи) → категория прежней карты: подписи, порядок и цвета панели — те же
+OLD_CATEGORY = {'stick': 'Непровар (SW)', 'missing': 'Отсутствует', 'broken': 'Сломана по резьбе', 'bent': 'Погнута',
+                'torn': 'Сорвана (сварка ок)', 'shifted': 'Смещение'}
+UNKNOWN = 'Не указано'
+MASS_MIN = 10            # кузов с ≥10 дефектными шпильками за день — «массовое событие» (как у прежней карты)
 
 
-def summary(rows, titles):
-    """Сводка записей журнала за период: итоги и разбивки (по убыванию; недели — по порядку)."""
-    def count(key):
-        return Counter(r[key] or 'не указано' for r in rows).most_common()
+def _photos():
+    """деталь → адрес картинки «вид шпильки» (data/uploads/studs/parts/, её же показывает «Записать»):
+    первая загруженная из каталога — фото в карточке шпильки, как у прежней карты."""
+    out = {}
+    for r in get_db().execute('SELECT DISTINCT part, colour FROM stud WHERE active=1 ORDER BY part, colour'):
+        key = st.part_image_key(r['part'], r['colour'])
+        if not key or r['part'] in out:
+            continue
+        img = studs_bp._image_info('parts', key)
+        if img['has_image']:
+            out[r['part']] = f"/api/studs/parts/{quote(key)}/image?v={img['img_v']}"
+    return out
 
-    studs = Counter((titles.get(r['scheme_code'], r['scheme_code']), str(r['label']), r['station'] or '')
-                    for r in rows).most_common(TOP_STUDS)
-    return {
-        'total': len(rows),
-        'unreviewed': sum(1 for r in rows if not r['reviewed_at']),
-        'cars': len({r['vin_key'] for r in rows}),
-        'weeks': sorted(Counter(r['week'] for r in rows).items()),
-        'categories': count('category_label'),
-        'stations': count('station'),
-        'models': Counter(titles.get(r['scheme_code'], r['scheme_code']) for r in rows).most_common(),
-        'studs': [{'model': m, 'no': no, 'station': stn, 'n': n} for (m, no, stn), n in studs if n > 1],
-    }
+
+def panel_data():
+    """Модели 3D (порядок кнопок), шпилек по станциям у каждой (для «· 47 шп.»), записи журнала и
+    шпильки карты (деталь, схема-вид, фото) для карточки «Шпилька»."""
+    index = sm3._index()
+    have3d = sm3.scheme_models()
+    rows = sm3.journal_rows(0)
+    per_day = Counter((r['vin_key'], r['day']) for r in rows)
+    studs = {m: sm3.model_studs(m) for m in index['order']}
+    out = []
+    for r in rows:
+        model = have3d.get(r['scheme_code'])
+        if not model:
+            continue                       # модели без 3D (P01) в аналитике по карте нет
+        no = sm3.map_no(r['label'])
+        out.append({'model': model, 'week': r['week'], 'date': r['day'].isoformat(),
+                    'category': OLD_CATEGORY.get(r['category'] or '', UNKNOWN), 'studs': 1,
+                    'stud_no': no if no in studs[model] else None, 'location': r['station'] or UNKNOWN,
+                    'body_no': '…' + str(r['vin_key'])[-6:], 'part': r.get('part') or '',
+                    'mass': per_day[(r['vin_key'], r['day'])] >= MASS_MIN})
+    models = [{'id': m, 'brand': index['models'][m].get('brand', ''), 'title': index['models'][m].get('title', m)}
+              for m in index['order']]
+    station_studs = {m: dict(Counter(sm3.station_name(s.get('station')) or UNKNOWN for s in studs[m].values()))
+                     for m in index['order']}
+    by_model = Counter(r['model'] for r in out)
+    start = by_model.most_common(1)[0][0] if by_model else (index['order'][0] if index['order'] else '')
+    photos = _photos()
+    card = {m: {no: [s.get('part') or '', s.get('view') or '', photos.get(s.get('part') or '', '')]
+                for no, s in studs[m].items()} for m in index['order']}
+    return {'rows': out, 'models': models, 'stationStuds': station_studs, 'studs': card, 'start': start}
 
 
 @bp.route('/studs/map')
@@ -45,13 +78,5 @@ def old_page():
 
 @bp.route('/analytics/studs')
 def page():
-    weeks = sm3.weeks_arg() if 'weeks' in request.args else DEFAULT_WEEKS
-    rows = sm3.journal_rows(weeks)
-    titles = {r['code']: r['title'] for r in get_db().execute('SELECT code, title FROM stud_scheme')}
-    installed = sm3.scheme_models()
-    # карта открывается на модели, у которой за период больше всего записей (и есть 3D)
-    by_model = Counter(installed[r['scheme_code']] for r in rows if r['scheme_code'] in installed)
-    order = sm3._index()['order']
-    map_model = by_model.most_common(1)[0][0] if by_model else (order[0] if order else '')
-    return render_template('stud_map.html', s=summary(rows, titles), weeks=weeks, periods=PERIODS,
-                           since=sm3.period_start(weeks), map_model=map_model)
+    data = panel_data()
+    return render_template('stud_map.html', data=data, total=len(sm3.journal_rows(0)))

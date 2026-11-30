@@ -12,7 +12,7 @@
                                    (НЕ в git — модели сделаны из CAD кузовов OEM): studs.json, catalog.json,
                                    models/<узел>.glb. Другие файлы папки не отдаются. defects.json — не файл:
                                    считается из журнала (stud_defect) на каждый запрос.
-* /studs/3d/js/<файл>            — код карты (app/static/studmap3d.js) и three.js (app/static/vendor/three-r180/),
+* /studs/3d/js/<файл>            — код карты (app/static/studmap3d.js, studmap3d-bvh.js) и three.js (app/static/vendor/three-r180/),
                                    сжатые gzip на лету: на телефон идёт ~0,3 МБ вместо ~1 МБ.
 
 Модели не загружаются через сайт: папку studmap3d кладут в папку данных сервера. Новая модель — новая
@@ -48,7 +48,7 @@ CTX = ('record', 'analytics')
 NO_CATEGORY = 'Вид не указан'
 _MODEL = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$')
 _GLB = re.compile(r'^models/[A-Za-z0-9][A-Za-z0-9_-]{0,31}\.glb$')
-_JS = re.compile(r'^(studmap3d\.js|vendor/three-r180/[A-Za-z0-9_./-]+\.js)$')
+_JS = re.compile(r'^(studmap3d(-bvh)?\.js|vendor/three-r180/[A-Za-z0-9_./-]+\.js)$')
 _lock = threading.Lock()
 _index_cache = {}          # папка данных → (подпись файлов, список моделей)
 _gz_cache = {}             # путь → ((mtime, size), сжатые байты)
@@ -178,7 +178,7 @@ def stud_station(scheme_code, label):
 
 _JOURNAL_SQL = """
     SELECT d.id, d.created_at, d.vin_key, d.scheme_code, COALESCE(s.shop_no, CAST(d.stud_no AS TEXT)) AS label,
-           COALESCE(NULLIF(d.station, ''), NULLIF(s.station, '')) AS station, d.category, d.reviewed_at
+           COALESCE(NULLIF(d.station, ''), NULLIF(s.station, '')) AS station, d.category, d.reviewed_at, s.part
     FROM stud_defect d LEFT JOIN stud s ON s.stud_no = d.stud_no
 """
 
@@ -286,7 +286,7 @@ def page():
         models = {k: {**v, 'defects': stamp} for k, v in models.items()}
         defq = f'&weeks={weeks_arg()}'
     return render_template('stud_map3d.html', index={'order': index['order'], 'models': models}, ctx=ctx,
-                           lock=ctx == 'record' and request.args.get('lock') == '1', defq=defq)
+                           lock=bool(ctx) and request.args.get('lock') == '1', defq=defq)
 
 
 @bp.route('/studs/3d/data/<model>/<path:fname>')
