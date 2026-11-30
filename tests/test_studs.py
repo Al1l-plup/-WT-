@@ -98,6 +98,55 @@ def test_shop_numbers_not_overwritten_on_rerun(app):
         assert con.execute('SELECT COUNT(*) FROM stud').fetchone()[0] == 330
 
 
+def _migration(name):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name, ROOT / f'migrations/versions/{name}.py')
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_cs55_stations_from_register(app):
+    """0034: у всех 42 шпилек CS55 своя станция по нумерации цеха (Time Analysis: EC-10 1, FF-30 11, RF-60 18)."""
+    with _db(app) as con:
+        rows = con.execute("SELECT shop_no, station FROM stud WHERE scheme_code='CS55'").fetchall()
+    st_of = {r['shop_no']: r['station'] for r in rows}
+    assert len(st_of) == 42 and all(st_of.values())
+    counts = {}
+    for v in st_of.values():
+        counts[v] = counts.get(v, 0) + 1
+    assert counts == {'ENGINE COMP': 1, 'FRONT FLOOR': 11, 'REAR FLOOR': 18, 'WHEEL HOUSE': 12}
+    # на стыке переднего и заднего пола — по номеру, а не по зоне 3D; арки — обе стороны
+    assert (st_of['8001'], st_of['8012'], st_of['8013'], st_of['8018'], st_of['8019'], st_of['8030']) == (
+        'ENGINE COMP', 'FRONT FLOOR', 'REAR FLOOR', 'REAR FLOOR', 'REAR FLOOR', 'REAR FLOOR')
+    assert st_of['8031'] == st_of['8043'] == 'WHEEL HOUSE' and '8037' not in st_of
+
+
+def test_cs55_stations_signed_in_change_log(app):
+    """На сервере аудит уже включён: правки 0034 видны в Журнале правок с подписью миграции."""
+    mod = _migration('0034_stud_cs55_stations')
+    with _db(app) as con:
+        con.execute("UPDATE stud SET station=NULL WHERE scheme_code='CS55'")         # как до 0034
+        mod.signed(con.execute, '0034', lambda: mod.apply_stations(con.execute, mod.load_data()))
+        rows = con.execute("SELECT author, batch_id FROM change_log WHERE author='миграция 0034'").fetchall()
+        assert con.execute("SELECT COUNT(*) FROM stud WHERE scheme_code='CS55' AND station IS NULL").fetchone()[0] == 0
+    assert len(rows) == 42 and {r['batch_id'] for r in rows} == {'migration-0034'}
+
+
+def test_cs55_station_set_by_hand_not_overwritten(app):
+    """Повтор данных 0034 не затирает станцию, поправленную руками."""
+    mod = _migration('0034_stud_cs55_stations')
+    with _db(app) as con:
+        con.execute("UPDATE stud SET station='BODY SIDE' WHERE scheme_code='CS55' AND shop_no='8031'")
+        mod.apply_stations(con.execute, mod.load_data())
+        assert con.execute("SELECT station FROM stud WHERE scheme_code='CS55' AND shop_no='8031'").fetchone()[0] == 'BODY SIDE'
+
+
+def test_stick_category_is_called_neprovar():
+    """Вид дефекта «stick» на кнопке — «Непровар»: в реестре цеха «Склейка / Stick Weld» — это непровар."""
+    assert st.CATEGORIES['stick'] == 'Непровар'
+
+
 def test_catalog_api(client):
     d = client.get('/api/studs/catalog').get_json()
     assert [s['code'] for s in d['schemes']] == ['P01G', 'A01', 'CS55', 'A13T']
