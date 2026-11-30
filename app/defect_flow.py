@@ -189,8 +189,15 @@ def area_base(area):
     return area[:-2] if area and area[-2:] in ('-L', '-R') else (area or '')
 
 
+# Зона «весь бренд»: все участки и станции бренда, в том числе те, что появятся позже. Её ставит
+# специалист WeldTeam в боте («🏷 Мои бренды»); бренд сверяется в in_zones, здесь — любой участок.
+BRAND_WHOLE = '*'
+
+
 def zone_covers(zone, area, station=''):
     """Зона покрывает дефект с этим участком и станцией."""
+    if zone == BRAND_WHOLE:
+        return True
     if is_station_zone(zone):
         return bool(station) and zone == station
     return area_covered(zone, area)
@@ -264,7 +271,8 @@ def zone_choices(conn):
 
 def clean_zone_map(conn, areas_map):
     """Проверить и упростить выбор зон {brand_id: [зоны]} → (map, неизвестные).
-    Выбран участок или сторона целиком — станции внутри лишние. Неизвестный бренд или зона — в ошибки.
+    Выбран участок или сторона целиком — станции внутри лишние; выбран весь бренд (BRAND_WHOLE) —
+    лишнее всё остальное по бренду. Неизвестный бренд или зона — в ошибки.
     Ввод приводится рабочим ключом; старая запись вида 'EC2' понимается как участок 'EC'."""
     parents = _zone_parents(zone_tree(conn))
     out, unknown = {}, []
@@ -275,6 +283,12 @@ def clean_zone_map(conn, areas_map):
             unknown.append(str(bid))
             continue
         par = parents.get(bid, {})
+        if any(str(s).strip() == BRAND_WHOLE for s in segs or []):
+            if par:
+                out[bid] = [BRAND_WHOLE]
+            else:
+                unknown.append(str(bid))
+            continue
         codes = set()
         for s in segs or []:
             c = code_key(s)
