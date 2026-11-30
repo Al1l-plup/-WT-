@@ -583,8 +583,16 @@ fetch('/api/me').then(r=>r.json()).then(me=>{
   $('defectList').innerHTML = `<div class="alert alert-danger" style="margin:.75rem">Нет связи с сервером.
     <button class="btn btn-ghost btn-sm" onclick="location.reload()">↻ Повторить</button></div>`;
 });
-// ссылка на дефект (#d123): на телефоне сразу открываем его окно, «назад» вернёт к списку
+// ссылка на дефект (#d123): на телефоне сразу открываем его окно, «назад» вернёт к списку.
+// #mine — кнопка «Мои входящие» из Telegram: вкладка входящих, а не та, что была открыта последней.
 function openFromHash(){
+  if (location.hash === '#mine'){
+    history.replaceState(null, '', location.pathname + location.search);
+    TAB = 'mine'; openId = null;
+    document.querySelectorAll('.dtab').forEach(t => t.classList.toggle('active', t.dataset.tab === 'mine'));
+    renderRows();
+    return;
+  }
   const m = /^#d(\d+)$/.exec(location.hash);
   if (m && isCompact()){ history.replaceState(null, '', location.pathname + location.search); openDefectSheet(+m[1]); }
 }

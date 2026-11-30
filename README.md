@@ -71,7 +71,8 @@ python run.py                     # разработка; python wsgi.py — к�
 (в `.env`) получает права администратора.
 
 Чтобы проверить изменения на **копии рабочей базы**, а не на ней самой:
-`python scripts/qa_server.py` (копия — во временной папке, удаляется `--clean`).
+`python scripts/qa_server.py` (копия — во временной папке, удаляется `--clean`). С Telegram —
+`--telegram` и отдельный тестовый бот (см. раздел 11 [`docs/DEFECTS_4M_WORKFLOW.md`](docs/DEFECTS_4M_WORKFLOW.md)).
 
 ## Сервер цеха
 
@@ -85,6 +86,8 @@ python run.py                     # разработка; python wsgi.py — к�
   `powershell -ExecutionPolicy Bypass -File C:\WeldTeam\deploy\update.ps1` (тоже от администратора).
   Миграции базы применяются при перезапуске службы.
 - Порт и прочие настройки — в `C:\WeldTeam\.env`; лог — `C:\WeldTeam\logs\server.log`.
+- **Telegram-бот** (токен от @BotFather, адрес сайта для кнопок): `deploy\telegram_setup.ps1` от
+  администратора — место для токена в `.env`, проверка бота, перезапуск службы.
 
 Скрипты в `deploy/` — источник правды по установке; ручная пошаговая инструкция —
 [`docs/DEPLOY_WINDOWS.md`](docs/DEPLOY_WINDOWS.md) (версии в ней могут отставать от скриптов).
@@ -105,7 +108,8 @@ python run.py                     # разработка; python wsgi.py — к�
 
 Читаются из `.env` (пример — [`.env.example`](.env.example), значения по умолчанию и полный
 список — [`app/config.py`](app/config.py)). Главное: `SECRET_KEY`, `HOST`, `PORT`, `ADMIN_EMAIL`;
-Telegram-уведомления включаются только при заданном токене бота.
+Telegram-уведомления включаются только при заданном токене бота; кто и что получает (в том числе
+начальники участков) — [`docs/DEFECTS_4M_WORKFLOW.md`](docs/DEFECTS_4M_WORKFLOW.md), раздел 11.
 
 ## Проверки
 
