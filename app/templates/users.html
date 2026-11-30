@@ -15,14 +15,22 @@
     .u-inactive td{opacity:.5}
     .rowbtn{cursor:pointer;padding:6px 11px;border:1px solid var(--border);border-radius:6px;background:var(--card);font-size:13px;color:inherit}
     .rowbtn:hover{border-color:var(--accent)}
-    .u-dept{padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:inherit;font-size:13px}
-    #tempDlg,#areaDlg{border:1px solid var(--border);border-radius:12px;background:var(--card);color:inherit;max-width:440px;width:92%;padding:0}
-    #tempDlg::backdrop,#areaDlg::backdrop{background:rgba(0,0,0,.5)}
+    .u-dept,.u-role,.fld-in{padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:inherit;font-size:13px}
+    #tempDlg,#areaDlg,#tgDlg{border:1px solid var(--border);border-radius:12px;background:var(--card);color:inherit;max-width:440px;width:92%;padding:0}
+    #tempDlg::backdrop,#areaDlg::backdrop,#tgDlg::backdrop{background:rgba(0,0,0,.5)}
     #areaDlg{max-height:85vh;overflow:auto}   /* длинный список участков — скролл внутри, кнопки не уезжают за экран */
     .tempbox{padding:22px}
     .temppw{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:24px;font-weight:700;letter-spacing:1px;
             background:var(--bg);border:1px dashed var(--accent);border-radius:8px;padding:12px;text-align:center;margin:12px 0;user-select:all}
-    @media (max-width:640px){ .rowbtn,.u-dept{min-height:44px} }
+    .tglink{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px;word-break:break-all;background:var(--bg);
+            border:1px dashed var(--accent);border-radius:8px;padding:12px;margin:12px 0;user-select:all}
+    .tgcell{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
+    .addrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0 12px}
+    .addrow .fld-in{min-width:0;flex:1 1 130px}
+    @media (max-width:640px){
+      .rowbtn,.u-dept,.u-role,.fld-in{min-height:44px}
+      .u-dept,.u-role,.fld-in{font-size:16px}   /* поля от 16px — iOS не увеличивает страницу */
+    }
   </style>
 </head>
 <body>
@@ -48,16 +56,42 @@
        можно <b>передать</b> другому (кнопка «Сделать админом»); корневой админ по почте — всегда.
        Пароли хранятся хешами и не показываются — при необходимости <b>«Сбросить пароль»</b>
        (система выдаст одноразовый временный).</p>
+    <p><b>Роль на участке</b> решает, что человеку приходит в Telegram по его зонам:
+       <b>начальник участка</b> — все дефекты, закрытия и итог дня (без зон — весь цех);
+       <b>мастер</b> — дефекты во входящих и напоминания; <b>оператор</b> — новые дефекты и повторы
+       на своих станциях (без зон — ничего). Подключить Telegram можно ссылкой-приглашением —
+       и тем, у кого нет входа на сайт (раздел «Только Telegram» ниже).</p>
   </div>
 
   <div id="alert"></div>
   <div class="card" style="overflow-x:auto">
     <table class="tbl tbl-mobile" id="utbl">
       <thead><tr>
-        <th>Сотрудник</th><th>Логин (почта)</th><th>Отдел</th><th>Зоны ответственности</th><th>Роль</th>
+        <th>Сотрудник</th><th>Логин (почта)</th><th>Отдел</th><th>Зоны и роль на участке</th><th>Роль</th>
         <th>Статус</th><th style="text-align:right">Действия</th>
       </tr></thead>
       <tbody id="ubody"><tr><td colspan="7">Загрузка…</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="card" style="overflow-x:auto;margin-top:16px">
+    <h2 style="margin:0 0 4px;font-size:17px">Только Telegram — без входа на сайт</h2>
+    <p style="color:var(--muted);font-size:13px;margin:0 0 10px">Операторы и все, у кого нет почты для
+       входа: добавьте сотрудника, задайте зоны и роль, нажмите «Пригласить» и откройте ссылку на его
+       телефоне (или перешлите ему) — он нажмёт Start в боте, и уведомления пойдут.</p>
+    <div class="addrow">
+      <input class="fld-in" id="sSurname" placeholder="Фамилия" maxlength="20" aria-label="Фамилия">
+      <input class="fld-in" id="sName" placeholder="Имя" maxlength="100" aria-label="Имя">
+      <select class="u-dept" id="sDept" aria-label="Отдел"></select>
+      <select class="u-role" id="sRole" aria-label="Роль на участке"></select>
+      <button class="rowbtn" id="sAdd" type="button">Добавить</button>
+    </div>
+    <input class="fld-in" id="sFilter" placeholder="Поиск по фамилии" aria-label="Поиск по фамилии" style="width:100%;margin-bottom:8px">
+    <table class="tbl tbl-mobile" id="stbl">
+      <thead><tr>
+        <th>Сотрудник</th><th>Отдел</th><th>Зоны и роль на участке</th><th>Статус</th><th style="text-align:right">Действия</th>
+      </tr></thead>
+      <tbody id="sbody"><tr><td colspan="5">Загрузка…</td></tr></tbody>
     </table>
   </div>
 </div>
@@ -87,11 +121,30 @@
   </div>
 </dialog>
 
+<dialog id="tgDlg">
+  <div class="tempbox">
+    <h3 style="margin:0 0 4px">Приглашение в Telegram</h3>
+    <p style="color:var(--muted);font-size:13px;margin:0" id="tgWho"></p>
+    <div class="tglink" id="tgLink"></div>
+    <p style="color:var(--muted);font-size:13px;margin:0 0 12px">Откройте ссылку на телефоне сотрудника
+       или перешлите её ему — он нажмёт <b>Start</b>, и бот ответит, что уведомления подключены.
+       Ссылка одноразовая: новое приглашение отменяет прежнее.</p>
+    <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
+      <button class="btn btn-ghost" id="tgShare" type="button" hidden>Отправить</button>
+      <button class="btn btn-ghost" id="tgCopy" type="button">Скопировать</button>
+      <button class="btn btn-primary" id="tgClose" type="button">Готово</button>
+    </div>
+  </div>
+</dialog>
+
 <script>
 const $ = s => document.querySelector(s);
 let DEPTS = [];
 let AREAS_REF = {brands:[], areas:{}};
 let USERS_BY_ID = {};
+let ROLES = {};
+let TG_ON = false;
+let STAFF = [];
 
 function alertMsg(type, msg){
   $('#alert').innerHTML = `<div class="alert alert-${type}" style="margin-bottom:12px">${msg}</div>`;
@@ -104,11 +157,13 @@ async function load(){
   const d = await r.json();
   DEPTS = d.departments;
   AREAS_REF = d.areas_ref || {brands:[], areas:{}};
+  ROLES = d.area_roles || {};
+  TG_ON = !!d.tg_available;
+  STAFF = d.staff || [];
   USERS_BY_ID = {};
-  d.users.forEach(u => { USERS_BY_ID[u.UniqueID] = u; });
+  d.users.concat(STAFF).forEach(u => { USERS_BY_ID[u.UniqueID] = u; });
   $('#ubody').innerHTML = d.users.map(u => {
     const fio = [u.surname, u.name, u.father_name].filter(Boolean).join(' ');
-    const opts = DEPTS.map(x => `<option value="${escapeHtml(x)}" ${x===u.department?'selected':''}>${escapeHtml(deptLabel(x))}</option>`).join('');
     const role = u.is_root
       ? '<span class="role-badge role-admin" title="Админ по почте — всегда">админ · по почте</span>'
       : (u.role === 'admin'
@@ -122,7 +177,7 @@ async function load(){
     return `<tr class="${u.is_active ? '' : 'u-inactive'}" data-id="${u.UniqueID}" data-admin="${u.role==='admin'?1:0}">
       <td data-label="Сотрудник">${escapeHtml(fio || '—')}${u.position ? '<br><span style="opacity:.6;font-size:12px">'+escapeHtml(u.position)+'</span>' : ''}</td>
       <td data-label="Логин">${escapeHtml(u.login || '—')}</td>
-      <td data-label="Отдел"><select class="u-dept" ${u.role==='admin'?'title="Админ определяется по почте"':''}>${opts}</select></td>
+      <td data-label="Отдел"><select class="u-dept" ${u.role==='admin'?'title="Админ определяется по почте"':''}>${deptOptions(u.department)}</select></td>
       <td data-label="Зоны">${zonesCell(u)}</td>
       <td data-label="Роль">${role}</td>
       <td data-label="Статус">${status}</td>
@@ -133,28 +188,84 @@ async function load(){
       </td>
     </tr>`;
   }).join('') || '<tr><td colspan="7">Нет учётных записей</td></tr>';
+  $('#sDept').innerHTML = deptOptions('Производство');
+  $('#sRole').innerHTML = roleOptions('operator');
+  renderStaff();
+  bindRows($('#ubody'));
+}
 
-  $('#ubody').querySelectorAll('tr[data-id]').forEach(tr => {
+function deptOptions(sel){
+  return DEPTS.map(x => `<option value="${escapeHtml(x)}" ${x===sel?'selected':''}>${escapeHtml(deptLabel(x))}</option>`).join('');
+}
+
+function roleOptions(sel){
+  return '<option value="">— роль на участке</option>' + Object.entries(ROLES)
+    .map(([k, v]) => `<option value="${k}" ${k===sel?'selected':''}>${escapeHtml(v)}</option>`).join('');
+}
+
+function renderStaff(){
+  const q = ($('#sFilter').value || '').trim().toLowerCase();
+  const rows = STAFF.filter(u => !q || [u.surname, u.name].join(' ').toLowerCase().includes(q));
+  $('#sbody').innerHTML = rows.map(u => {
+    const fio = [u.surname, u.name, u.father_name].filter(Boolean).join(' ');
+    const status = u.is_active ? '<span class="badge bs">активен</span>' : '<span class="badge bm">отключён</span>';
+    return `<tr class="${u.is_active ? '' : 'u-inactive'}" data-id="${u.UniqueID}">
+      <td data-label="Сотрудник">${escapeHtml(fio || '—')}${u.position ? '<br><span style="opacity:.6;font-size:12px">'+escapeHtml(u.position)+'</span>' : ''}</td>
+      <td data-label="Отдел"><select class="u-dept">${deptOptions(u.department)}</select></td>
+      <td data-label="Зоны">${zonesCell(u, true)}</td>
+      <td data-label="Статус">${status}</td>
+      <td data-label="Действия" style="text-align:right;white-space:nowrap">
+        <button class="rowbtn act-toggle">${u.is_active ? 'Отключить' : 'Включить'}</button>
+      </td>
+    </tr>`;
+  }).join('') || `<tr><td colspan="5">${q ? 'Никого не нашли' : 'Нет сотрудников без входа на сайт'}</td></tr>`;
+  bindRows($('#sbody'));
+}
+
+function bindRows(tbody){
+  tbody.querySelectorAll('tr[data-id]').forEach(tr => {
     const id = tr.dataset.id;
     tr.querySelector('.u-dept').onchange = e => saveDept(id, e.target.value);
-    tr.querySelector('.act-reset').onclick = () => resetPw(id);
+    const resetEl = tr.querySelector('.act-reset');
+    if (resetEl) resetEl.onclick = () => resetPw(id);
     tr.querySelector('.act-toggle').onclick = () => toggleActive(id, tr.querySelector('.act-toggle').textContent === 'Включить');
     const roleEl = tr.querySelector('.act-role');
     if (roleEl) roleEl.onclick = () => saveRole(id, tr.dataset.admin === '1' ? 'user' : 'admin');
     const aEl = tr.querySelector('.act-areas');
     if (aEl) aEl.onclick = () => openAreas(USERS_BY_ID[id]);
+    const rEl = tr.querySelector('.u-role');
+    if (rEl) rEl.onchange = e => saveAreaRole(id, e.target.value);
+    const iEl = tr.querySelector('.act-invite');
+    if (iEl) iEl.onclick = () => invite(USERS_BY_ID[id]);
+    const uEl = tr.querySelector('.act-tgoff');
+    if (uEl) uEl.onclick = () => tgOff(id);
   });
 }
 
-function zonesCell(u){
-  if (u.department !== 'Производство' && u.department !== 'ИТО') return '<span style="opacity:.5">—</span>';
+// Зоны + роль на участке + Telegram. Зоны и роль — у Производства и ИТО (и у всех, где роль уже
+// стоит, чтобы её можно было снять); staff — сотрудники без входа на сайт: им всё это всегда.
+function zonesCell(u, staff){
+  const zoned = staff || u.department === 'Производство' || u.department === 'ИТО' || u.area_role;
+  if (!zoned) return '<span style="opacity:.5">—</span>';
   const am = u.areas || {};
   const parts = (AREAS_REF.brands || []).map(b => {
     const segs = am[b.id] || am[String(b.id)] || [];
     return segs.length ? `${escapeHtml(b.name)}: ${escapeHtml(segs.join(','))}` : null;
   }).filter(Boolean);
-  const summary = parts.length ? parts.join(' · ') : '<span style="opacity:.6">не задано</span>';
-  return `${summary} <button class="rowbtn act-areas" style="margin-left:6px">Настроить</button>`;
+  const noZones = u.area_role === 'operator' ? '<span class="badge bw">не задано — сообщений не будет</span>'
+    : u.area_role === 'head' ? '<span class="badge bw">не задано — весь цех</span>' : '<span style="opacity:.6">не задано</span>';
+  const summary = parts.length ? parts.join(' · ') : noZones;
+  return `${summary} <button class="rowbtn act-areas" style="margin-left:6px">Настроить</button>
+    <div class="tgcell"><select class="u-role" aria-label="Роль на участке">${roleOptions(u.area_role || '')}</select>${tgCell(u, staff)}</div>`;
+}
+
+// Telegram: подключён ли; «Пригласить» — ссылка в бота (вход на сайт не нужен); «Отключить» — снять привязку.
+function tgCell(u, staff){
+  const badge = u.tg_connected ? '<span class="badge bs">Telegram ✓</span>'
+    : `<span class="badge ${staff || u.area_role ? 'bw' : 'bm'}">нет Telegram</span>`;
+  const inviteBtn = TG_ON ? `<button class="rowbtn act-invite">${u.tg_connected ? 'Новая ссылка' : 'Пригласить'}</button>` : '';
+  const offBtn = u.tg_connected ? '<button class="rowbtn act-tgoff">Отключить Telegram</button>' : '';
+  return badge + inviteBtn + offBtn;
 }
 
 let areaEditId = null;
@@ -165,27 +276,34 @@ function openAreas(u){
   $('#areaDlg').showModal();
 }
 
+async function putUser(id, body){
+  const r = await fetch(`/api/admin/users/${id}`, {method:'PUT', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify(body)});
+  return [r, await r.json()];
+}
+
 async function saveRole(id, role){
   const verb = role === 'admin' ? 'выдать админские права' : 'снять админские права';
   if (!confirm(`Точно ${verb}? Изменение вступит в силу при следующем входе пользователя.`)) return;
-  const r = await fetch(`/api/admin/users/${id}`, {method:'PUT', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({role})});
-  const d = await r.json();
+  const [r, d] = await putUser(id, {role});
   if (r.ok){ alertMsg('success', role === 'admin' ? 'Выданы админские права' : 'Админские права сняты'); load(); }
   else alertMsg('danger', d.message || 'Ошибка');
 }
 
+async function saveAreaRole(id, role){
+  const [r, d] = await putUser(id, {area_role: role || null});
+  if (r.ok) alertMsg('success', role ? `Роль на участке: ${escapeHtml(ROLES[role])}` : 'Роль на участке снята');
+  else alertMsg('danger', d.message || 'Ошибка');
+  load();
+}
+
 async function saveDept(id, dept){
-  const r = await fetch(`/api/admin/users/${id}`, {method:'PUT', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({department: dept})});
-  const d = await r.json();
-  if (r.ok) alertMsg('success', 'Отдел обновлён'); else alertMsg('danger', d.message || 'Ошибка');
+  const [r, d] = await putUser(id, {department: dept});
+  if (r.ok){ alertMsg('success', 'Отдел обновлён'); load(); } else alertMsg('danger', d.message || 'Ошибка');
 }
 
 async function toggleActive(id, activate){
-  const r = await fetch(`/api/admin/users/${id}`, {method:'PUT', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({is_active: activate})});
-  const d = await r.json();
+  const [r, d] = await putUser(id, {is_active: activate});
   if (r.ok){ alertMsg('success', activate ? 'Аккаунт включён' : 'Аккаунт отключён'); load(); }
   else alertMsg('danger', d.message || 'Ошибка');
 }
@@ -201,6 +319,38 @@ async function resetPw(id){
   load();
 }
 
+async function invite(u){
+  const r = await fetch(`/api/admin/users/${u.UniqueID}/tg-invite`, {method:'POST'});
+  const d = await r.json();
+  if (!r.ok){ alertMsg('danger', d.message || 'Ошибка'); return; }
+  $('#tgWho').textContent = [u.surname, u.name].filter(Boolean).join(' ') + ' · ' + (ROLES[u.area_role] || deptLabel(u.department));
+  $('#tgLink').textContent = d.link;
+  $('#tgCopy').textContent = 'Скопировать';
+  $('#tgShare').hidden = !navigator.share;
+  $('#tgDlg').showModal();
+}
+
+async function tgOff(id){
+  if (!confirm('Отключить Telegram этому сотруднику? Уведомления перестанут приходить.')) return;
+  const r = await fetch(`/api/admin/users/${id}/tg-unlink`, {method:'POST'});
+  if (r.ok){ alertMsg('success', 'Telegram отключён'); load(); } else alertMsg('danger', 'Ошибка');
+}
+
+$('#sAdd').onclick = async () => {
+  const body = {surname: $('#sSurname').value.trim(), name: $('#sName').value.trim(),
+                department: $('#sDept').value, area_role: $('#sRole').value || null};
+  if (!body.surname || !body.name){ alertMsg('danger', 'Укажите фамилию и имя'); return; }
+  const r = await fetch('/api/admin/staff', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+  const d = await r.json();
+  if (!r.ok){ alertMsg('danger', d.message || 'Ошибка'); return; }
+  $('#sSurname').value = ''; $('#sName').value = '';
+  alertMsg('success', 'Сотрудник добавлен — задайте зоны и пригласите в Telegram');
+  await load();
+  const u = USERS_BY_ID[d.id];
+  if (u) openAreas(u);
+};
+$('#sFilter').addEventListener('input', renderStaff);
+
 $('#areaCancel').onclick = () => $('#areaDlg').close();
 $('#areaSave').onclick = async () => {
   const map = ZonePicker.read($('#areaBody'));
@@ -215,6 +365,15 @@ $('#tempClose').onclick = () => $('#tempDlg').close();
 $('#tempCopy').onclick = async () => {
   try { await navigator.clipboard.writeText($('#tempPw').textContent); $('#tempCopy').textContent = 'Скопировано ✓'; }
   catch { /* нет доступа к буферу — пароль виден, перепишут вручную */ }
+};
+$('#tgClose').onclick = () => { $('#tgDlg').close(); load(); };
+$('#tgCopy').onclick = async () => {
+  try { await navigator.clipboard.writeText($('#tgLink').textContent); $('#tgCopy').textContent = 'Скопировано ✓'; }
+  catch { /* нет доступа к буферу — ссылку видно, её можно выделить */ }
+};
+$('#tgShare').onclick = async () => {
+  try { await navigator.share({title: 'Уведомления о дефектах', text: 'Подключите уведомления о дефектах — откройте ссылку и нажмите Start:', url: $('#tgLink').textContent}); }
+  catch { /* отменили отправку */ }
 };
 
 load();

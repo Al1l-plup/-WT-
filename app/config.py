@@ -58,6 +58,9 @@ class Config:
     TG_REMIND_FROM = os.environ.get('WELDTEAM_REMIND_FROM', '07:30')
     TG_REMIND_TO = os.environ.get('WELDTEAM_REMIND_TO', '16:30')
     TG_REMIND_INTERVAL_MIN = int(os.environ.get('WELDTEAM_REMIND_INTERVAL_MIN', '60'))
+    # Итог дня начальникам участков (worker.area_role='head'): время ЧЧ:ММ, локальное. Уходит один
+    # раз в день в первый тик не раньше этого времени; пусто или off — итог выключен.
+    TG_AREA_SUMMARY_AT = os.environ.get('WELDTEAM_AREA_SUMMARY_AT', '16:30')
 
     # Запускать миграции БД при старте приложения.
     RUN_MIGRATIONS = True
