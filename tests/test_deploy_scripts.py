@@ -74,6 +74,9 @@ def test_telegram_setup_keeps_token_secret_and_order():
     assert src.index('Copy-Item $envFile $backup') < src.index('AppendAllText')
     assert src.index('/getMe') < src.index('Restarting service')
     assert 'IsInRole([Security.Principal.WindowsBuiltinRole]::Administrator)' in src
+    # имя бота и адрес сайта можно передать параметрами — руками вставляется только токен
+    assert "'WELDTEAM_TG_BOT_USERNAME' = $BotName" in src and "'WELDTEAM_SITE_URL' = $SiteUrl" in src
+    assert "'WELDTEAM_TG_BOT_TOKEN' = ''" in src
 
 
 def _tg_check_code():
@@ -93,3 +96,25 @@ def test_telegram_setup_check_stops_without_token(tmp_path, env, line):
     (tmp_path / '.env').write_text(env, encoding='utf-8')
     r = subprocess.run([sys.executable, str(code), str(tmp_path / '.env')], capture_output=True, text=True, timeout=60)
     assert r.returncode == 2 and line in r.stdout, r.stdout + r.stderr
+
+
+@pytest.mark.skipif(not (shutil.which('powershell') or shutil.which('pwsh')), reason='нет PowerShell')
+def test_telegram_setup_adds_only_missing_lines(tmp_path):
+    """Блок «место для токена» из скрипта, как есть: копия .env, пустой токен, имя бота и адрес —
+    из параметров; строка, что уже есть в .env, не дублируется и не меняется."""
+    block = re.search(r'(# 1\) Empty lines.*?)\r?\n# 2\)', _tg_setup(), re.S).group(1)
+    env = tmp_path / '.env'
+    env.write_text('HOST=0.0.0.0\nWELDTEAM_SITE_URL=http://old:5000\n', encoding='utf-8')
+    script = tmp_path / 'block.ps1'
+    script.write_text("$ErrorActionPreference='Stop'\nfunction Info($m){ Write-Host $m }\n"
+                      f"$envFile='{env}'\n$BotName='@shop_bot'\n$SiteUrl='http://new:8090'\n" + block,
+                      encoding='ascii')
+    ps = shutil.which('powershell') or shutil.which('pwsh')
+    r = subprocess.run([ps, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', str(script)],
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stdout + r.stderr
+    lines = env.read_text(encoding='utf-8').splitlines()
+    assert lines[:2] == ['HOST=0.0.0.0', 'WELDTEAM_SITE_URL=http://old:5000']        # старое — как было
+    assert 'WELDTEAM_TG_BOT_TOKEN=' in lines and 'WELDTEAM_TG_BOT_USERNAME=shop_bot' in lines
+    assert sum(1 for x in lines if x.startswith('WELDTEAM_SITE_URL=')) == 1
+    assert len(list(tmp_path.glob('.env.bak-*'))) == 1

@@ -11,6 +11,9 @@
     3. Checks the values without printing the token, asks Telegram who the bot is (getMe)
        with the server's own Python - the same HTTPS check the site uses - and only then
        restarts the service and looks for the Telegram start lines in logs\server.log.
+  With -BotName <name> -SiteUrl <address> the new lines come prefilled - only the token is
+  pasted by hand:
+      ... telegram_setup.ps1 -BotName my_bot -SiteUrl http://<server>:<port>
   The token is a secret: it stays only in .env. -NoEdit skips Notepad on a re-run.
   Run it yourself (it waits for Notepad and Enter), not from a non-interactive tool.
   Messages are in English on purpose (reliable under any Windows codepage).
@@ -19,6 +22,7 @@ param(
   [string]$Dir     = 'C:\WeldTeam',
   [string]$Branch  = 'PROD',
   [string]$Service = 'WeldTeamMES',
+  [string]$BotName = '',
   [string]$SiteUrl = '',
   [switch]$NoEdit
 )
@@ -42,7 +46,9 @@ $ErrorActionPreference = 'Stop'
 if ($head -and $head -ne $Branch) { Warn "Server checkout is on '$head', expected '$Branch' - run deploy\update.ps1 first." }
 
 # 1) Empty lines for missing keys. Only key NAMES are looked up; values are not read out.
-$keys = [ordered]@{ 'WELDTEAM_TG_BOT_TOKEN' = ''; 'WELDTEAM_TG_BOT_USERNAME' = ''; 'WELDTEAM_SITE_URL' = $SiteUrl }
+# -BotName / -SiteUrl prefill the new lines, so only the token is left to paste in Notepad.
+$keys = [ordered]@{ 'WELDTEAM_TG_BOT_TOKEN' = ''; 'WELDTEAM_TG_BOT_USERNAME' = $BotName.Trim().TrimStart('@');
+                    'WELDTEAM_SITE_URL' = $SiteUrl.Trim() }
 $missing = @($keys.Keys | Where-Object { -not (Select-String -Path $envFile -Pattern "^\s*$_\s*=" -Quiet) })
 if ($missing.Count) {
   $backup = "$envFile.bak-" + (Get-Date -Format 'yyyyMMdd-HHmmss')
