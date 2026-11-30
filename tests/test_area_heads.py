@@ -27,9 +27,9 @@ def _wid(db, login):
     return db.execute('SELECT UniqueID FROM worker WHERE login=?', (login,)).fetchone()[0]
 
 
-def _mark(db, login, chat, zones=(), head=True):
+def _mark(db, login, chat, zones=(), role='head'):
     wid = _wid(db, login)
-    db.execute('UPDATE worker SET is_area_head=?, tg_chat_id=? WHERE UniqueID=?', (int(head), chat, wid))
+    db.execute('UPDATE worker SET area_role=?, tg_chat_id=? WHERE UniqueID=?', (role, chat, wid))
     for brand_id, seg in zones:
         db.execute('INSERT INTO worker_area (worker_id, brand_id, segment) VALUES (?,?,?)', (wid, brand_id, seg))
     return wid
@@ -47,7 +47,7 @@ def _setup(app, register_client):
            'mb': _mark(db, 'h_mb@weldteam.kz', '602', [(CHERY, 'MB')]),
            'all': _mark(db, 'h_all@weldteam.kz', '603'),
            'notg': _mark(db, 'h_notg@weldteam.kz', None, [(CHERY, 'UB')]),
-           'w': _mark(db, 'w_ub@weldteam.kz', '605', [(CHERY, 'UB')], head=False)}
+           'w': _mark(db, 'w_ub@weldteam.kz', '605', [(CHERY, 'UB')], role=None)}
     db.commit()
     return otk, ids, db
 
@@ -225,22 +225,24 @@ def test_day_summary_can_be_switched_off(register_client, app):
 
 
 # ── отметка на «Пользователях» ───────────────────────────────────────────────
-def test_admin_marks_area_head(register_client):
+def test_admin_sets_area_role(register_client):
+    """Роль на участке ставит только администратор: начальник, мастер, оператор или пусто."""
     admin = register_client(department='WeldTeam', login=ADMIN_EMAIL)
     register_client(department='Производство', login='chief@weldteam.kz')
 
     def user():
         return next(u for u in admin.get('/api/admin/users').get_json()['users'] if u['login'] == 'chief@weldteam.kz')
     u = user()
-    assert u['is_area_head'] == 0 and u['tg_connected'] == 0
-    assert admin.put(f'/api/admin/users/{u["UniqueID"]}', json={'is_area_head': True}).status_code == 200
-    assert user()['is_area_head'] == 1
-    assert admin.put(f'/api/admin/users/{u["UniqueID"]}', json={'is_area_head': 'да'}).status_code == 400
-    assert admin.put(f'/api/admin/users/{u["UniqueID"]}', json={'is_area_head': False}).status_code == 200
-    assert user()['is_area_head'] == 0
+    assert u['area_role'] is None and u['tg_connected'] == 0
+    for role in ('head', 'master', 'operator'):
+        assert admin.put(f'/api/admin/users/{u["UniqueID"]}', json={'area_role': role}).status_code == 200
+        assert user()['area_role'] == role
+    assert admin.put(f'/api/admin/users/{u["UniqueID"]}', json={'area_role': 'boss'}).status_code == 400
+    assert admin.put(f'/api/admin/users/{u["UniqueID"]}', json={'area_role': None}).status_code == 200
+    assert user()['area_role'] is None
 
     worker = register_client(department='Производство')
-    assert worker.put(f'/api/admin/users/{u["UniqueID"]}', json={'is_area_head': True}).status_code == 403
+    assert worker.put(f'/api/admin/users/{u["UniqueID"]}', json={'area_role': 'head'}).status_code == 403
 
 
 # ── оформление: разметка, кнопки, запасной путь ──────────────────────────────
@@ -341,7 +343,7 @@ def test_heads_and_masters_by_side_station_and_brand(register_client, app):
     db = _db(app)
     for key, (chat, zones) in people.items():
         _mark(db, f'z_{key}@weldteam.kz', chat, zones)
-    _mark(db, 'z_master@weldteam.kz', '705', [(CHERY, 'BS L-20')], head=False)
+    _mark(db, 'z_master@weldteam.kz', '705', [(CHERY, 'BS L-20')], role=None)
     db.commit()
 
     def who_gets(station, brand='Chery', g=0):

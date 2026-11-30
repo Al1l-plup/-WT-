@@ -15,8 +15,11 @@
 контролёр — пинг тоже всем ОТК (а не только открывшему).
 Шлём только тем, кто подключил Telegram (worker.tg_chat_id задан) и активен.
 
-Начальники участков (worker.is_area_head) сверх этого получают всё о своих зонах — на любом
-этапе: новый дефект и повтор на точке, окончательное закрытие и итог дня (раздел ниже).
+Роль на участке (worker.area_role, ставит администратор) меняет, что человек получает:
+начальник участка — всё о своих зонах на любом этапе (новый дефект, повтор, закрытие, итог
+дня); оператор — только новый дефект и повтор на своих станциях, без пингов этапа и
+напоминаний; мастер и сотрудник без роли — пинги своего этапа, как описано выше.
+Сотрудник может быть без входа на сайт: привязка — по ссылке-приглашению от администратора.
 
 Без токена (config TG_BOT_TOKEN пуст) фоновый поток не стартует, а send_telegram
 возвращает ошибку «no token» — очередь просто копится/спит, ничего не ломается.
@@ -93,11 +96,13 @@ def _compose_stage_card(conn, c, dept, reminder=False):
 def resolve_recipients(conn, defect_id, dept, brand_txt, seg, station=''):
     """{worker_id: chat_id} — кому слать уведомление о попадании дефекта на этап dept.
     = ровно те, у кого дефект сейчас в «Мои входящие» (та же логика, что mine на доске):
-    работники этапа, у кого дефект попадает в их участок, или у кого зоны не заданы."""
+    работники этапа, у кого дефект попадает в их участок, или у кого зоны не заданы.
+    Операторы (area_role='operator') дефекты не берут — пингов этапа и напоминаний им нет."""
     recipients = {}
     brand_name = {bid: name for bid, name in conn.execute('SELECT UniqueID, brand FROM brand')}
-    for wid, chat in conn.execute('SELECT UniqueID, tg_chat_id FROM worker '
-                                  'WHERE department=? AND is_active=1 AND tg_chat_id IS NOT NULL', (dept,)):
+    for wid, chat in conn.execute("SELECT UniqueID, tg_chat_id FROM worker "
+                                  "WHERE department=? AND is_active=1 AND tg_chat_id IS NOT NULL "
+                                  "AND COALESCE(area_role, '') <> ?", (dept, ROLE_OPERATOR)).fetchall():
         zones = worker_areas(conn, wid)
         if not zones:
             recipients[wid] = chat                    # зоны не заданы → весь отдел по всем станциям
@@ -253,16 +258,21 @@ def process_reminders(conn, now_dt=None, remind_from='07:30', remind_to='16:30',
     return len(rows)
 
 
-# ── начальники участков ──────────────────────────────────────────────────────
-# Начальник участка (worker.is_area_head, отметку ставит администратор на «Пользователях»)
-# получает всё, что происходит в его зонах ответственности, — на любом этапе, а не только когда
-# дефект в его «Моих входящих»:
+# ── роли на участке: начальник участка, оператор ─────────────────────────────
+# Роль (worker.area_role) ставит администратор на «Пользователях».
+# Начальник участка получает всё, что происходит в его зонах ответственности, — на любом этапе,
+# а не только когда дефект в его «Моих входящих»:
 #   • новый дефект и повтор на точке — сразу при регистрации (enqueue_area_event);
 #   • окончательное закрытие — когда УЗК согласовал закрытие;
 #   • итог дня — один раз, в первый тик не раньше WELDTEAM_AREA_SUMMARY_AT (process_area_summaries).
-# Зоны — те же worker_area и та же проверка in_zones, что у «Моих входящих»; зон нет — весь цех.
+#   Зоны — те же worker_area и та же проверка in_zones, что у «Моих входящих»; зон нет — весь цех.
+# Оператор получает только новый дефект и повтор на своих станциях; зон нет — ничего (оператор
+# привязан к станции, весь цех ему не нужен). Кнопка «Открыть дефект» — если у него есть вход на сайт.
+# Мастер — пинги этапа и напоминания (resolve_recipients), как сотрудник отдела без роли.
 # Если по тому же дефекту человеку ещё ждёт отправки пинг этапа, подробное сообщение его заменяет:
 # одно событие — одно сообщение.
+ROLE_HEAD, ROLE_MASTER, ROLE_OPERATOR = 'head', 'master', 'operator'
+AREA_ROLES = {ROLE_HEAD: 'Начальник участка', ROLE_MASTER: 'Мастер', ROLE_OPERATOR: 'Оператор'}
 AREA_EVENTS = ('new', 'merged', 'reopened', 'closed')
 
 _FIELD_MAX = 300           # комментарий, причина, контрмера в сообщении — не длиннее
@@ -460,18 +470,25 @@ def _compose_area_closed(conn, c, approver_id=None, now_dt=None):
     return _join(lines)
 
 
+def _with_role(conn, role):
+    """[(worker_id, chat_id, есть ли вход на сайт)] активных сотрудников с этой ролью на участке и
+    подключённым Telegram."""
+    return conn.execute("SELECT UniqueID, tg_chat_id, COALESCE(login, '') <> '' FROM worker "
+                        "WHERE area_role=? AND is_active=1 AND tg_chat_id IS NOT NULL AND tg_chat_id <> '' "
+                        "ORDER BY UniqueID", (role,)).fetchall()
+
+
 def _area_heads(conn):
     """[(worker_id, chat_id)] активных начальников участков с подключённым Telegram."""
-    return conn.execute("SELECT UniqueID, tg_chat_id FROM worker WHERE COALESCE(is_area_head,0)=1 "
-                        "AND is_active=1 AND tg_chat_id IS NOT NULL AND tg_chat_id <> '' "
-                        "ORDER BY UniqueID").fetchall()
+    return [(wid, chat) for wid, chat, _site in _with_role(conn, ROLE_HEAD)]
 
 
-def _zone_test(conn, worker_id, brand_name):
-    """Функция «дефект в зоне этого начальника» (карточка _defect_card → bool). Зон нет — весь цех."""
+def _zone_test(conn, worker_id, brand_name, whole_shop=True):
+    """Функция «дефект в зоне этого сотрудника» (карточка _defect_card → bool). Зон нет — весь
+    цех (whole_shop) или ничего (оператору: он привязан к станции)."""
     zones = worker_areas(conn, worker_id)
     if not zones:
-        return lambda c: True
+        return (lambda c: True) if whole_shop else (lambda c: False)
     pairs = {(brand_name.get(b), z) for (b, z) in zones}
     return lambda c: in_zones(pairs, c['brand'], c['area'], c['station_zone'])
 
@@ -480,6 +497,14 @@ def area_heads_for(conn, card):
     """{worker_id: chat_id} — начальники участков, в чьи зоны попадает дефект."""
     brand_name = {bid: name for bid, name in conn.execute('SELECT UniqueID, brand FROM brand')}
     return {wid: chat for wid, chat in _area_heads(conn) if _zone_test(conn, wid, brand_name)(card)}
+
+
+def operators_for(conn, card):
+    """{worker_id: (chat_id, есть ли вход на сайт)} — операторы, на чьих станциях дефект. Зон нет —
+    никому: без станции оператор дефектов не получает."""
+    brand_name = {bid: name for bid, name in conn.execute('SELECT UniqueID, brand FROM brand')}
+    return {wid: (chat, site) for wid, chat, site in _with_role(conn, ROLE_OPERATOR)
+            if _zone_test(conn, wid, brand_name, whole_shop=False)(card)}
 
 
 def _queue_for_head(conn, worker_id, chat_id, body, defect_id, kind, buttons=None):
@@ -500,16 +525,18 @@ def _queue_for_head(conn, worker_id, chat_id, body, defect_id, kind, buttons=Non
 
 
 def enqueue_area_event(conn, defect_id, event, occurrence_id=None, actor_id=None):
-    """Поставить сообщения начальникам участков о событии дефекта. event: 'new' — новый дефект,
-    'merged' — повтор долит в открытый, 'reopened' — повтор переоткрыл закрытый, 'closed' — УЗК
-    согласовал закрытие (actor_id — кто). Пишет в ту же транзакцию. Возвращает число сообщений."""
+    """Поставить сообщения о событии дефекта начальникам участков и операторам. event: 'new' —
+    новый дефект, 'merged' — повтор долит в открытый, 'reopened' — повтор переоткрыл закрытый,
+    'closed' — УЗК согласовал закрытие (actor_id — кто; операторам не шлём). Пишет в ту же
+    транзакцию. Возвращает число сообщений."""
     if event not in AREA_EVENTS:
         raise ValueError(f'неизвестное событие: {event}')
     card = _defect_card(conn, defect_id)
     if not card:
         return 0
     heads = area_heads_for(conn, card)
-    if not heads:
+    operators = operators_for(conn, card) if event != 'closed' else {}
+    if not heads and not operators:
         return 0
     if event == 'closed':
         body, kind = _compose_area_closed(conn, card, actor_id), KIND_AREA_CLOSED
@@ -518,7 +545,10 @@ def enqueue_area_event(conn, defect_id, event, occurrence_id=None, actor_id=None
     buttons = _defect_buttons(defect_id, inbox=event != 'closed')   # закрытый — уже не во входящих
     for wid, chat in heads.items():
         _queue_for_head(conn, wid, chat, body, defect_id, kind, buttons)
-    return len(heads)
+    site_button = _defect_buttons(defect_id, inbox=False)   # «Мои входящие» оператору не нужны
+    for wid, (chat, has_site) in operators.items():
+        _queue(conn, wid, chat, body, defect_id, kind, parse_mode='HTML', buttons=site_button if has_site else None)
+    return len(heads) + len(operators)
 
 
 def _summary_time(value):
@@ -686,25 +716,55 @@ def start_reminder_scheduler(app, tick=60):
 
 
 # ── привязка аккаунта (long-polling, без вебхука/HTTPS) ───────────────────────
+def _who_text(conn, worker_id):
+    """Что человек будет получать: роль, зоны и смысл — ответ бота после подключения."""
+    role, dept = conn.execute('SELECT area_role, department FROM worker WHERE UniqueID=?', (worker_id,)).fetchone()
+    zones = _zones_label(conn, worker_id)
+    has_zones = bool(worker_areas(conn, worker_id))
+    if role == ROLE_HEAD:
+        what = 'все дефекты ваших зон: новые, повторы, закрытия и итог дня'
+    elif role == ROLE_OPERATOR:
+        what = ('новые дефекты и повторы на ваших станциях' if has_zones else
+                'станции пока не назначены — сообщений не будет, обратитесь к администратору')
+    else:
+        what = f'дефекты, которые приходят к вам во входящие (отдел «{dept_label(dept)}»), и напоминания'
+    return (f'Роль: {AREA_ROLES.get(role, "сотрудник отдела «" + dept_label(dept) + "»")}\n'
+            f'Зоны: {zones}\nБудете получать: {what}.\nОтключить — команда /stop.')
+
+
 def link_from_update(conn, update):
-    """Обработать одно обновление Telegram. На `/start <код>` привязывает chat_id к
-    работнику по tg_link_code. Возвращает (chat_id, ответный_текст) или (None, None)."""
+    """Обработать одно обновление Telegram. `/start <код>` — привязать chat_id к сотруднику по
+    tg_link_code (код даёт сайт: «Подключить Telegram» или приглашение администратора; вход на
+    сайт для этого не нужен). `/stop` — отключить. Возвращает (chat_id, ответ) или (None, None)."""
     msg = (update or {}).get('message') or {}
     chat = (msg.get('chat') or {}).get('id')
     text = (msg.get('text') or '').strip()
-    if not chat or not text.startswith('/start'):
+    if not chat or not text.startswith('/'):
+        return (None, None)
+    if text.split(maxsplit=1)[0] == '/stop':
+        n = conn.execute('UPDATE worker SET tg_chat_id=NULL WHERE tg_chat_id=?', (str(chat),)).rowcount
+        conn.commit()
+        return (chat, 'Уведомления о дефектах отключены. Подключить снова — по новой ссылке на сайте '
+                      'или у администратора.' if n else 'Этот чат не подключён к уведомлениям.')
+    if not text.startswith('/start'):
         return (None, None)
     parts = text.split(maxsplit=1)
     code = parts[1].strip() if len(parts) > 1 else ''
     if not code:
-        return (chat, 'Откройте «Подключить Telegram» на сайте — ссылка содержит код привязки.')
+        linked = conn.execute('SELECT UniqueID, surname, name FROM worker WHERE tg_chat_id=? AND is_active=1',
+                              (str(chat),)).fetchone()
+        if linked:
+            return (chat, f'Вы уже подключены: {linked[1]} {linked[2]}.\n' + _who_text(conn, linked[0]))
+        return (chat, 'Нужна ссылка с кодом: на сайте «Дефекты» → «Подключить Telegram» '
+                      'или приглашение от администратора.')
     row = conn.execute('SELECT UniqueID, surname, name FROM worker '
                        'WHERE tg_link_code=? AND is_active=1', (code,)).fetchone()
     if not row:
-        return (chat, 'Код не найден или устарел. Сгенерируйте новую ссылку на сайте.')
+        return (chat, 'Ссылка не найдена или устарела. Попросите новую: на сайте «Подключить Telegram» '
+                      'или у администратора.')
     conn.execute('UPDATE worker SET tg_chat_id=?, tg_link_code=NULL WHERE UniqueID=?', (str(chat), row[0]))
     conn.commit()
-    return (chat, f'Готово, {row[1]} {row[2]}! Уведомления о дефектах подключены. Отключить — на сайте.')
+    return (chat, f'✅ Готово, {row[1]} {row[2]}! Уведомления о дефектах подключены.\n' + _who_text(conn, row[0]))
 
 
 def _get_updates(token, offset, timeout):
