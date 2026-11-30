@@ -715,11 +715,22 @@ def start_reminder_scheduler(app, tick=60):
              frm, to, interval, summary_at or 'выключен')
 
 
-# ── привязка аккаунта (long-polling, без вебхука/HTTPS) ───────────────────────
+# ── бот: привязка, «Актуальные», /stop (long-polling, без вебхука/HTTPS) ──────
+# Внизу чата у подключённого — постоянная кнопка «📋 Актуальные» (и команда /actual в меню бота):
+# список открытых дефектов, за которые человек отвечает, по две строки: тип дефекта, точка,
+# станция; контролёр, дата, номер-ссылка. Зона — в заголовке, поэтому участка и модели в строках нет.
+BTN_ACTUAL = '📋 Актуальные'
+ACTUAL_KEYBOARD = json.dumps({'keyboard': [[{'text': BTN_ACTUAL}]], 'resize_keyboard': True, 'is_persistent': True},
+                             ensure_ascii=False)
+NO_KEYBOARD = json.dumps({'remove_keyboard': True})
+BOT_COMMANDS = [{'command': 'actual', 'description': 'Актуальные дефекты — мои станции'},
+                {'command': 'stop', 'description': 'Отключить уведомления'}]
+_ACTUAL_TEXT_MAX = 3600          # список режется по длине, остальное — «и ещё N на сайте»
+
+
 def _who_text(conn, worker_id):
-    """Что человек будет получать: роль, зоны и смысл — ответ бота после подключения."""
+    """Что человек будет получать: роль, зоны и смысл — ответ бота после подключения (HTML)."""
     role, dept = conn.execute('SELECT area_role, department FROM worker WHERE UniqueID=?', (worker_id,)).fetchone()
-    zones = _zones_label(conn, worker_id)
     has_zones = bool(worker_areas(conn, worker_id))
     if role == ROLE_HEAD:
         what = 'все дефекты ваших зон: новые, повторы, закрытия и итог дня'
@@ -728,43 +739,155 @@ def _who_text(conn, worker_id):
                 'станции пока не назначены — сообщений не будет, обратитесь к администратору')
     else:
         what = f'дефекты, которые приходят к вам во входящие (отдел «{dept_label(dept)}»), и напоминания'
-    return (f'Роль: {AREA_ROLES.get(role, "сотрудник отдела «" + dept_label(dept) + "»")}\n'
-            f'Зоны: {zones}\nБудете получать: {what}.\nОтключить — команда /stop.')
+    who = AREA_ROLES.get(role) or f'сотрудник отдела «{dept_label(dept)}»'
+    return (f'Роль: {_e(who)}\nЗоны: {_e(_zones_label(conn, worker_id))}\nБудете получать: {_e(what)}.\n'
+            f'Кнопка «{BTN_ACTUAL}» внизу — список ваших открытых дефектов. Отключить — /stop.')
 
 
-def link_from_update(conn, update):
-    """Обработать одно обновление Telegram. `/start <код>` — привязать chat_id к сотруднику по
-    tg_link_code (код даёт сайт: «Подключить Telegram» или приглашение администратора; вход на
-    сайт для этого не нужен). `/stop` — отключить. Возвращает (chat_id, ответ) или (None, None)."""
+def _open_rows(conn):
+    """Открытые дефекты для «Актуальных»: тип, точка или G-№, станция, контролёр, дата (место — из
+    снимка дня дефекта; бренд, участок и станция — ещё и для проверки зон)."""
+    placeholders = ','.join('?' * len(OPEN_STATUSES))
+    rows = conn.execute(f"""
+        SELECT d.UniqueID, d.problem_code, d.current_stage_dept,
+               COALESCE(d.snap_brand, b.brand, eb.brand)                          AS brand,
+               COALESCE(d.snap_spot_number, s.spot_number, d.manual_spot_number)  AS spot,
+               COALESCE(d.snap_g_num, g.g_num)                                    AS g_num,
+               d.snap_station_name,
+               COALESCE((SELECT MAX(o.occ_date) FROM defect_occurrence o WHERE o.defect_id = d.UniqueID),
+                        d.df_date)                                                AS last_date,
+               COALESCE((SELECT o.registered_by FROM defect_occurrence o WHERE o.defect_id = d.UniqueID
+                         ORDER BY o.UniqueID DESC LIMIT 1), d.worker_register_id)  AS last_by,
+               EXISTS(SELECT 1 FROM weld_point wp WHERE wp.spot_id = d.spot_id AND wp.important = 'B') AS is_b
+        FROM defects d
+        LEFT JOIN spot  s  ON d.spot_id = s.UniqueID
+        LEFT JOIN model m  ON s.model_id = m.UniqueID
+        LEFT JOIN brand b  ON m.brand_id = b.UniqueID
+        LEFT JOIN model em ON d.manual_model_id = em.UniqueID
+        LEFT JOIN brand eb ON em.brand_id = eb.UniqueID
+        LEFT JOIN gun   g  ON d.gun_id = g.UniqueID
+        WHERE COALESCE(d.status, 'registered') IN ({placeholders})""", OPEN_STATUSES).fetchall()
+    # контролёр — фамилия и инициал («Сапаргали А.»): короче, список держит две строки на дефект
+    names = {wid: (f'{(sur or "").strip()} {(nm or "").strip()[:1]}.' if (sur or '').strip() and (nm or '').strip()
+                   else (sur or nm or '').strip())
+             for wid, sur, nm in conn.execute('SELECT UniqueID, surname, name FROM worker')}
+    out = []
+    for r in rows:
+        station = r[6] or ''
+        out.append({'id': r[0], 'code': (r[1] or '').strip().upper(), 'stage': r[2], 'brand': r[3], 'spot': r[4],
+                    'g': r[5], 'station': station, 'date': r[7], 'by': names.get(r[8], ''), 'is_b': bool(r[9]),
+                    'area': defect_area(station), 'station_zone': station_zone(station)})
+    return out
+
+
+def actual_for(conn, worker_id):
+    """(чьё это, [дефекты]) — открытые дефекты, за которые человек отвечает. Есть зоны — дефекты
+    его участков и станций на любом этапе. Зон нет: начальнику — весь цех, оператору — ничего,
+    остальным — дефекты на этапе их отдела (как «Мои входящие»)."""
+    role, dept = conn.execute('SELECT area_role, department FROM worker WHERE UniqueID=?', (worker_id,)).fetchone()
+    rows = _open_rows(conn)
+    if worker_areas(conn, worker_id):
+        brand_name = {bid: name for bid, name in conn.execute('SELECT UniqueID, brand FROM brand')}
+        mine = _zone_test(conn, worker_id, brand_name)
+        return f'ваши зоны: {_zones_label(conn, worker_id)}', [r for r in rows if mine(r)]
+    if role == ROLE_HEAD:
+        return 'весь цех', rows
+    if role == ROLE_OPERATOR:
+        return 'станции не назначены — обратитесь к администратору', []
+    return f'этап «{dept_label(dept)}»', [r for r in rows if r['stage'] == dept]
+
+
+def _compose_actual(conn, worker_id):
+    """Список «Актуальные» для бота (HTML), ровно две строки на дефект — чтобы влезало в ширину
+    телефона: 1) тип дефекта, точка (нет точки — G-№), станция; 2) контролёр (фамилия и инициал),
+    дата, номер-ссылка на карточку. Участок, бренд и модель не пишем — зона уже в заголовке.
+    Точки группы B — первыми (‼️), затем свежие. Не влезает в сообщение — «и ещё N — на сайте»."""
+    scope, rows = actual_for(conn, worker_id)
+    site = _site_base()
+    if not rows:
+        return f'✅ <b>Актуальных дефектов нет</b>\n<i>{_e(scope)}</i>'
+    rows.sort(key=lambda r: (r['id'],), reverse=True)
+    rows.sort(key=lambda r: str(r['date'] or ''), reverse=True)
+    rows.sort(key=lambda r: not r['is_b'])
+    head = [f'📋 <b>Актуальные дефекты · {len(rows)}</b>', f'<i>{_e(scope)}</i>', '']
+    body, size = [], sum(len(x) + 1 for x in head)
+    for i, r in enumerate(rows, 1):
+        point = (f'📍 т.{_e(r["spot"])}' if r['spot'] not in (None, '', '—') else
+                 f'📍 G-{_e(r["g"])}' if r['g'] else '')
+        station = f'🏭 <code>{_e(r["station"])}</code>' if r['station'] else ''
+        num = (f'<a href="{_e(site)}/defects#d{r["id"]}">#{r["id"]}</a>' if site else f'#{r["id"]}')
+        try:
+            day = date.fromisoformat(str(r['date'])[:10]).strftime('%d.%m.%Y')
+        except ValueError:
+            day = ''
+        line1 = f'{i}. {"‼️ " if r["is_b"] else ""}<b>{_e(r["code"] or "?")}</b>' + ''.join(
+            f' · {x}' for x in (point, station) if x)
+        line2 = '   ' + ' · '.join(x for x in (f'👤 {_e(r["by"])}' if r['by'] else '', day, num) if x)
+        block = f'{line1}\n{line2}'
+        if size + len(block) + 1 > _ACTUAL_TEXT_MAX:
+            body.append(f'… и ещё {len(rows) - i + 1} — на сайте'
+                        + (f': <a href="{_e(site)}/defects#mine">открыть</a>' if site else ''))
+            break
+        body.append(block)
+        size += len(block) + 1
+    return '\n'.join(head + body)
+
+
+def _linked_worker(conn, chat):
+    return conn.execute('SELECT UniqueID, surname, name FROM worker WHERE tg_chat_id=? AND is_active=1 '
+                        'ORDER BY UniqueID LIMIT 1', (str(chat),)).fetchone()
+
+
+_NEED_LINK = ('Нужна ссылка с кодом: на сайте «Дефекты» → «Подключить Telegram» '
+              'или приглашение от администратора.')
+
+
+def bot_reply(conn, update):
+    """Ответ бота на одно обновление Telegram → (chat_id, текст HTML, reply_markup) или None.
+    `/start <код>` — привязать чат к сотруднику по tg_link_code (код даёт сайт: «Подключить
+    Telegram» или приглашение администратора; вход на сайт не нужен); `/actual` и кнопка
+    «📋 Актуальные» — список открытых дефектов по зонам; `/stop` — отключить."""
     msg = (update or {}).get('message') or {}
     chat = (msg.get('chat') or {}).get('id')
     text = (msg.get('text') or '').strip()
-    if not chat or not text.startswith('/'):
-        return (None, None)
-    if text.split(maxsplit=1)[0] == '/stop':
+    if not chat or not text:
+        return None
+    cmd = text.split(maxsplit=1)[0].split('@', 1)[0].lower()
+    if cmd == '/stop':
         n = conn.execute('UPDATE worker SET tg_chat_id=NULL WHERE tg_chat_id=?', (str(chat),)).rowcount
         conn.commit()
         return (chat, 'Уведомления о дефектах отключены. Подключить снова — по новой ссылке на сайте '
-                      'или у администратора.' if n else 'Этот чат не подключён к уведомлениям.')
-    if not text.startswith('/start'):
-        return (None, None)
-    parts = text.split(maxsplit=1)
-    code = parts[1].strip() if len(parts) > 1 else ''
-    if not code:
-        linked = conn.execute('SELECT UniqueID, surname, name FROM worker WHERE tg_chat_id=? AND is_active=1',
-                              (str(chat),)).fetchone()
-        if linked:
-            return (chat, f'Вы уже подключены: {linked[1]} {linked[2]}.\n' + _who_text(conn, linked[0]))
-        return (chat, 'Нужна ссылка с кодом: на сайте «Дефекты» → «Подключить Telegram» '
-                      'или приглашение от администратора.')
-    row = conn.execute('SELECT UniqueID, surname, name FROM worker '
-                       'WHERE tg_link_code=? AND is_active=1', (code,)).fetchone()
-    if not row:
-        return (chat, 'Ссылка не найдена или устарела. Попросите новую: на сайте «Подключить Telegram» '
-                      'или у администратора.')
-    conn.execute('UPDATE worker SET tg_chat_id=?, tg_link_code=NULL WHERE UniqueID=?', (str(chat), row[0]))
-    conn.commit()
-    return (chat, f'✅ Готово, {row[1]} {row[2]}! Уведомления о дефектах подключены.\n' + _who_text(conn, row[0]))
+                      'или у администратора.' if n else 'Этот чат не подключён к уведомлениям.', NO_KEYBOARD)
+    if cmd == '/start':
+        parts = text.split(maxsplit=1)
+        code = parts[1].strip() if len(parts) > 1 else ''
+        if not code:
+            linked = _linked_worker(conn, chat)
+            if linked:
+                return (chat, f'Вы уже подключены: {_e(linked[1])} {_e(linked[2])}.\n' + _who_text(conn, linked[0]),
+                        ACTUAL_KEYBOARD)
+            return (chat, _NEED_LINK, None)
+        row = conn.execute('SELECT UniqueID, surname, name FROM worker '
+                           'WHERE tg_link_code=? AND is_active=1', (code,)).fetchone()
+        if not row:
+            return (chat, 'Ссылка не найдена или устарела. Попросите новую: на сайте «Подключить Telegram» '
+                          'или у администратора.', None)
+        conn.execute('UPDATE worker SET tg_chat_id=?, tg_link_code=NULL WHERE UniqueID=?', (str(chat), row[0]))
+        conn.commit()
+        return (chat, f'✅ Готово, {_e(row[1])} {_e(row[2])}! Уведомления о дефектах подключены.\n'
+                      + _who_text(conn, row[0]), ACTUAL_KEYBOARD)
+    linked = _linked_worker(conn, chat)
+    if not linked:
+        return (chat, _NEED_LINK, None)
+    if cmd == '/actual' or text == BTN_ACTUAL or text.lower().strip('📋 ') in ('актуальные', 'актуальные дефекты'):
+        return (chat, _compose_actual(conn, linked[0]), ACTUAL_KEYBOARD)
+    return (chat, f'Нажмите «{BTN_ACTUAL}» внизу — пришлю список ваших открытых дефектов.', ACTUAL_KEYBOARD)
+
+
+def link_from_update(conn, update):
+    """Совместимость: (chat_id, текст ответа) или (None, None) — см. bot_reply."""
+    r = bot_reply(conn, update)
+    return (r[0], r[1]) if r else (None, None)
 
 
 def _get_updates(token, offset, timeout):
@@ -780,7 +903,8 @@ _poller_started = False
 
 
 def start_poller(app, timeout=25):
-    """Фоновый long-polling для привязки (/start <код>). Без токена и в тестах — no-op."""
+    """Фоновый long-polling бота: привязка (/start <код>), «Актуальные», /stop. Без токена и в
+    тестах — no-op. При старте ставит меню команд бота (/actual, /stop)."""
     global _poller_started
     token = app.config.get('TG_BOT_TOKEN')
     if not token or app.config.get('TESTING') or _poller_started:
@@ -789,6 +913,12 @@ def start_poller(app, timeout=25):
     db_path = app.config['DB_PATH']
 
     def loop():
+        try:
+            req = urllib.request.Request(f'https://api.telegram.org/bot{token}/setMyCommands', method='POST',
+                                         data=urllib.parse.urlencode({'commands': json.dumps(BOT_COMMANDS, ensure_ascii=False)}).encode())
+            urllib.request.urlopen(req, timeout=15).close()
+        except Exception:                                        # noqa: BLE001 — меню команд не обязательно
+            log.warning('Меню команд бота не установлено', exc_info=True)
         offset = None
         while True:
             try:
@@ -796,13 +926,16 @@ def start_poller(app, timeout=25):
                     offset = upd.get('update_id', 0) + 1
                     conn = sqlite3.connect(db_path)
                     try:
-                        chat, reply = link_from_update(conn, upd)
+                        reply = bot_reply(conn, upd)
                     finally:
                         conn.close()
-                    if chat and reply:
-                        send_telegram(token, chat, reply)
+                    if reply and reply[1]:
+                        chat, text, markup = reply
+                        ok, _err = send_telegram(token, chat, text, parse_mode='HTML', reply_markup=markup)
+                        if not ok:                               # разметка не прошла — простым текстом
+                            send_telegram(token, chat, _plain(text), reply_markup=markup)
             except Exception:                                    # noqa: BLE001
-                log.warning('Telegram getUpdates/привязка упали', exc_info=True)
+                log.warning('Telegram getUpdates/ответ бота упали', exc_info=True)
                 time.sleep(3)
 
     threading.Thread(target=loop, name='tg-poller', daemon=True).start()

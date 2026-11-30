@@ -140,5 +140,6 @@ def test_start_without_code_and_unknown_stop(app):
     db = _db(app)
     assert 'Нужна ссылка' in link_from_update(db, {'message': {'chat': {'id': 1}, 'text': '/start'}})[1]
     assert 'не подключён' in link_from_update(db, {'message': {'chat': {'id': 1}, 'text': '/stop'}})[1]
-    assert link_from_update(db, {'message': {'chat': {'id': 1}, 'text': 'привет'}}) == (None, None)
+    assert 'Нужна ссылка' in link_from_update(db, {'message': {'chat': {'id': 1}, 'text': 'привет'}})[1]
+    assert link_from_update(db, {'message': {'chat': {'id': 1}}}) == (None, None)      # не текст — молчим
     db.close()

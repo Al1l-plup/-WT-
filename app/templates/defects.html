@@ -120,6 +120,11 @@
     .tg-banner.on{background:color-mix(in srgb,var(--success,#3fb950) 12%,transparent)}
     #regCard{margin-bottom:1rem}
     .tg-banner[hidden]{display:none}
+    .tg-linkbox{border:1px dashed var(--accent);border-radius:var(--r-sm);padding:.55rem .85rem;margin:-.5rem 0 1rem;font-size:13px}
+    .tg-linkbox[hidden]{display:none}
+    .tg-linkrow{display:flex;gap:.5rem;margin-top:.4rem}
+    .tg-linkrow input{flex:1;min-width:0;font-size:16px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:inherit}
+    @media (max-width:640px){ .tg-linkbox{margin:.5rem}  .tg-linkrow .btn{min-height:44px} .tg-linkrow input{min-height:44px} }
     .tg-banner span{min-width:0}
     /* уведомление о результате действия и загрузка карточки — на всех экранах */
     .toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:500;max-width:min(92vw,520px);width:max-content;
@@ -313,6 +318,13 @@
 
   <!-- ── Telegram-уведомления (баннер подключения; скрыт, если бот не настроен) ── -->
   <div id="tgBanner" class="tg-banner" hidden></div>
+  <div id="tgLinkBox" class="tg-linkbox" hidden>
+    <span class="muted">Ссылка на бота — скопируйте и откройте там, где установлен Telegram, затем нажмите Start:</span>
+    <div class="tg-linkrow">
+      <input id="tgLinkInput" readonly aria-label="Ссылка на бота Telegram">
+      <button class="btn btn-primary btn-sm" id="tgLinkCopy" type="button">Копировать</button>
+    </div>
+  </div>
 
   <!-- ── РЕГИСТРАЦИЯ (только ОТК/WeldTeam). На телефоне — окно, открывается кнопкой «＋» ── -->
   <div class="card" id="regCard" hidden>
@@ -601,20 +613,17 @@ window.addEventListener('hashchange', openFromHash);
 $('regFab').addEventListener('click', () => openSheet($('regCard'), {title: 'Зафиксировать дефект'}));
 
 // ── Telegram: баннер подключения ──
-// Телефон: над списком только приглашение подключиться, и его можно убрать — останется в окне фильтров.
-let tgDismissed = false;
-try { tgDismissed = localStorage.getItem('tgBannerDismissed') === '1'; } catch { /* нет хранилища: просто покажем снова */ }
-function tgDismiss(){
-  tgDismissed = true;
-  try { localStorage.setItem('tgBannerDismissed', '1'); } catch { /* запомним до перезагрузки страницы */ }
-  renderTgBanner(ME);
-}
+// Пока Telegram не подключён, приглашение висит над списком всегда (убрать его нельзя: без
+// уведомлений человек пропустит дефекты). Рядом — «Ссылка»: её можно скопировать и открыть на
+// другом устройстве, если кнопка «Подключить» не открыла Telegram. Подключён — на телефоне плашка
+// уходит в окно фильтров.
+try { localStorage.removeItem('tgBannerDismissed'); } catch { /* нет хранилища — нечего чистить */ }
 function renderTgBanner(me){
   const main = $('tgBanner'), mini = $('fTg');
   main.hidden = mini.hidden = true; main.innerHTML = mini.innerHTML = '';
+  $('tgLinkBox').hidden = true;
   if (!me.tg_available) return;                       // бот не настроен — баннер не показываем
-  const compact = isCompact();
-  const b = (compact && (me.tg_connected || tgDismissed)) ? mini : main;
+  const b = (isCompact() && me.tg_connected) ? mini : main;
   b.hidden = false;
   if (me.tg_connected){
     b.className = 'tg-banner on';
@@ -625,19 +634,43 @@ function renderTgBanner(me){
     b.className = 'tg-banner';
     b.innerHTML = '<span><span class="lng">🔔 Получайте уведомления о своих дефектах в Telegram</span><span class="sht">🔔 Уведомления в Telegram</span></span>' +
                   '<button class="btn btn-primary btn-sm" id="tgLinkBtn"><span class="lng">Подключить Telegram</span><span class="sht">Подключить</span></button>' +
-                  (compact && b === main ? '<button class="btn btn-ghost btn-sm" id="tgHideBtn" aria-label="Убрать приглашение Telegram" title="Убрать (останется в окне фильтров)">✕</button>' : '');
+                  '<button class="btn btn-ghost btn-sm" id="tgCopyBtn" title="Показать ссылку на бота — скопировать и открыть на другом устройстве">' +
+                  '<span class="lng">Копировать ссылку</span><span class="sht">Ссылка</span></button>';
     $('tgLinkBtn').onclick = tgLink;
-    if ($('tgHideBtn')) $('tgHideBtn').onclick = tgDismiss;
+    $('tgCopyBtn').onclick = tgShowLink;
   }
 }
-function tgLink(){
-  fetch('/api/tg/link', {method:'POST'}).then(r=>r.json()).then(res=>{
-    if (res.status === 'success' && res.link){
-      window.open(res.link, '_blank');            // откроется бот → Start → привязка
-      pollTgConnected();                          // подхватим подключение без перезагрузки
-    } else alert(res.message || 'Не удалось создать ссылку');
-  }).catch(() => toast('Нет связи с сервером — повторите'));
+function tgFetchLink(){
+  return fetch('/api/tg/link', {method:'POST'}).then(r => r.json()).then(res => {
+    if (res.status === 'success' && res.link) return res.link;
+    throw new Error(res.message || 'Не удалось создать ссылку');
+  });
 }
+function tgLink(){
+  // Окно открываем сразу по нажатию: открытое после ответа сервера телефон считает всплывающим
+  // и блокирует — кнопка «не нажималась». Не дали окно — переходим по ссылке в этой вкладке.
+  const w = window.open('', '_blank');
+  tgFetchLink().then(link => {
+    if (w && !w.closed){ w.location.href = link; pollTgConnected(); }   // бот → Start → привязка
+    else location.href = link;
+  }).catch(e => { if (w) w.close(); alert(e.message === 'Failed to fetch' ? 'Нет связи с сервером — повторите' : e.message); });
+}
+function tgShowLink(){
+  tgFetchLink().then(link => {
+    $('tgLinkInput').value = link;
+    $('tgLinkBox').hidden = false;
+    $('tgLinkInput').focus(); $('tgLinkInput').select();
+    pollTgConnected(40);                          // открыли на другом устройстве — подхватим подключение
+  }).catch(e => toast(e.message === 'Failed to fetch' ? 'Нет связи с сервером — повторите' : e.message));
+}
+$('tgLinkCopy').addEventListener('click', () => {
+  const inp = $('tgLinkInput');
+  const done = () => toast('Ссылка скопирована — откройте её там, где установлен Telegram');
+  // сайт цеха открыт по http — буфер обмена браузера там недоступен; тогда копируем через выделение
+  if (navigator.clipboard && window.isSecureContext){
+    navigator.clipboard.writeText(inp.value).then(done, () => { inp.select(); document.execCommand('copy') ? done() : toast('Выделите ссылку и скопируйте её вручную'); });
+  } else { inp.focus(); inp.select(); document.execCommand('copy') ? done() : toast('Выделите ссылку и скопируйте её вручную'); }
+});
 function tgUnlink(){
   if (!confirm('Отключить Telegram-уведомления?')) return;
   fetch('/api/tg/unlink', {method:'POST'}).then(r=>r.json()).then(()=>{ ME.tg_connected = false; renderTgBanner(ME); })
