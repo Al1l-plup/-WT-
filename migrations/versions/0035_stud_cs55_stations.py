@@ -8,22 +8,22 @@
 * Значения — те же, что в колонке «Расположение» реестра и на кнопках карты (FF, RF, WH, EC),
   поэтому фильтры станций на карте и в «Журнале» работают как раньше.
 
-Данные — migrations/data/0034_stud_cs55_stations.json. Ставится только туда, где станции ещё нет:
+Данные — migrations/data/0035_stud_cs55_stations.json. Ставится только туда, где станции ещё нет:
 станцию, заполненную руками, миграция не трогает. Записи журнала (stud_defect) не меняются.
 Правки справочника видны в Журнале правок — подписываем, как 0031.
-Revision ID: 0034, Revises: 0033.
+Revision ID: 0035, Revises: 0034.
 """
 import json
 import os
 
 from alembic import op
 
-revision = '0034'
-down_revision = '0033'
+revision = '0035'
+down_revision = '0034'
 branch_labels = None
 depends_on = None
 
-DATA = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data', '0034_stud_cs55_stations.json')
+DATA = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data', '0035_stud_cs55_stations.json')
 
 
 def load_data(path=DATA):
@@ -49,7 +49,7 @@ def signed(run, tag, fn):
 
 def upgrade():
     run = op.get_bind().exec_driver_sql
-    signed(run, '0034', lambda: apply_stations(run, load_data()))
+    signed(run, '0035', lambda: apply_stations(run, load_data()))
 
 
 def downgrade():
@@ -60,4 +60,4 @@ def downgrade():
             for shop_no in shop_nos:
                 run('UPDATE stud SET station=NULL WHERE scheme_code=? AND shop_no=? AND station=?',
                     (data['scheme'], shop_no, station))
-    signed(run, '0034-откат', clear)
+    signed(run, '0035-откат', clear)

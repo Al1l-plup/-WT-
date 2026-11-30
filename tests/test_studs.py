@@ -107,7 +107,7 @@ def _migration(name):
 
 
 def test_cs55_stations_from_register(app):
-    """0034: у всех 42 шпилек CS55 своя станция по нумерации цеха (Time Analysis: EC-10 1, FF-30 11, RF-60 18)."""
+    """0035: у всех 42 шпилек CS55 своя станция по нумерации цеха (Time Analysis: EC-10 1, FF-30 11, RF-60 18)."""
     with _db(app) as con:
         rows = con.execute("SELECT shop_no, station FROM stud WHERE scheme_code='CS55'").fetchall()
     st_of = {r['shop_no']: r['station'] for r in rows}
@@ -123,19 +123,19 @@ def test_cs55_stations_from_register(app):
 
 
 def test_cs55_stations_signed_in_change_log(app):
-    """На сервере аудит уже включён: правки 0034 видны в Журнале правок с подписью миграции."""
-    mod = _migration('0034_stud_cs55_stations')
+    """На сервере аудит уже включён: правки 0035 видны в Журнале правок с подписью миграции."""
+    mod = _migration('0035_stud_cs55_stations')
     with _db(app) as con:
-        con.execute("UPDATE stud SET station=NULL WHERE scheme_code='CS55'")         # как до 0034
-        mod.signed(con.execute, '0034', lambda: mod.apply_stations(con.execute, mod.load_data()))
-        rows = con.execute("SELECT author, batch_id FROM change_log WHERE author='миграция 0034'").fetchall()
+        con.execute("UPDATE stud SET station=NULL WHERE scheme_code='CS55'")         # как до 0035
+        mod.signed(con.execute, '0035', lambda: mod.apply_stations(con.execute, mod.load_data()))
+        rows = con.execute("SELECT author, batch_id FROM change_log WHERE author='миграция 0035'").fetchall()
         assert con.execute("SELECT COUNT(*) FROM stud WHERE scheme_code='CS55' AND station IS NULL").fetchone()[0] == 0
-    assert len(rows) == 42 and {r['batch_id'] for r in rows} == {'migration-0034'}
+    assert len(rows) == 42 and {r['batch_id'] for r in rows} == {'migration-0035'}
 
 
 def test_cs55_station_set_by_hand_not_overwritten(app):
-    """Повтор данных 0034 не затирает станцию, поправленную руками."""
-    mod = _migration('0034_stud_cs55_stations')
+    """Повтор данных 0035 не затирает станцию, поправленную руками."""
+    mod = _migration('0035_stud_cs55_stations')
     with _db(app) as con:
         con.execute("UPDATE stud SET station='BODY SIDE' WHERE scheme_code='CS55' AND shop_no='8031'")
         mod.apply_stations(con.execute, mod.load_data())

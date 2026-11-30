@@ -41,7 +41,7 @@ ORDER = ('CS55p', 'A13T', 'A01', 'P01')        # Changan, Chery, GWM — пор�
 # схема раздела «Шпильки» (stud_scheme.code) → модель 3D-карты; номер шпильки у них общий — номер цеха
 SCHEME_MODEL = {'A13T': 'A13T', 'A01': 'A01', 'P01G': 'P01', 'CS55': 'CS55p'}
 # участок на карте (код станции цеха: FF, FF-30, EC-10, WH, UB-80) → станция в записи и «Журнале» — так же,
-# как в колонке «Расположение» реестра цеха и в миграции 0034
+# как в колонке «Расположение» реестра цеха и в миграции 0035
 STATION_NAMES = {'EC': 'ENGINE COMP', 'FF': 'FRONT FLOOR', 'RF': 'REAR FLOOR', 'WH': 'WHEEL HOUSE',
                  'FWH': 'FR WHEEL HOUSE', 'UB': 'UNDERBODY', 'BS': 'BODY SIDE'}
 CTX = ('record', 'analytics')
