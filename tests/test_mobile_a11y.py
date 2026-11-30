@@ -176,9 +176,13 @@ def test_defects_phone_table_cannot_widen_page():
 
 
 def test_defects_phone_list_keeps_screen_for_rows():
-    """Минимум 20 строк: подсказка о зонах под списком, приглашение Telegram можно убрать."""
-    assert '(compact ? zoneNote' in DEFECTS and 'id="tgHideBtn"' in DEFECTS
-    assert 'try { tgDismissed = localStorage' in DEFECTS, 'без хранилища страница не должна падать'
+    """Минимум 20 строк: подсказка о зонах под списком; приглашение Telegram — одна строка над
+    списком. Убрать его нельзя (без уведомлений человек пропустит дефекты — решение 2026-11-30),
+    поле со ссылкой появляется только по кнопке «Ссылка»."""
+    assert '(compact ? zoneNote' in DEFECTS and 'tgHideBtn' not in DEFECTS
+    assert '#tgBanner{margin:0;padding:0 .25rem 0 .5rem;min-height:45px;flex-wrap:nowrap' in DEFECTS
+    assert '<div id="tgLinkBox" class="tg-linkbox" hidden>' in DEFECTS
+    assert "try { localStorage.removeItem('tgBannerDismissed')" in DEFECTS, 'без хранилища страница не должна падать'
 
 
 def test_defects_phone_buttons_are_44px_in_every_window():
