@@ -28,7 +28,7 @@
     .sm-frame{display:block;width:100%;height:max(420px,min(72vh,760px));border:1px solid var(--border);border-radius:var(--r-sm);background:var(--bg)}
     /* iPhone и др. без Fullscreen API: карта просит «во весь экран» — окно карты поверх всей страницы */
     /* !important: высота карты для телефона (ниже, в @media) не должна перебивать «во весь экран» */
-    .sm-frame.sm-fs{position:fixed !important;top:0 !important;left:0 !important;width:100vw !important;height:100vh !important;height:100dvh !important;z-index:1000;margin:0;border:0;border-radius:0}
+    .sm-frame.sm-fs{position:fixed !important;top:0 !important;left:0 !important;width:100vw !important;height:100vh !important;height:100dvh !important;z-index:1000;margin:0;border:0;border-radius:0;touch-action:none}
     html.sm-fs-on,html.sm-fs-on body{overflow:hidden;overscroll-behavior:none}
     .sp-big{font-size:17px;padding:14px 18px;min-height:52px}
     .linkish{background:none;border:0;color:var(--accent);font:inherit;font-size:13px;cursor:pointer;padding:6px 2px;text-decoration:underline;text-underline-offset:3px}
@@ -186,7 +186,7 @@
 
     <div class="card" id="mapCard" hidden>
       <div class="sp-maphead">
-        <div class="card-title accent" id="mapTitle">3D-схема шпилек</div>
+        <div class="card-title accent" id="mapTitle">3D-карта шпилек</div>
         <div class="sp-seg" id="viewMode" role="group" aria-label="Где выбирать шпильку" hidden>
           <button type="button" data-v="3d" aria-pressed="true">3D</button>
           <button type="button" data-v="sheet" aria-pressed="false">А-лист</button>
@@ -200,8 +200,7 @@
           <svg class="chev" viewBox="0 0 10 10" width="12" height="12" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
         <div id="mapNumsBody" hidden>
-          <div class="sp-chips" id="mapViews" role="group" aria-label="Что показать на карте: вся модель или лист «Схем»"></div>
-          <div class="sp-chips" id="mapStations" role="group" aria-label="Станция: показать номера только её шпилек"></div>
+          <div class="sp-chips" id="mapStations" role="group" aria-label="Участок: камера к нему и номера только его шпилек"></div>
           <div class="sp-numgrid" id="mapNumGrid" role="group" aria-label="Номера шпилек"></div>
         </div>
       </div>
@@ -310,6 +309,6 @@
 
 <script src="/static/vendor/jsQR.js"></script>
 <script src="/static/page-state.js?v=1"></script>
-<script src="/static/studs.js?v=24"></script>
+<script src="/static/studs.js?v=27"></script>
 </body>
 </html>

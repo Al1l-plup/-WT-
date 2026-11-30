@@ -12,8 +12,8 @@ from datetime import datetime, timedelta
 
 from flask import Blueprint, current_app, jsonify, render_template, request, send_file, session
 
-from app import stud_map_data as smd
 from app import studs as st
+from app.blueprints import stud_map3d as sm3
 from app.db import get_db
 from app.defect_flow import _now
 from app.errors import api_error
@@ -122,6 +122,8 @@ def catalog():
     return jsonify({
         'schemes': schemes, 'studs': studs, 'parts': parts, 'model_tokens': tokens,
         'categories': st.CATEGORIES, 'sources': st.SOURCES,
+        # схема → модель 3D-карты (только модели, что лежат на сервере); у схемы без неё — А-лист
+        'map3d': sm3.scheme_models(),
         'can_review': st.can_review(dept, is_admin),
         'can_manage': can_manage,
         'uid': uid, 'is_admin': is_admin, 'own_delete_minutes': st.OWN_DELETE_MINUTES,
@@ -260,12 +262,11 @@ def _record(db, rid):
 
 
 def _station(scheme_code, label, own):
-    """Станция записи: своя у шпильки (stud.station), иначе — из реестра цеха или по месту шпильки
-    на 3D-карте (app/stud_map_data.py: guess_station). Нет данных — None."""
+    """Станция записи: своя у шпильки (stud.station), иначе — участок шпильки на 3D-карте (studs.json
+    модели: FF-30 → FRONT FLOOR; app/blueprints/stud_map3d.py: stud_station). Нет данных — None."""
     if own:
         return own
-    return smd.guess_station(os.path.join(os.path.dirname(current_app.config['DB_PATH']), 'stud_map'),
-                             scheme_code, label)
+    return sm3.stud_station(scheme_code, label)
 
 
 def _row_out(r):

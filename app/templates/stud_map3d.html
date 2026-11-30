@@ -2,15 +2,16 @@
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
+{% if ctx %}<script>document.documentElement.className={{ ("embed ctx-" ~ ctx ~ (" lock" if lock else ""))|tojson }};</script>{% endif %}
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#f2f3f5">
 <title>Шпильки 3D — WeldTeam MES</title>
 <meta name="description" content="WeldTeam MES — 3D-карта шпилек по CAD: номер, участок, деталь и место каждой шпильки">
 {% if index.order %}
-<script>window.STUDMAP_ROOT='/studs/3d/data/';window.STUDMAP_INDEX={{ index|tojson }};</script>
-<script src="/static/studmap3d-loader.js?v=2"></script>
+<script>window.STUDMAP_ROOT='/studs/3d/data/';window.STUDMAP_INDEX={{ index|tojson }};window.STUDMAP_CTX={{ ctx|tojson }};window.STUDMAP_DEFQ={{ defq|tojson }};</script>
+<script src="/static/studmap3d-loader.js?v=4"></script>
 <script type="importmap">{"imports":{"three":"/studs/3d/js/vendor/three-r180/three.module.min.js","three/addons/":"/studs/3d/js/vendor/three-r180/addons/"}}</script>
-<script type="module" src="/studs/3d/js/studmap3d.js?v=2"></script>
+<script type="module" src="/studs/3d/js/studmap3d.js?v=5"></script>
 {% endif %}
 <style>
 /* VOICE: precise, calm workshop instrument — every mark on screen is data
@@ -43,10 +44,13 @@ button{font:inherit;color:inherit;cursor:pointer}
 .stn[hidden]{display:none}
 .stn .chip{height:40px}.mdl{margin:0 0 4px}.mdl .chip[aria-pressed=true]{background:var(--ink);color:var(--bg2);border-color:var(--ink)}.stn .chip[aria-pressed=true]{background:var(--stud);color:#1a1206;border-color:var(--stud)}
 .labels{position:absolute;inset:0;pointer-events:none;overflow:hidden}
-.lb{pointer-events:auto;cursor:pointer;font-family:inherit;line-height:1.3}
+.lb{pointer-events:auto;cursor:pointer;font-family:inherit;line-height:1.3;touch-action:none}
 .lb::after{content:'';position:absolute;inset:-9px -6px}   /* bigger finger target than the visible number */
 .lb{position:absolute;transform:translate(-50%,-50%);background:#fff;color:#1c1f23;border:1.5px solid var(--stud);box-shadow:0 1px 3px rgba(0,0,0,.18);font-size:12px;font-weight:700;padding:1px 6px;border-radius:5px;white-space:nowrap;display:none;font-variant-numeric:tabular-nums;letter-spacing:.02em}
 .lb.sel{background:var(--stud);color:#1a1206;font-size:14px;padding:2px 8px;z-index:2}
+.lb.done{border-color:#2ea043;background:#e8f6ec;color:#14532d}   /* «Записать»: уже записана по этой машине */
+.fsb{position:absolute;top:12px;right:12px;z-index:3;width:44px;height:44px;border-radius:8px;border:1px solid var(--line);background:var(--ov);font-size:20px;line-height:1}
+.views{right:64px}
 
 .defn{font-size:15px;margin:-2px 0 10px}.defn b{font-size:26px;color:var(--h);margin-right:4px}
 .bars{display:grid;gap:4px;margin:0 0 10px}.bar{display:grid;grid-template-columns:minmax(0,9em) minmax(0,1fr) 2em;align-items:center;gap:8px;font-size:13px}
@@ -95,6 +99,20 @@ textarea{width:100%;height:140px;font:12px/1.4 ui-monospace,monospace;background
   .legend{display:none}.readout{top:auto;bottom:10px;left:8px;right:8px;white-space:normal;font-size:13px}.prog{top:60px}
   .stage{height:70vh}}
 .back{display:inline-flex;align-items:center;min-height:44px;margin:-8px 4px -8px 0;color:var(--mute);font-weight:600;font-size:15px;text-decoration:none;flex:none}
+/* во фрейме страниц сайта: «Записать» — только 3D (запись — на странице), «Аналитика» — 3D и дефекты сбоку */
+html.embed .back,html.embed .about,html.embed #eng{display:none}
+html.embed h1{font-size:20px}html.embed .top{padding:8px 12px}
+html.lock #mdl{display:none !important}
+html.ctx-record .side{display:none}html.ctx-record .app{grid-template-columns:minmax(0,1fr)}
+html.ctx-record body{height:100%;display:flex}html.ctx-record .stage{height:auto;min-height:300px}
+/* телефон: над картой во фрейме — только кнопки моделей (участки, заголовок, виды — во весь экран);
+   виды «Изо / Спереди …» не показываем совсем — кузов крутят пальцем; участки и модели — в одну строку */
+@media(max-width:700px){
+  .views [data-v]{display:none}
+  html.embed:not(.fs) #ttl,html.embed:not(.fs) #stats,html.embed:not(.fs) #stn,html.embed:not(.fs) .views{display:none}
+  html.embed:not(.fs) .mdl{margin:0}
+  .stn{flex-wrap:nowrap}.stn .chip{flex:1 1 auto;min-width:44px;padding:0 6px;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+}
 .nodata{max-width:640px;margin:40px auto;padding:20px;border:1px solid var(--line);border-radius:10px;background:var(--bg2);font-size:15px;line-height:1.5}
 </style>
 </head>
@@ -106,6 +124,7 @@ textarea{width:100%;height:140px;font:12px/1.4 ui-monospace,monospace;background
     <div class="views" id="views">
       <button class="chip" data-v="iso">Изо</button><button class="chip" data-v="front">Спереди</button><button class="chip" data-v="back">Сзади</button><button class="chip" data-v="left">Слева</button><button class="chip" data-v="right">Справа</button><button class="chip" data-v="top">Сверху</button><button class="chip" data-v="bottom">Снизу</button>
     </div>
+    <button class="fsb" id="fsBtn" type="button" aria-label="Во весь экран">⛶</button>
     <div class="legend"><span><i class="dot" style="background:var(--stud)"></i>Шпилька с номером</span><span>Шпильки с другой стороны листа — в виде «Снизу» / «Сверху»</span></div>
     <div class="readout" id="ro"></div>
     <div class="labels" id="labels"></div>

@@ -12,6 +12,10 @@ const hex=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255);
 // several car models side by side: <model>/models, <model>/catalog.json, <model>/studs.json; the model comes from the link (#CS55p, #CS55p-FF-30)
 const IDX=window.STUDMAP_INDEX||{models:{},order:[]},MODEL=window.STUDMAP_MODEL||IDX.order?.[0]||'CS55p',MI=IDX.models?.[MODEL]||{},BASE=MI.models?(window.STUDMAP_ROOT||'')+MODEL+'/':'';   // STUDMAP_ROOT: data URL on the site (/studs/3d/data/)
 const ASM=MI.assemblies||[];
+// on the site the same map sits in a frame: ctx 'record' («Шпильки» → «Записать»: tap a stud → the page records it)
+// or 'analytics' («Аналитика» → «Шпильки»: studs coloured by defects from the journal); the page talks to window.SM
+const CTX=window.STUDMAP_CTX||'',REC=CTX==='record';
+let DONE=new Set();const changeCbs=[];const changed=()=>changeCbs.forEach(f=>{try{f()}catch(e){console.warn(e)}});
 // neutral body colours (no blue): silver or wet asphalt; studs are gold so they stand out on either
 const SHADE={asphalt:['#6a6f75','#71767c','#666b71','#6d7278','#63686e'],silver:['#b4b9bf','#bbc0c6','#aeb3b9','#b8bdc3','#b1b6bc']};
 const BODY={asphalt:{c:ASM.map((a,i)=>SHADE.asphalt[i%5]),hw:'#43474c',m:.3,r:.42},silver:{c:ASM.map((a,i)=>SHADE.silver[i%5]),hw:'#7e848b',m:.25,r:.5}};
@@ -78,14 +82,14 @@ const studGeo=(()=>{const f=new THREE.CylinderGeometry(4.6,4.6,1.6,20);f.transla
   const sh=new THREE.CylinderGeometry(3,3,15.2,14);sh.translate(0,1.6+7.6,0);const t=new THREE.CylinderGeometry(2.3,3,.9,14);t.translate(0,17.25,0);
   return mergeGeometries([f,sh,t])})();
 const studMat=new THREE.MeshStandardMaterial({color:0xffffff,metalness:.7,roughness:.28,emissive:0x3d2a00,emissiveIntensity:.5});
-const cStud=new THREE.Color('#d4a017'),cSel=new THREE.Color('#ffd34d');
+const cStud=new THREE.Color('#d4a017'),cSel=new THREE.Color('#ffd34d'),cDone=new THREE.Color('#2ea043');   // done: already recorded for this car
 // Defects package (separate from the plain stud map): defects.json per model from the shop register — studs coloured
 // by how many defects have their number: none / 1 / 2–3 / 4+. The plain map has no defects.json and stays gold.
 const DEFMODE=!!MI.defects;let DEF={studs:{},unnumbered:{},weeks:[]};
 const HEAT=[[0,'#b9ad8a','нет'],[1,'#f0b400','1'],[2,'#ff7a1a','2–3'],[4,'#d9301c','4 и больше']];
 const heat=n=>{let c=HEAT[0][1];for(const [t,h] of HEAT)if(n>=t)c=h;return c};
 const cHeat=HEAT.map(h=>new THREE.Color(h[1])),heatC=n=>{let c=cHeat[0];HEAT.forEach((h,i)=>{if(n>=h[0])c=cHeat[i]});return c};
-const studColor=m=>m===sel?cSel:DEFMODE?heatC(m.n):cStud;
+const studColor=m=>m===sel?cSel:DEFMODE?heatC(m.n):DONE.has(m.id)?cDone:cStud;
 let studIM=null;
 function buildGlyphs(){
   if(studIM){scene.remove(studIM);studIM.dispose()}
@@ -149,7 +153,7 @@ function addModel(k,g){
 const getJ=(w,f,opt)=>(window[w]||fetch(f).then(r=>{if(!r.ok)throw new Error(f);return r.json()})).catch(e=>{if(opt)return opt;throw e});
 Promise.all([getJ('STUDMAP_CAT',BASE+'catalog.json'),getJ('STUDMAP_STUDS',BASE+'studs.json',{stations:{},studs:[],notes:{}}),
   DEFMODE?getJ('STUDMAP_DEF',BASE+'defects.json',{studs:{},unnumbered:{},weeks:[]}):null]).then(([c,st,df])=>{
-  cat=c;STUDS=st;if(df)DEF=df;renderDefects();applyBody(body);buildMarkers();renderLayers();renderList();renderStn();applyStation(hashSt(),true);$('#load').hidden=true;status();
+  cat=c;STUDS=st;if(df)DEF=df;renderDefects();applyBody(body);buildMarkers();renderLayers();renderList();renderStn();applyStation(hashSt(),true);$('#load').hidden=true;status();window.SM.ready=true;changed();
 }).catch(e=>{$('#loadtxt').textContent='Не удалось загрузить данные ('+(e&&e.message||e)+'). Страницу нужно открывать через веб-сервер, а не как файл с диска.'});
 
 function renderAsm(){
@@ -162,13 +166,14 @@ const hashSt=()=>{const st=parseHash().st;return STUDS.stations[st]?st:''};
 const goHash=st=>{location.hash=MODEL+(st?'-'+st:'')};
 function renderModels(){
   const keys=IDX.order||Object.keys(IDX.models||{});$('#mdl').hidden=keys.length<2;
-  $('#mdl').innerHTML=keys.map(k=>`<button type="button" class="chip" data-m="${esc(k)}" aria-pressed="${k===MODEL}">${esc(IDX.models[k].title||k)}</button>`).join('');
+  const narrow=matchMedia('(max-width:600px)').matches,mt=k=>narrow&&IDX.models[k].brand?IDX.models[k].brand+' '+k:IDX.models[k].title||k;   // phone: «Chery A13T»
+  $('#mdl').innerHTML=keys.map(k=>`<button type="button" class="chip" data-m="${esc(k)}" aria-pressed="${k===MODEL}" title="${esc(IDX.models[k].title||k)}">${esc(mt(k))}</button>`).join('');
   $('#ttl').textContent=(DEFMODE?'Дефекты шпилек · ':'Шпильки · ')+(MI.title||MODEL);document.title=(DEFMODE?'Дефекты шпилек ':'Карта шпилек ')+(MI.title||MODEL);
 }
 renderModels();
 $('#mdl').addEventListener('click',e=>{const b=e.target.closest('[data-m]');if(b&&b.dataset.m!==MODEL)location.hash=b.dataset.m});
 function renderStn(){
-  $('#stn').innerHTML=[['','Весь кузов'],...Object.entries(STUDS.stations).map(([k,v])=>[k,k==='WH'?'Арки':k])].map(([k,t])=>`<button type="button" class="chip" data-st="${esc(k)}" aria-pressed="${k===station}">${esc(t)}</button>`).join('');
+  $('#stn').innerHTML=[['',matchMedia('(max-width:600px)').matches?'Всё':'Весь кузов'],...Object.entries(STUDS.stations).map(([k,v])=>[k,k==='WH'?'Арки':k])].map(([k,t])=>`<button type="button" class="chip" data-st="${esc(k)}" aria-pressed="${k===station}">${esc(t)}</button>`).join('');
 }
 $('#stn').addEventListener('click',e=>{const b=e.target.closest('[data-st]');if(!b)return;const k=b.dataset.st;
   goHash(k)});
@@ -238,7 +243,7 @@ function applyStation(st,instant){
   for(const a of ASM){asmOn[a.k]=need.includes(a.k);if(groups[a.k])groups[a.k].visible=asmOn[a.k]}
   need.forEach(ensureModel);
   $('#lbl').checked=labelsOn;$('#xray').checked=!!st;ptsMat.depthTest=!st;
-  renderAsm();renderStn();renderSides();sel=null;occPending=true;refresh();renderCard();status();
+  renderAsm();renderStn();renderSides();sel=null;occPending=true;refresh();renderCard();status();changed();
   if(st&&stationSides(st).length){showSide('0',instant);return}
   const one=st&&STUDS.stations[st].view;                                  // all studs seen from one standard view
   if(one&&VIEWS[one]){const box=new THREE.Box3();for(const m of M)if(m.kind==='reg'&&m.rec.station===st)box.expandByPoint(m.base);box.expandByScalar(250);
@@ -284,7 +289,7 @@ function defBlock(s,st){
   return `<div class="defn" style="--h:${heat(d?d.total:0)}"><b>${d?d.total:0}</b> ${d?pl(d.total,'дефект','дефекта','дефектов')+' с этим номером':'дефектов с этим номером нет'}${d&&d.last?` · последний ${esc(d.last.split('-').reverse().join('.'))}`:''}</div>
   ${cats.length?`<div class="bars">${cats.map(([n,v])=>`<div class="bar"><span>${esc(catName(n))}</span><i style="width:${Math.round(v/mx*100)}%;background:${heat(d.total)}"></i><b>${v}</b></div>`).join('')}</div>`:''}
   ${d?`<p class="hint">По неделям: ${Object.entries(d.weeks).map(([w,v])=>`${esc(w.slice(5))} — ${v}`).join(' · ')}</p>`:''}
-  ${un?`<p class="hint">На участке ещё ${un} ${pl(un,'дефект','дефекта','дефектов')} без номера шпильки — в реестре не указано, какая.</p>`:''}`;
+  ${un?`<p class="hint">На участке ещё ${un} ${pl(un,'дефект','дефекта','дефектов')} , номера которых нет на карте.</p>`:''}`;
 }
 // side panel in the defects package: colour scale, studs with most defects, defects without a stud number
 function renderDefects(){
@@ -294,7 +299,7 @@ function renderDefects(){
   const top=STUDS.studs.map(s=>[s,DEF.studs?.[s.no]?.total||0]).filter(x=>x[1]).sort((a,b)=>b[1]-a[1]||a[0].no.localeCompare(b[0].no,'ru',{numeric:true}));
   const un=Object.entries(DEF.unnumbered||{}).sort((a,b)=>b[1]-a[1]),tot=top.reduce((a,x)=>a+x[1],0),unt=un.reduce((a,x)=>a+x[1],0);
   box.innerHTML=`<h2>Дефекты · ${tot} с номером, ${unt} без номера</h2>${DEF.weeks?.length?`<p class="hint">${esc(DEF.source||'реестр')} · недели ${esc(DEF.weeks[0].slice(5))}–${esc(DEF.weeks[DEF.weeks.length-1].slice(5))}</p>`:''}
-  ${top.length?`<ul class="dtop">${top.slice(0,12).map(([s,n])=>`<li><button type="button" data-no="${esc(s.no)}"><i class="dot" style="background:${heat(n)}"></i><b>${esc(s.no)}</b>${esc(s.station)}<span>${n}</span></button></li>`).join('')}</ul>`:'<p class="hint">В реестре у дефектов этой модели номер шпильки не указан — они посчитаны по участкам ниже.</p>'}
+  ${top.length?`<ul class="dtop">${top.slice(0,12).map(([s,n])=>`<li><button type="button" data-no="${esc(s.no)}"><i class="dot" style="background:${heat(n)}"></i><b>${esc(s.no)}</b>${esc(s.station)}<span>${n}</span></button></li>`).join('')}</ul>`:DEF.rows===0?'<p class="hint">За этот период дефектов этой модели нет.</p>':'<p class="hint">Номеров этих дефектов на карте нет — они посчитаны по участкам ниже.</p>'}
   ${un.length?`<p class="hint">Без номера шпильки: ${un.map(([z,n])=>`${esc(z)} — ${n}`).join(' · ')}</p>`:''}`;
 }
 document.addEventListener('click',e=>{const b=e.target.closest('#dtop [data-no]');if(!b)return;const m=M.find(x=>x.kind==='reg'&&x.id===b.dataset.no);if(!m)return;
@@ -315,20 +320,26 @@ function renderList(){
 $('#list').addEventListener('click',e=>{const b=e.target.closest('button[data-id]');if(!b)return;const m=M.find(x=>x.id===b.dataset.id);if(m){select(m);flyTo(m)}});
 $('#exr').addEventListener('click',()=>{S.excluded={};save();refresh();renderList()});
 
-function select(m){sel=m;refresh();renderCard();$('#ro').textContent='';if(m&&m.kind!=='reg')readout(m.base,m.asm)}   // stud: coordinates are in its card
+function select(m,quiet){sel=m;refresh();renderCard();$('#ro').textContent='';if(m&&m.kind!=='reg')readout(m.base,m.asm);   // stud: coordinates are in its card
+  // «Записать»: a tapped stud goes to the page (defect type + photo); full screen closes so the page's card is seen
+  if(REC&&m&&m.kind==='reg'&&!quiet&&typeof window.__smRecordStud==='function'){fullscreen(false);window.__smRecordStud({no:m.id})}}
 function readout(p,asm){$('#ro').textContent=`X ${f1(p.x)} · Y ${f1(p.y)} · Z ${f1(p.z)} мм · ${asmName(asm)}`}
 
 const ray=new THREE.Raycaster(),ndc=new THREE.Vector2(),tmp=new THREE.Vector3(),tmp3=new THREE.Vector3();
 // which studs are hidden by metal from the current viewpoint (run once the camera stops moving)
-function computeOcc(){
-  const vis=pickMeshes.filter(o=>asmOn[o.userData.asm]!==false&&!o.userData.hw);
-  for(const m of M){if(m.kind!=='reg'||!visible(m))continue;
-    const k=2*Math.tan(THREE.MathUtils.degToRad(camera.fov)/2)/(stage.clientHeight||1),sc=Math.max(1,26*m.base.distanceTo(camera.position)*k/STUD_L);
-    const p=tmp3.copy(m.base).addScaledVector(m.dir,STUD_L*sc*.55),dv=p.clone().sub(camera.position),dist=dv.length();   // middle of the drawn shank
-    if(m.dir.dot(dv)>0){m.occ=true;continue}                       // stud points away: it is on the other side of the sheet
-    ray.set(camera.position,dv.normalize());ray.near=0;ray.far=dist;const h=ray.intersectObjects(vis,false)[0];m.occ=!!(h&&h.distance<dist-2)}
-  req();
-}
+const occMeshes=()=>pickMeshes.filter(o=>asmOn[o.userData.asm]!==false&&!o.userData.hw);
+const occK=()=>2*Math.tan(THREE.MathUtils.degToRad(camera.fov)/2)/(stage.clientHeight||1);
+function occOne(m,vis,k){
+  const sc=Math.max(1,26*m.base.distanceTo(camera.position)*k/STUD_L);
+  const p=tmp3.copy(m.base).addScaledVector(m.dir,STUD_L*sc*.55),dv=p.clone().sub(camera.position),dist=dv.length();   // middle of the drawn shank
+  if(m.dir.dot(dv)>0){m.occ=true;return}                         // stud points away: it is on the other side of the sheet
+  ray.set(camera.position,dv.normalize());ray.near=0;ray.far=dist;const h=ray.intersectObjects(vis,false)[0];m.occ=!!(h&&h.distance<dist-2)}
+function computeOcc(){const vis=occMeshes(),k=occK();for(const m of M)if(m.kind==='reg'&&visible(m))occOne(m,vis,k);req()}
+// While the body is being turned, studs are re-checked continuously (a few per frame, within a time budget), so a
+// stud that comes into view shows at once and one that goes behind metal hides at once — not only when the turn stops.
+let occI=0;
+function occStep(ms){const R=M.filter(m=>m.kind==='reg'&&visible(m));if(!R.length)return;const vis=occMeshes(),k=occK(),t0=performance.now();
+  for(let n=0;n<R.length&&performance.now()-t0<ms;n++)occOne(R[occI++%R.length],vis,k)}
 const visMeshes=()=>pickMeshes.filter(o=>asmOn[o.userData.asm]!==false);
 function surfaceHit(x,y){const r=renderer.domElement.getBoundingClientRect();ndc.set((x-r.left)/r.width*2-1,-(y-r.top)/r.height*2+1);ray.near=0;ray.far=Infinity;ray.setFromCamera(ndc,camera);return ray.intersectObjects(visMeshes(),false)[0]}
 function markerAt(x,y){
@@ -348,6 +359,8 @@ renderer.domElement.addEventListener('pointerup',e=>{if(!down)return;const ok=Ma
 renderer.domElement.addEventListener('dblclick',e=>{const h=surfaceHit(e.clientX,e.clientY);if(h)animTo(h.point.clone(),camera.position.clone().add(h.point).sub(controls.target))});
 function tap(x,y){
   if(!cat)return;
+  if(mode!=='add'){const lb=document.elementsFromPoint(x,y).find(el=>el.classList&&el.classList.contains('lb')&&el.style.display==='block');
+    const m=lb&&M.find(k=>k.kind==='reg'&&k.id===lb.dataset.id);if(m){select(m);return}}
   if(mode==='add'){const h=surfaceHit(x,y);if(!h)return;
     const n=h.face?h.face.normal.clone().transformDirection(h.object.matrixWorld):null;
     if(n&&n.dot(tmp.copy(camera.position).sub(h.point))<0)n.negate();
@@ -413,8 +426,20 @@ $('#fimp').addEventListener('change',async e=>{const file=e.target.files[0];if(!
   e.target.value=''});
 
 const lbls=$('#labels'),lblEl={},tmp2=new THREE.Vector3();
+function paintLabel(m){const el=lblEl[m.id];if(!el)return;const done=DONE.has(m.id);
+  el.textContent=DEFMODE&&m.n?m.id+' · '+m.n:m.id+(done?' ✓':'');el.classList.toggle('done',done);
+  el.setAttribute('aria-label','Шпилька '+m.id+(DEFMODE?', дефектов: '+m.n:done?', уже записана':''));if(DEFMODE)el.style.borderColor=heat(m.n)}
 // a number is a button: tapping it selects the stud (operators tap the number, not the 6 mm pin)
-lbls.addEventListener('click',e=>{const b=e.target.closest('.lb');if(!b)return;const m=M.find(x=>x.kind==='reg'&&x.id===b.dataset.id);if(m)select(m)});
+// A finger (or the second finger of a pinch) that lands on a number is handed to the 3D canvas, so turning and
+// pinching work over the numbers too; a short tap is then resolved in tap() — the number under the finger first.
+lbls.addEventListener('pointerdown',e=>{if(!e.target.closest('.lb'))return;e.preventDefault();
+  renderer.domElement.dispatchEvent(new PointerEvent('pointerdown',{pointerId:e.pointerId,pointerType:e.pointerType,isPrimary:e.isPrimary,
+    clientX:e.clientX,clientY:e.clientY,screenX:e.screenX,screenY:e.screenY,button:e.button,buttons:e.buttons,width:e.width,height:e.height,
+    pressure:e.pressure,bubbles:true,cancelable:true}))});
+lbls.addEventListener('click',e=>{if(e.detail)return;const b=e.target.closest('.lb');if(!b)return;   // keyboard (Enter on a number)
+  const m=M.find(x=>x.kind==='reg'&&x.id===b.dataset.id);if(m)select(m)});
+// iPhone: a pinch over the map is the map's zoom, not the page's
+document.addEventListener('gesturestart',e=>e.preventDefault());
 function updateLabels(){
   const on=labelsOn&&layers.reg,W=stage.clientWidth,H=stage.clientHeight,cand=[],placed=[];
   for(const m of M){if(m.kind!=='reg')continue;const el=lblEl[m.id];
@@ -423,7 +448,7 @@ function updateLabels(){
     cand.push([m,(tmp.x+1)/2*W,(1-tmp.y)/2*H,tmp.z])}
   cand.sort((a,b)=>(b[0]===sel)-(a[0]===sel)||a[3]-b[3]);        // selected first, then nearest
   for(const [m,x,y] of cand){let el=lblEl[m.id];
-    if(!el){el=lblEl[m.id]=document.createElement('button');el.type='button';el.className='lb';el.dataset.id=m.id;el.textContent=DEFMODE&&m.n?m.id+' · '+m.n:m.id;el.setAttribute('aria-label','Шпилька '+m.id+(DEFMODE?', дефектов: '+m.n:''));if(DEFMODE)el.style.borderColor=heat(m.n);lbls.appendChild(el)}
+    if(!el){el=lblEl[m.id]=document.createElement('button');el.type='button';el.className='lb';el.dataset.id=m.id;lbls.appendChild(el);paintLabel(m)}
     const w=(m===sel?50:40)+(DEFMODE&&m.n?18:0),hh=20,hit=b=>placed.some(p=>b[0]<p[2]&&b[2]>p[0]&&b[1]<p[3]&&b[3]>p[1]);
     // try above the stud tip, then below, right, left — numbers never overlap and are hidden only as a last resort
     const opts=[[0,-hh/2-8],[0,hh/2+8],[w/2+8,0],[-w/2-8,0],[w/2+6,-hh/2-6],[-w/2-6,-hh/2-6],[w/2+6,hh/2+6],[-w/2-6,hh/2+6],[0,-hh*1.5-10],[0,hh*1.5+10],[w+10,0],[-w-10,0]];let ok=null;
@@ -440,12 +465,37 @@ function updateTag(){
   const a=S.assign[sel.id];tag.textContent=a?`${a.station||'—'} · № ${a.no||'—'}`:sel.id;
   tag.style.display='block';tag.style.left=((tmp.x+1)/2*stage.clientWidth)+'px';tag.style.top=((1-tmp.y)/2*stage.clientHeight)+'px';
 }
+// full screen: Fullscreen API where the browser allows it; otherwise (iPhone, no tap) the page stretches the map's frame
+const FRAME=(()=>{try{return window.frameElement}catch(e){return null}})();
+const fsNow=()=>!!(document.fullscreenElement||document.webkitFullscreenElement||(FRAME&&FRAME.classList.contains('sm-fs')));
+function fsPaint(){const on=fsNow();document.documentElement.classList.toggle('fs',on);const b=$('#fsBtn');if(!b)return;b.textContent=on?'✕':'⛶';b.setAttribute('aria-pressed',on);b.setAttribute('aria-label',on?'Выйти из полноэкранного режима':'Во весь экран');b.title=b.getAttribute('aria-label')}
+function pseudoFs(on){if(!FRAME)return;FRAME.classList.toggle('sm-fs',on);try{FRAME.ownerDocument.documentElement.classList.toggle('sm-fs-on',on)}catch(e){}fsPaint()}
+function fullscreen(on){
+  if(on===fsNow())return;
+  if(!on){try{if(document.fullscreenElement)document.exitFullscreen();else if(document.webkitFullscreenElement)document.webkitExitFullscreen()}catch(e){}pseudoFs(false);return}
+  const de=document.documentElement,rq=de.requestFullscreen||de.webkitRequestFullscreen;
+  if(rq&&(document.fullscreenEnabled||document.webkitFullscreenEnabled)){try{const p=rq.call(de);if(p&&p.catch)p.catch(()=>pseudoFs(true))}catch(e){pseudoFs(true)}}else pseudoFs(true);
+}
+document.addEventListener('fullscreenchange',fsPaint);document.addEventListener('webkitfullscreenchange',fsPaint);
+$('#fsBtn')?.addEventListener('click',()=>fullscreen(!fsNow()));fsPaint();
+// what the page («Шпильки», «Аналитика») may ask of the map in its frame
+window.SM={ready:false,
+  info:()=>({model:MODEL,station,nums:M.filter(m=>m.kind==='reg').map(m=>m.id),
+    stations:Object.entries(STUDS.stations).map(([k,v])=>({k,name:v.name||k,nums:(v.studs||[]).map(String)}))}),
+  onChange:f=>{changeCbs.push(f);if(window.SM.ready)f()},
+  setDone:nums=>{DONE=new Set((nums||[]).map(String));for(const m of M)if(m.kind==='reg')paintLabel(m);colorGlyphs();req()},
+  select:no=>{const m=M.find(x=>x.kind==='reg'&&x.id===String(no));if(m){select(m,true);flyTo(m)}},
+  station:k=>goHash(k||''),
+  fullscreen:on=>fullscreen(on!==false),
+};
 const ro=new ResizeObserver(()=>{const w=stage.clientWidth,h=stage.clientHeight;if(!w||!h)return;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();occPending=true;req()});ro.observe(stage);
 renderer.setAnimationLoop(()=>{
   if(anim){const k=Math.min(1,(performance.now()-anim.t0)/450),e=1-(1-k)**3;controls.target.lerpVectors(anim.ft,anim.tt,e);camera.position.lerpVectors(anim.fp,anim.tp,e);if(k===1)anim=null}
   let moved=!!anim;if(controls.update())moved=true;
   const now=performance.now();
-  if(moved){setPR(PR_MOVE);dirty=true;moveT=now;occPending=true;for(const m of M)if(m.kind==='reg'&&!m.occ)m.occ=m.dir.dot(tmp3.copy(m.base).sub(camera.position))>0}
+  if(moved){setPR(PR_MOVE);dirty=true;moveT=now;occPending=true;
+    for(const m of M)if(m.kind==='reg'&&m.dir.dot(tmp3.copy(m.base).sub(camera.position))>0)m.occ=true;   // turned away: hide at once
+    occStep(coarse?4:6)}
   else if(occPending&&now-moveT>140){occPending=false;setPR(PR_REST);dirty=true;computeOcc()}
   if(!dirty)return;dirty=false;
   head.position.copy(camera.position);head.target.position.copy(controls.target);

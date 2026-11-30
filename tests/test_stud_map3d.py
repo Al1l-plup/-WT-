@@ -45,7 +45,7 @@ def _sha(path):
 
 
 def _index(html):
-    m = re.search(r'window\.STUDMAP_INDEX=(\{.*?\});</script>', html)
+    m = re.search(r'window\.STUDMAP_INDEX=(\{.*?\});window\.', html)
     return json.loads(m.group(1)) if m else None
 
 

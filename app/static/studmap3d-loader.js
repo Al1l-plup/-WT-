@@ -11,7 +11,8 @@ const put=(d,k,v)=>{try{d.transaction('m','readwrite').objectStore('m').put(v,k)
 const js=(f,v)=>fetch(P?base+f:base+f+'?v='+v).then(r=>{if(!r.ok)throw new Error(f);return r.json()});
 window.STUDMAP_CAT=js('catalog.json',B.catalog);
 window.STUDMAP_STUDS=js('studs.json',B.studs);
-if(B.defects)window.STUDMAP_DEF=js('defects.json',B.defects);   // defects package only
+// «Аналитика» → «Шпильки»: defects from the site journal for the chosen period (STUDMAP_DEFQ: &weeks=N)
+if(B.defects)window.STUDMAP_DEF=js('defects.json',B.defects+(window.STUDMAP_DEFQ||''));
 // on a slow link the viewer code + points go first; network fetches of models start when the code runs
 const go=new Promise(r=>{window.STUDMAP_GO=r;setTimeout(r,6000)});
 const got={};

@@ -8,11 +8,12 @@
  *
  * Журнал: ИТО/УЗК разбирают записи по фото — категория, источник, комментарий.
  *
- * 3D-схема шпилек (фрейм /studs/map/app/?ctx=record, app/static/stud-map/) — на той же вкладке,
+ * 3D-карта шпилек по CAD (фрейм /studs/3d?ctx=record — app/static/studmap3d.js) — на той же вкладке,
  * только шпильки с номерами, без дефектов (карта дефектов — «Аналитика» → «Шпильки»): без машины —
- * любая модель; после QR — 3D модели этой машины. Шпильку выбирают в 3D или на А-листе (картинки
- * схем раздела): нажатие в 3D приходит сюда (window.__smRecordStud во фрейме) и открывает ту же
- * запись с фото. Номер на карте — номер цеха.
+ * любая модель; после QR — 3D модели этой машины (&lock=1). Нажатие на шпильку в 3D приходит сюда
+ * (window.__smRecordStud во фрейме) и открывает запись: вид дефекта → фото. Номер на карте — номер
+ * цеха (второй экземпляр номера: в базе «6024?», на карте «6024*»). У модели без 3D (P01) — А-лист
+ * (картинки схем раздела с кружками шпилек).
  */
 (function () {
   'use strict';
@@ -25,7 +26,6 @@
   const COLOUR_NAMES = { yellow: 'жёлтый', blue: 'синий', green: 'зелёный', red: 'красный', white: 'белый', pink: 'розовый', orange: 'оранжевый' };
   const STORE = 'studs-v1';
   const STORE_TTL = 15 * 60 * 1000;          // шаг оператора помнится 15 минут
-  const TAB_STORE = 'studs-tab';
   const NUMS_STORE = 'studs-map-nums';     // список шпилек под картой: '1' — раскрыт (по умолчанию свёрнут)
   const ZOOMS = [1, 1.6, 2.5, 4];
   const VIN_AT_START = /^[A-HJ-NPR-Z0-9]{17}/; // нижний QR = VIN; верхний начинается с VIN
@@ -276,157 +276,106 @@
     return p && p.has_image ? `/api/studs/parts/${encodeURIComponent(key)}/image?v=${p.img_v}` : '';
   }
 
-  // ── 3D-карта шпилек (фрейм) ────────────────────────────────────────────────
+  // ── 3D-карта шпилек (фрейм /studs/3d?ctx=record) ──────────────────────────
 
-  let mapSt = null;              // /api/stud-map/status: есть ли схемы 3D, схема → модель карты
   let mapFrame = null;
-  let mapSent;                   // что последним передано карте: модель машины или null (машины нет)
-
-  async function loadMapStatus() {
-    try {
-      const r = await fetch('/api/stud-map/status');
-      mapSt = r.ok ? await r.json() : null;
-    } catch { mapSt = null; }
-  }
-  const mapModelOf = code => (mapSt && mapSt.scheme_model && mapSt.scheme_model[code]) || '';
+  let mapSrc = '';               // что открыто во фрейме: модель машины (&lock=1#A13T) или любая
+  // схема раздела → модель 3D-карты (C.map3d — только модели, что лежат на сервере); нет — А-лист
+  const mapModelOf = code => (C && C.map3d && C.map3d[code]) || '';
   const has3d = () => !!(mapFrame && S.scheme && mapModelOf(S.scheme));
   function mapWin() { try { return mapFrame && mapFrame.contentWindow; } catch { return null; } }
+  const mapNo = label => { const s = String(label ?? ''); return s.endsWith('?') ? s.slice(0, -1) + '*' : s; };
 
   function initMap() {
-    if (!mapSt || !mapSt.has_schemes) return;
+    if (!C.map3d || !Object.keys(C.map3d).length) return;
     mapFrame = document.createElement('iframe');
     mapFrame.className = 'sm-frame';
     mapFrame.title = 'Карта шпилек';
     mapFrame.allow = 'fullscreen';          // кнопка «во весь экран» в карте
     mapFrame.allowFullscreen = true;
     mapFrame.addEventListener('load', () => {
-      mapSent = undefined;
       const w = mapWin();
-      if (w) w.__smRecordStud = ({ no }) => onMapPick(no);   // без машины — из карточки «Записать дефект»
-      if (w && w.SM && w.SM.onChange) w.SM.onChange(renderNums);
-      syncMap();
-      if (mapFsWanted) showMap();
+      if (!w) return;
+      w.__smRecordStud = ({ no }) => onMapPick(no);   // без машины — подсказка «сначала QR»
+      // карта загрузилась / сменился участок: отметки записанных, список под картой, «во весь экран»
+      if (w.SM && w.SM.onChange) w.SM.onChange(() => { markMapDone(); if (mapFsWanted) showMap(); });
     });
-    mapFrame.src = '/studs/map/app/?ctx=record';
     $('smBox').replaceChildren(mapFrame);
   }
 
-  // Карта во весь экран (на iPhone — растянутое окно карты) закрывает карточку записи с фото — выйти.
-  function exitMapFullscreen() {
-    const w = mapWin();
-    if (!w) return;
-    const d = w.document;
-    try {
-      if (d.fullscreenElement || d.webkitFullscreenElement) (d.exitFullscreen || d.webkitExitFullscreen).call(d);
-      else if (d.querySelector('#stage.fs, #lay.fs')) (d.getElementById('fsBtn') || {}).click?.();
-    } catch { /* карта ещё грузится */ }
-  }
-
   // Машина выбрана (QR или модель выбрана руками) — на телефоне её 3D сразу во весь экран: осмотреть,
-  // нажать шпильку → карта сама выйдет из «во весь экран» и откроет запись с фото (onMapPick).
+  // нажать шпильку → карта сама выйдет из «во весь экран», а страница откроет запись (onMapPick).
   // Под ней страница уже прокручена к карте — после выхода оператор там же.
   let mapFsWanted = false;                  // карта ещё грузится — развернуть, как загрузится
   function showMap() {
     if (!has3d() || window.innerWidth >= 700) return;
     $('mapCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
     const w = mapWin();
-    if (w && w.SM && w.SM.fullscreen) { mapFsWanted = false; w.SM.fullscreen(); } else mapFsWanted = true;
+    if (w && w.SM && w.SM.ready && w.SM.info().model === mapModelOf(S.scheme)) { mapFsWanted = false; w.SM.fullscreen(true); }
+    else mapFsWanted = true;
   }
 
-  // Нажали шпильку в 3D: номер на карте — номер цеха (label) в схеме этой машины
+  // Нажали шпильку в 3D (или номер в списке): номер на карте — номер цеха (label) в схеме этой машины
   function onMapPick(no) {
-    exitMapFullscreen();
+    const w = mapWin();
+    if (w && w.SM) w.SM.fullscreen(false);
     if (!S.vinKey || !schemeByCode[S.scheme]) {     // машины ещё нет — сначала QR
       say($('qrStatus'), 'info', `Шпилька №${esc(no)}: сначала сфотографируйте <b>верхний QR</b> машины — откроется её 3D, там и запишите.`);
       $('carCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
       return;
     }
-    const s = C.studs.find(x => x.scheme_code === S.scheme && String(x.label) === String(no));
+    const s = C.studs.find(x => x.scheme_code === S.scheme && mapNo(x.label) === String(no));
     if (!s) { toast(`Шпильки №${no} нет в схеме ${S.scheme} на сайте — сообщите WeldTeam`, true); return; }
-    S.view = s.view_key;                    // на А-листе откроется её вид
+    S.view = s.view_key;
     selectStud(s.stud_no);
   }
 
-  // Без машины — карта дефектов; машина с моделью — 3D этой модели для записи (или А-лист).
-  // «3D / Схемы» и список номеров — у самой карты (внутри фрейма и под ним); А-лист раздела
-  // (картинки схем из базы) — только если 3D-карты этой модели нет.
+  // Без машины — 3D любой модели (выбор модели — в карте); машина с моделью — 3D этой модели без выбора
+  // модели (или А-лист, если 3D этой модели нет).
+  // 3D — только когда машина выбрана (QR или модель руками) и у её модели есть 3D; до QR карту смотрят по кнопке
+  // «3D-карта шпилек» в шапке. Модель без 3D (P01) — А-лист. Фрейм грузится, только когда нужен.
   function syncMap() {
     const sc = S.vinKey && schemeByCode[S.scheme];
     const three = !!sc && has3d();
-    const card = $('mapCard');
-    if (sc) card.hidden = !has3d();
-    else card.hidden = !!S.vinKey || !mapSt;          // машина без модели — сначала выбрать модель
-    $('mapTitle').textContent = sc ? '3D · ' + sc.title : '3D-схема шпилек';
+    $('mapCard').hidden = !three;
+    $('mapTitle').textContent = sc ? '3D · ' + sc.title : '3D-карта шпилек';
     $('viewMode').hidden = true;
-    // подсказка — только с машиной (без машины карта говорит сама за себя)
-    $('mapHint').textContent = 'Нажмите на шпильку, которой нет на машине (в 3D, на «Схемах» или номер в списке ниже). Повернуть — пальцем, приблизить — двумя пальцами.';
+    $('mapHint').textContent = 'Нажмите на шпильку, которой нет на машине (в 3D или номер в списке ниже). Повернуть — пальцем, приблизить — двумя пальцами.';
     $('mapHint').hidden = !three;
-    $('smBox').hidden = !!sc && !three;
-    renderNums();
-    const note = !mapFrame && mapSt && !mapSt.has_schemes
-      ? 'Схемы 3D-карты не установлены на сервере (папка data\stud_map) — см. docs/STUD_MAP.md.' : '';
-    $('mapNote').textContent = note;
-    $('mapNote').hidden = !note;
-    if (!mapFrame) return;
-    const want = sc ? mapModelOf(S.scheme) : null;
-    const w = mapWin();
-    if (want !== mapSent && w && w.SM) {
-      mapSent = want;
-      w.SM.setRecord(want);
+    $('smBox').hidden = !three;
+    $('mapNote').hidden = true;
+    if (three) {
+      const src = '/studs/3d?ctx=record&lock=1#' + mapModelOf(S.scheme);
+      if (src !== mapSrc) { mapSrc = src; mapFrame.src = src; }
     }
     markMapDone();
   }
 
   // Записанные по этой машине шпильки — в 3D зелёные номерки с ✓ (как ✓ на А-листе).
-  // Номер на карте — номер цеха (label).
   function markMapDone() {
     const w = mapWin();
-    if (!w || !w.SM || !w.SM.setDone) return;
-    w.SM.setDone(S.vinKey ? carRecords.map(r => r.stud_label) : []);
+    if (w && w.SM && w.SM.setDone) w.SM.setDone(S.vinKey ? carRecords.map(r => mapNo(r.stud_label)) : []);
     renderNums();
   }
 
-  // Под картой — номера шпилек того, что на ней сейчас: лист «Схем» или вся модель в 3D (кнопки
-  // листов — переключают «Схемы»). Нажатие на номер — как нажатие на шпильку на карте.
+  // Под картой — участки модели (как кнопки над картой) и номера шпилек. Участок здесь и над картой — один
+  // и тот же: нажали тут — камера едет к нему. Нажатие на номер — как на шпильку в 3D.
   // Записанные по машине — зелёные с ✓, выбранная — выделена.
-  // Станции: короткое имя — как на кнопках карты (FF, RF…); станция шпильки — из каталога
-  // (своя, из реестра цеха или по месту на 3D — app/stud_map_data.py: guess_station).
-  const ST_SHORT = { 'FRONT FLOOR': 'FF', 'REAR FLOOR': 'RF', 'WHEEL HOUSE': 'WH', 'FR WHEEL HOUSE': 'FWH', 'ENGINE COMP': 'EC', 'BODY SIDE': 'BS' };
-  let mapStation = null, mapStationModel = null;   // выбранная станция в списке номеров (null — все)
-  let mapStationOnMap = null;                       // станция, нажатая над картой (FF, RF…) — последняя увиденная
-
-  function stationsOf(model) {                       // {номер на карте: станция} для модели карты
-    const scheme = Object.keys((mapSt && mapSt.scheme_model) || {}).find(k => mapSt.scheme_model[k] === model);
-    const out = {};
-    (C ? C.studs : []).forEach(s => { if (s.scheme_code === scheme && s.station) out[String(s.label)] = s.station; });
-    return out;
-  }
-
   function renderNums() {
     const w = mapWin(), box = $('mapNums');
-    const info = w && w.SM && w.SM.info ? w.SM.info() : null;
+    const info = w && w.SM && w.SM.ready ? w.SM.info() : null;
     if (!info || $('mapCard').hidden || $('smBox').hidden) { box.hidden = true; return; }
     box.hidden = false;
-    const all = info.views.reduce((n, v) => n + v.count, 0);
-    $('mapViews').innerHTML = `<button type="button" data-v3d aria-pressed="${info.mode === '3d'}">3D · вся модель<span class="cnt">${all}</span></button>` +
-      info.views.map(v => `<button type="button" data-sheet="${esc(v.name)}" aria-pressed="${info.view === v.name}">${esc(v.name)}<span class="cnt">${v.count}</span></button>`).join('');
-    // фильтр по станции: на «Записать» — номера только этой станции (в 3D камера едет к ней)
-    if (mapStationModel !== info.model) { mapStation = null; mapStationModel = info.model; }
-    if (info.station !== mapStationOnMap) { mapStationOnMap = info.station; if (info.station) mapStation = info.station; }
-    const st = stationsOf(info.model), counts = {};
-    info.nums.forEach(n => { const k = st[String(n)]; if (k) counts[k] = (counts[k] || 0) + 1; });
-    if (mapStation && !counts[mapStation]) mapStation = null;
-    $('mapStations').innerHTML = `<button type="button" data-st="" aria-pressed="${!mapStation}">Все станции<span class="cnt">${info.nums.length}</span></button>` +
-      Object.keys(ST_SHORT).filter(k => counts[k]).map(k =>
-        `<button type="button" data-st="${esc(k)}" title="${esc(k)}" aria-pressed="${mapStation === k}">${ST_SHORT[k]}<span class="cnt">${counts[k]}</span></button>`).join('');
-    const nums = mapStation ? info.nums.filter(n => st[String(n)] === mapStation) : info.nums;
-    $('mapNumTitle').textContent = '· ' + (info.view ? info.view : 'вся модель') + (mapStation ? ' · ' + mapStation : '') + ' · ' + nums.length;
-    const done = new Set(S.vinKey ? carRecords.map(r => String(r.stud_label)) : []);
-    const sel = S.sel && studByNo[S.sel] ? String(studByNo[S.sel].label) : null;
-    $('mapNumGrid').innerHTML = nums.map(n => {
-      const k = String(n);
-      return `<button type="button" data-no="${n}" class="${done.has(k) ? 'done' : ''}" aria-pressed="${k === sel}">${n}${done.has(k) ? ' ✓' : ''}</button>`;
-    }).join('');
+    const cur = info.stations.find(x => x.k === info.station) || null;
+    $('mapStations').innerHTML = `<button type="button" data-st="" aria-pressed="${!cur}">Весь кузов<span class="cnt">${info.nums.length}</span></button>` +
+      info.stations.map(x => `<button type="button" data-st="${esc(x.k)}" title="${esc(x.name)}" aria-pressed="${cur === x}">${esc(x.k === 'WH' ? 'Арки' : x.k)}<span class="cnt">${x.nums.length}</span></button>`).join('');
+    const nums = (cur ? info.nums.filter(n => cur.nums.includes(n)) : info.nums.slice())
+      .sort((a, b) => a.localeCompare(b, 'ru', { numeric: true }));
+    $('mapNumTitle').textContent = '· ' + (cur ? cur.name : 'весь кузов') + ' · ' + nums.length;
+    const done = new Set(S.vinKey ? carRecords.map(r => mapNo(r.stud_label)) : []);
+    const sel = S.sel && studByNo[S.sel] ? mapNo(studByNo[S.sel].label) : null;
+    $('mapNumGrid').innerHTML = nums.map(n =>
+      `<button type="button" data-no="${esc(n)}" class="${done.has(n) ? 'done' : ''}" aria-pressed="${n === sel}">${esc(n)}${done.has(n) ? ' ✓' : ''}</button>`).join('');
   }
 
   // Список под картой (листы, станции, номера) — свёрнут под кнопкой «Список шпилек»; раскрыт или нет — запоминается
@@ -957,7 +906,6 @@
     $('tabLog').hidden = !log;
     $('tabRecBtn').setAttribute('aria-selected', String(!log));
     $('tabLogBtn').setAttribute('aria-selected', String(log));
-    try { localStorage.setItem(TAB_STORE, tab); } catch { /* ок */ }
     if (log) loadLog();
   }
 
@@ -998,22 +946,15 @@
     });
     setNumsOpen((() => { try { return localStorage.getItem(NUMS_STORE) === '1'; } catch { return false; } })(), false);
     $('mapNumsBtn').addEventListener('click', () => setNumsOpen($('mapNumsBody').hidden, true));
-    $('mapViews').addEventListener('click', e => {
-      const w = mapWin(), b = e.target.closest('button');
-      if (!b || !w || !w.SM) return;
-      if (b.hasAttribute('data-v3d')) w.SM.show3d(); else w.SM.showView(b.dataset.sheet);
-    });
     $('mapStations').addEventListener('click', e => {
-      const b = e.target.closest('button[data-st]');
-      if (!b) return;
-      mapStation = b.dataset.st || null;
-      const w = mapWin(), info = w && w.SM && w.SM.info ? w.SM.info() : null;
-      if (mapStation && info && info.mode === '3d' && w.SM.station) w.SM.station(mapStation);   // камера к станции
-      renderNums();
+      const b = e.target.closest('button[data-st]'), w = mapWin();
+      if (b && w && w.SM && w.SM.station) w.SM.station(b.dataset.st);   // камера к участку; список — по нему
     });
     $('mapNumGrid').addEventListener('click', e => {
-      const w = mapWin(), b = e.target.closest('button[data-no]');
-      if (b && w && w.SM && w.SM.pick) w.SM.pick(+b.dataset.no);
+      const b = e.target.closest('button[data-no]'), w = mapWin();
+      if (!b) return;
+      if (w && w.SM && w.SM.select) w.SM.select(b.dataset.no);
+      onMapPick(b.dataset.no);
     });
     $('viewMode').addEventListener('click', e => {
       const b = e.target.closest('button[data-v]');
@@ -1124,7 +1065,6 @@
     }
     renderImgList();
     renderTokenList();
-    await loadMapStatus();
     initMap();
 
     const prev = restore();
@@ -1143,9 +1083,8 @@
       renderCar();
     }
 
-    let tab = location.hash === '#log' ? 'log' : location.hash === '#rec' ? 'rec' : null;
-    if (!tab) { try { tab = localStorage.getItem(TAB_STORE); } catch { tab = null; } }
-    if (!tab) tab = C.can_review ? 'log' : 'rec';
+    // «Шпильки» всегда открываются на «Записать» (оператор пришёл записать дефект); «Журнал» — по ссылке /studs#log
+    const tab = location.hash === '#log' ? 'log' : 'rec';
     showTab(tab);
     if (tab !== 'log') updateNewCount();
   }
