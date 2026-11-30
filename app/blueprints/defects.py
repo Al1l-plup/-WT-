@@ -858,132 +858,18 @@ def register_defect_manual():
 @bp.route('/api/defects/<int:defect_id>/act', methods=['POST'])
 def defect_act(defect_id):
     """Единая точка действий: close | pass | bounce | delegate_oto | oto | reopen.
-    Право действия проверяется по текущему этапу (владение) + WeldTeam=аварийный клапан."""
+    Право действия проверяется по текущему этапу (владение) + WeldTeam=аварийный клапан.
+    Сами правила — defect_flow.perform_action: их же вызывает Telegram-бот."""
     uid, dept, is_admin, priv = _ctx()
     data = request.json or {}
     action = (data.get('action') or '').strip()
     db = get_db()
-    d = db.execute('SELECT status, current_stage_dept, assigned_worker_id FROM defects WHERE UniqueID=?',
-                   (defect_id,)).fetchone()
-    if not d:
-        return jsonify({'status': 'error', 'message': 'Дефект не найден'}), 404
-    status, cur_dept, assignee = d['status'], d['current_stage_dept'], d['assigned_worker_id']
-    acting = cur_dept or dept
     try:
-        # ── взять в работу / отпустить ───────────────────────────────────────
-        if action == 'claim':
-            if not df.can_act_stage(cur_dept, dept, priv):
-                return _denied()
-            taken = db.execute('UPDATE defects SET assigned_worker_id=? WHERE UniqueID=? AND assigned_worker_id IS NULL',
-                               (uid, defect_id)).rowcount
-            if not taken:
-                who = db.execute("""SELECT TRIM(w.surname || ' ' || substr(w.name, 1, 1) || '.') FROM defects dd
-                                    JOIN worker w ON w.UniqueID = dd.assigned_worker_id WHERE dd.UniqueID=?""",
-                                 (defect_id,)).fetchone()
-                return jsonify({'status': 'error',
-                                'message': f'Уже в работе у «{who[0]}»' if who and who[0] else 'Дефект уже в работе'}), 400
-            db.commit()
-            return jsonify({'status': 'success', 'message': 'Взято в работу'})
-        if action == 'release':
-            if not (is_admin or assignee == uid):
-                return jsonify({'status': 'error', 'message': 'Отпустить может только тот, кто взял (или админ)'}), 403
-            db.execute('UPDATE defects SET assigned_worker_id=NULL WHERE UniqueID=?', (defect_id,))
-            db.commit()
-            return jsonify({'status': 'success', 'message': 'Отпущено'})
-
-        # ── СТРОГО: действовать может только тот, кто ВЗЯЛ дефект в работу (WeldTeam/админ — клапан) ──
-        if action != 'reopen':
-            if not df.can_act_stage(cur_dept, dept, priv):
-                return _denied()
-            if not priv and assignee != uid:
-                if assignee is None:
-                    return jsonify({'status': 'error', 'message': 'Сначала возьмите дефект в работу («Взять в работу»)'}), 400
-                return jsonify({'status': 'error', 'message': 'Дефект в работе у другого сотрудника'}), 403
-
-        if action == 'close':
-            cm = (data.get('countermeasure') or '').strip()
-            if not cm:
-                return jsonify({'status': 'error', 'message': 'Укажите контрмеру'}), 400
-            vin = (data.get('vin') or '').strip()
-            if df.vin_required(db, defect_id) and not vin:
-                return jsonify({'status': 'error',
-                                'message': 'Станция MB/UB — укажите VIN (на каком авто проверили и решили закрыть)'}), 400
-            df.act_close(db, defect_id, acting, uid, (data.get('cause') or '').strip(), cm, vin)
-            msg = 'Закрыто отделом — отправлено на согласование в УЗК'
-        elif action == 'otk_approve':
-            if status != 'pending_otk':
-                return jsonify({'status': 'error', 'message': 'Дефект не на согласовании УЗК'}), 400
-            df.act_otk_approve(db, defect_id, uid, (data.get('note') or '').strip() or None)
-            msg = 'УЗК согласовал закрытие — дефект закрыт'
-        elif action == 'otk_reject':
-            if status != 'pending_otk':
-                return jsonify({'status': 'error', 'message': 'Дефект не на согласовании УЗК'}), 400
-            reason = (data.get('reason') or '').strip()
-            if not reason:
-                return jsonify({'status': 'error',
-                                'message': 'Добавьте комментарий — почему закрытие не согласовано'}), 400
-            if df.config_flag(db, 'require_reject_photo', True):
-                sid = _open_stage_of(db, defect_id, df.OTK)      # открытый этап согласования УЗК
-                has_photo = sid and db.execute('SELECT 1 FROM defect_photo WHERE defect_id=? AND stage_id=? LIMIT 1',
-                                               (defect_id, sid)).fetchone()
-                if not has_photo:
-                    return jsonify({'status': 'error',
-                                    'message': 'Приложите фото — подтвердите, что точка не закрыта'}), 400
-            back = df.act_otk_reject(db, defect_id, uid, reason)
-            msg = f'Закрытие не согласовано — возврат отделу «{dept_label(back)}»'
-        elif action == 'pass':
-            note = (data.get('note') or '').strip()
-            if not note:
-                return jsonify({'status': 'error',
-                                'message': 'Добавьте комментарий — что проверили и почему передаёте дальше'}), 400
-            nxt = df.act_pass(db, defect_id, uid, note)
-            msg = (f'Передано отделу «{dept_label(nxt)}»' if nxt
-                   else 'Причина не выявлена — дефект в списке «не выявленные» (на недельный разбор)')
-        elif action == 'bounce':
-            to = (data.get('to_dept') or '').strip()
-            if not to:
-                return jsonify({'status': 'error', 'message': 'Выберите отдел для возврата'}), 400
-            reason = (data.get('reason') or '').strip()
-            if not reason:
-                return jsonify({'status': 'error', 'message': 'Добавьте комментарий — причину возврата'}), 400
-            df.act_bounce(db, defect_id, uid, to, reason)
-            msg = f'Возвращено отделу «{dept_label(to)}» на доработку'
-        elif action == 'delegate_oto':
-            reason = (data.get('reason') or '').strip()
-            if not reason:
-                return jsonify({'status': 'error',
-                                'message': 'Добавьте комментарий для ОТО — что проверить/отрегулировать'}), 400
-            df.act_delegate_oto(db, defect_id, acting, uid, reason)
-            msg = 'Заявка передана в ОТО (оборудование)'
-        elif action == 'oto':
-            if status != 'at_oto':
-                return jsonify({'status': 'error', 'message': 'Дефект не передан в ОТО'}), 400
-            cm = (data.get('countermeasure') or '').strip()
-            if not cm:
-                return jsonify({'status': 'error', 'message': 'Укажите контрмеру ОТО'}), 400
-            back = df.act_oto_countermeasure(db, defect_id, uid, cm)
-            msg = f'Контрмера ОТО принята — возврат отделу «{dept_label(back)}»'
-        elif action == 'reopen':
-            if not priv:
-                return jsonify({'status': 'error', 'message': 'Переоткрывать дефекты может только WeldTeam'}), 403
-            if status != 'closed':
-                return jsonify({'status': 'error', 'message': 'Переоткрыть можно только закрытый дефект'}), 400
-            reason = (data.get('reason') or '').strip()
-            if not reason:
-                return jsonify({'status': 'error', 'message': 'Добавьте комментарий — причину переоткрытия'}), 400
-            back = df.reopen(db, defect_id, uid, reason)
-            msg = f'Дефект переоткрыт → отдел «{dept_label(back)}»'
-        else:
-            return jsonify({'status': 'error', 'message': 'Неизвестное действие'}), 400
-        # передача/закрытие/возврат → этап сменился, снимаем «в работе» (следующий возьмёт заново).
-        # Снимок (станция и пр.) здесь НЕ переснимаем: он фиксируется при регистрации и при
-        # исправлении ОТК — иначе станция на дефекте «плыла» вслед за справочниками.
-        db.execute('UPDATE defects SET assigned_worker_id=NULL WHERE UniqueID=?', (defect_id,))
-        db.commit()
-        return jsonify({'status': 'success', 'message': msg})
+        code, msg = df.perform_action(db, defect_id, uid, dept, is_admin, priv, action, data)
     except Exception as e:
         db.rollback()
         return api_error(e)
+    return jsonify({'status': 'success' if code == 200 else 'error', 'message': msg}), code
 
 
 @bp.route('/api/defects/<int:defect_id>')

@@ -131,7 +131,8 @@ def enqueue_stage_arrival(conn, defect_id, dept, reminder=False):
     if not recipients:
         return 0
     text = _compose_stage_card(conn, card, dept, reminder)
-    buttons = _defect_buttons(defect_id)
+    from app.tg_actions import ACT_DEPTS, action_buttons  # WeldTeam действуют прямо из карточки
+    buttons = action_buttons(defect_id) if dept in ACT_DEPTS else _defect_buttons(defect_id)
     for wid, chat in recipients.items():
         _queue(conn, wid, chat, text, defect_id, KIND_STAGE, parse_mode='HTML', buttons=buttons)
     return len(recipients)
@@ -896,6 +897,8 @@ def _compose_actual(conn, worker_id):
     Точки группы B — первыми (‼️), затем свежие. Не влезает в сообщение — «и ещё N — на сайте»."""
     scope, rows = actual_for(conn, worker_id)
     site = _site_base()
+    from app.tg_actions import ACT_DEPTS
+    act = _dept(conn, worker_id) in ACT_DEPTS            # WeldTeam: /d<номер> — карточка с действиями в боте
     if not rows:
         return f'✅ <b>Актуальных дефектов нет</b>\n<i>{_e(scope)}</i>'
     rows.sort(key=lambda r: (r['id'],), reverse=True)
@@ -907,7 +910,8 @@ def _compose_actual(conn, worker_id):
         point = (f'📍 т.{_e(r["spot"])}' if r['spot'] not in (None, '', '—') else
                  f'📍 G-{_e(r["g"])}' if r['g'] else '')
         station = f'🏭 <code>{_e(r["station"])}</code>' if r['station'] else ''
-        num = (f'<a href="{_e(site)}/defects#d{r["id"]}">#{r["id"]}</a>' if site else f'#{r["id"]}')
+        num = (f'/d{r["id"]}' if act else
+               f'<a href="{_e(site)}/defects#d{r["id"]}">#{r["id"]}</a>' if site else f'#{r["id"]}')
         try:
             day = date.fromisoformat(str(r['date'])[:10]).strftime('%d.%m.%Y')
         except ValueError:
@@ -972,6 +976,18 @@ def bot_reply(conn, update):
     if not linked:
         return (chat, _NEED_LINK, None)
     keyboard = _keyboard(conn, linked[0])
+    from app import tg_actions
+    if not text.startswith('/') and text not in (BTN_ACTUAL, BTN_BRANDS):
+        answered = tg_actions.answer_text(conn, chat, text)   # идёт диалог действия — это ответ
+        if answered:
+            return answered
+    elif tg_actions.cancel(chat) and cmd == '/cancel':
+        return (chat, 'Действие отменено.', keyboard)
+    if cmd == '/cancel':
+        return (chat, 'Отменять нечего.', keyboard)
+    m = re.fullmatch(r'/d(\d+)', cmd)
+    if m:
+        return (chat, *tg_actions.defect_view(conn, chat, int(m.group(1))))
     if cmd == '/actual' or text == BTN_ACTUAL or text.lower().strip('📋 ') in ('актуальные', 'актуальные дефекты'):
         return (chat, _compose_actual(conn, linked[0]), keyboard)
     if cmd == '/brands' or text == BTN_BRANDS or text.lower().strip('🏷 ') in ('мои бренды', 'бренды'):
@@ -995,6 +1011,21 @@ def _get_updates(token, offset, timeout):
     with urllib.request.urlopen(urllib.request.Request(url), timeout=timeout + 10) as resp:
         body = json.loads(resp.read().decode())
     return body.get('result', []) if body.get('ok') else []
+
+
+def _run_ops(token, callback_id, ops):
+    """Выполнить ответ на нажатие кнопки действий (tg_actions.handle_callback): всплывашка, правка
+    кнопок у сообщений, новые сообщения."""
+    _tg_call(token, 'answerCallbackQuery', callback_query_id=callback_id, text=ops.get('toast') or '')
+    for key in ('edit', 'edit_origin'):
+        if ops.get(key):
+            chat, mid, *markup = ops[key]
+            _tg_call(token, 'editMessageReplyMarkup', chat_id=chat, message_id=mid,
+                     reply_markup=(markup[0] if markup and markup[0] else json.dumps({'inline_keyboard': []})))
+    for chat, text, markup in ops.get('send') or []:
+        ok, _err = send_telegram(token, chat, text, parse_mode='HTML', reply_markup=markup)
+        if not ok:
+            send_telegram(token, chat, _plain(text), reply_markup=markup)
 
 
 _poller_started = False
@@ -1021,10 +1052,18 @@ def start_poller(app, timeout=25):
                     offset = upd.get('update_id', 0) + 1
                     conn = sqlite3.connect(db_path)
                     try:
-                        cb = bot_callback(conn, upd['callback_query']) if upd.get('callback_query') else None
-                        reply = None if cb else bot_reply(conn, upd)
+                        cq = upd.get('callback_query')
+                        cb = bot_callback(conn, cq) if cq and str(cq.get('data', '')).startswith('brand:') else None
+                        ops = None
+                        if cq and not cb:
+                            from app.tg_actions import handle_callback
+                            ops = handle_callback(conn, cq)             # кнопки действий с дефектом
+                        reply = None if cq else bot_reply(conn, upd)
                     finally:
                         conn.close()
+                    if ops is not None:
+                        _run_ops(token, cq.get('id'), ops)
+                        continue
                     if cb:                                       # нажали кнопку под сообщением
                         cid, chat, mid, text, markup, toast = cb
                         _tg_call(token, 'answerCallbackQuery', callback_query_id=cid, text=toast)

@@ -1,6 +1,7 @@
 """WeldTeam сами выбирают бренды в боте («🏷 Мои бренды»): зона «весь бренд», переключатели под
 сообщением, фильтр уведомлений этапа и «Актуальных». Специалистам — только этап их отдела."""
 import json
+import re
 import sqlite3
 from pathlib import Path
 
@@ -117,7 +118,9 @@ def test_weldteam_brand_filters_pings_and_actual(register_client, app):
 
     text = _say(db, '960', '/actual')[1]
     assert 'этап «WeldTeam» · GWM: весь бренд' in text
-    assert f'#{gwm_wt}' in text and f'#{chery_wt}' not in text and f'#{gwm_pr}' not in text   # GWM на Производстве — не его этап
+    # у WeldTeam номер — команда /d<номер> (карточка с действиями в боте)
+    shown = set(re.findall(r'/d(\d+)', text))
+    assert shown == {str(gwm_wt)} and str(chery_wt) not in shown and str(gwm_pr) not in shown   # Chery и GWM на Производстве — не его
     db.close()
 
 
