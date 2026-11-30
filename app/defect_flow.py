@@ -349,6 +349,17 @@ def _open_stage(conn, defect_id, dept, actor_id=None, note=None):
         logging.getLogger(__name__).warning('enqueue уведомления не удался', exc_info=True)
 
 
+def _notify_area_heads(conn, defect_id, event, **kw):
+    """Сообщения начальникам участков (Telegram): новый дефект, повтор, закрытие. Как и пинги
+    этапов — в той же транзакции, доставка фоном, и процесс дефектов они не ломают никогда."""
+    try:
+        from app.notifications import enqueue_area_event
+        enqueue_area_event(conn, defect_id, event, **kw)
+    except Exception:  # noqa: BLE001
+        import logging
+        logging.getLogger(__name__).warning('сообщение начальникам участков не поставлено', exc_info=True)
+
+
 def _close_open_stage(conn, defect_id, outcome, actor_id=None, cause=None, countermeasure=None, note=None):
     row = conn.execute(
         'SELECT UniqueID FROM defect_stage WHERE defect_id=? AND left_at IS NULL ORDER BY UniqueID DESC LIMIT 1',
@@ -398,6 +409,7 @@ def act_otk_approve(conn, defect_id, actor_id, note=None):
     """ОТК перепроверил точку и согласовал закрытие → дефект закрыт окончательно."""
     _close_open_stage(conn, defect_id, 'otk_approved', actor_id, note=note)
     conn.execute("UPDATE defects SET status='closed', current_stage_dept=NULL WHERE UniqueID=?", (defect_id,))
+    _notify_area_heads(conn, defect_id, 'closed', actor_id=actor_id)
 
 
 def act_otk_reject(conn, defect_id, actor_id, reason):
@@ -550,6 +562,7 @@ def register_occurrence(conn, *, problem_code, spot_id=None, gun_id=None, regist
             occ = merge_into_open(conn, parent, when, registered_by, comment)    # ещё открыт → долить в него
             repeat = 'merged'
         back = conn.execute('SELECT current_stage_dept FROM defects WHERE UniqueID=?', (parent,)).fetchone()[0]
+        _notify_area_heads(conn, parent, repeat, occurrence_id=occ)
         return {'defect_id': parent, 'serial': True, 'stage': back, 'repeat': repeat, 'occurrence_id': occ}
     cur = conn.execute("""INSERT INTO defects
             (problem_code, root_cause, solution, df_date, created_at, spot_id, gun_id, status,
@@ -562,6 +575,7 @@ def register_occurrence(conn, *, problem_code, spot_id=None, gun_id=None, regist
     # (выше) снимок прежней карточки не трогает — у неё история своего дня.
     snapshot_defect(conn, did, SNAP_REGISTRATION)
     stage = enter_chain(conn, did, registered_by)
+    _notify_area_heads(conn, did, 'new', occurrence_id=occ)
     return {'defect_id': did, 'serial': False, 'stage': stage, 'repeat': None, 'occurrence_id': occ}
 
 

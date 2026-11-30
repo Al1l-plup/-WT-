@@ -40,7 +40,9 @@ def list_users():
     db = get_db()
     rows = db.execute("""
         SELECT UniqueID, surname, name, father_name, position, department,
-               login, email, role, is_active, must_change_password, start_date
+               login, email, role, is_active, must_change_password, start_date,
+               COALESCE(is_area_head, 0) AS is_area_head,
+               CASE WHEN tg_chat_id IS NOT NULL AND tg_chat_id <> '' THEN 1 ELSE 0 END AS tg_connected
         FROM worker
         WHERE login IS NOT NULL AND login <> ''
         ORDER BY is_active DESC, department, surname
@@ -106,9 +108,9 @@ def reset_password(uid):
 
 @bp.route('/api/admin/users/<int:uid>', methods=['PUT'])
 def update_user(uid):
-    """Сменить отдел / активность / роль аккаунта (доступ раздаёт отдел; роль admin —
-    передача админских прав другому пользователю). Корневой админ (по ADMIN_EMAIL)
-    всегда остаётся админом — его роль здесь менять нельзя."""
+    """Сменить отдел / активность / роль аккаунта / отметку «начальник участка» (доступ
+    раздаёт отдел; роль admin — передача админских прав другому пользователю). Корневой
+    админ (по ADMIN_EMAIL) всегда остаётся админом — его роль здесь менять нельзя."""
     db = get_db()
     u = _get_user(db, uid)
     if not u:
@@ -135,6 +137,13 @@ def update_user(uid):
         if is_root:
             return jsonify({'status': 'error', 'message': 'Роль корневого админа (по почте) менять нельзя'}), 400
         db.execute('UPDATE worker SET role=? WHERE UniqueID=?', (role, uid))
+
+    if 'is_area_head' in data:
+        # «Начальник участка»: Telegram присылает ему все дефекты его зон, закрытия и итог дня
+        # (app/notifications.py). Сами зоны задаются отдельно — /api/admin/users/<id>/areas.
+        if not isinstance(data['is_area_head'], bool):
+            return jsonify({'status': 'error', 'message': 'is_area_head: true или false'}), 400
+        db.execute('UPDATE worker SET is_area_head=? WHERE UniqueID=?', (1 if data['is_area_head'] else 0, uid))
 
     try:
         db.commit()

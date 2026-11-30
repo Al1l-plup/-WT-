@@ -71,7 +71,8 @@ python run.py                     # разработка; python wsgi.py — к�
 (в `.env`) получает права администратора.
 
 Чтобы проверить изменения на **копии рабочей базы**, а не на ней самой:
-`python scripts/qa_server.py` (копия — во временной папке, удаляется `--clean`).
+`python scripts/qa_server.py` (копия — во временной папке, удаляется `--clean`). С Telegram —
+`--telegram` и отдельный тестовый бот (см. раздел 11 [`docs/DEFECTS_4M_WORKFLOW.md`](docs/DEFECTS_4M_WORKFLOW.md)).
 
 ## Сервер цеха
 
@@ -105,7 +106,8 @@ python run.py                     # разработка; python wsgi.py — к�
 
 Читаются из `.env` (пример — [`.env.example`](.env.example), значения по умолчанию и полный
 список — [`app/config.py`](app/config.py)). Главное: `SECRET_KEY`, `HOST`, `PORT`, `ADMIN_EMAIL`;
-Telegram-уведомления включаются только при заданном токене бота.
+Telegram-уведомления включаются только при заданном токене бота; кто и что получает (в том числе
+начальники участков) — [`docs/DEFECTS_4M_WORKFLOW.md`](docs/DEFECTS_4M_WORKFLOW.md), раздел 11.
 
 ## Проверки
 

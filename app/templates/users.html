@@ -22,7 +22,9 @@
     .tempbox{padding:22px}
     .temppw{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:24px;font-weight:700;letter-spacing:1px;
             background:var(--bg);border:1px dashed var(--accent);border-radius:8px;padding:12px;text-align:center;margin:12px 0;user-select:all}
-    @media (max-width:640px){ .rowbtn,.u-dept{min-height:44px} }
+    .ah{display:inline-flex;align-items:center;gap:6px;margin-top:6px;cursor:pointer;font-size:13px}
+    .ah input{width:18px;height:18px;margin:0}
+    @media (max-width:640px){ .rowbtn,.u-dept,.ah{min-height:44px} }
   </style>
 </head>
 <body>
@@ -47,7 +49,8 @@
     <p>Доступ раздаётся <b>отделом</b> (меняйте отдел — меняется набор прав). Админские права
        можно <b>передать</b> другому (кнопка «Сделать админом»); корневой админ по почте — всегда.
        Пароли хранятся хешами и не показываются — при необходимости <b>«Сбросить пароль»</b>
-       (система выдаст одноразовый временный).</p>
+       (система выдаст одноразовый временный). <b>«Начальник участка»</b> получает в Telegram
+       все дефекты своих зон ответственности (без зон — всего цеха), их закрытие и итог дня.</p>
   </div>
 
   <div id="alert"></div>
@@ -143,18 +146,39 @@ async function load(){
     if (roleEl) roleEl.onclick = () => saveRole(id, tr.dataset.admin === '1' ? 'user' : 'admin');
     const aEl = tr.querySelector('.act-areas');
     if (aEl) aEl.onclick = () => openAreas(USERS_BY_ID[id]);
+    const hEl = tr.querySelector('.u-head');
+    if (hEl) hEl.onchange = e => saveHead(id, e.target.checked);
   });
 }
 
 function zonesCell(u){
-  if (u.department !== 'Производство' && u.department !== 'ИТО') return '<span style="opacity:.5">—</span>';
+  const zoned = u.department === 'Производство' || u.department === 'ИТО';
+  if (!zoned) return u.is_area_head ? headCell(u) : '<span style="opacity:.5">—</span>';
   const am = u.areas || {};
   const parts = (AREAS_REF.brands || []).map(b => {
     const segs = am[b.id] || am[String(b.id)] || [];
     return segs.length ? `${escapeHtml(b.name)}: ${escapeHtml(segs.join(','))}` : null;
   }).filter(Boolean);
   const summary = parts.length ? parts.join(' · ') : '<span style="opacity:.6">не задано</span>';
-  return `${summary} <button class="rowbtn act-areas" style="margin-left:6px">Настроить</button>`;
+  return `${summary} <button class="rowbtn act-areas" style="margin-left:6px">Настроить</button><br>${headCell(u)}`;
+}
+
+// «Начальник участка»: Telegram присылает все дефекты его зон, закрытия и итог дня.
+// Без подключённого Telegram сообщения не дойдут — это видно рядом с отметкой.
+function headCell(u){
+  const tg = u.tg_connected
+    ? '<span class="badge bs">Telegram ✓</span>'
+    : '<span class="badge bw" title="Сотрудник подключает Telegram сам: «Дефекты» → «Подключить Telegram»">нет Telegram</span>';
+  return `<label class="ah"><input type="checkbox" class="u-head" ${u.is_area_head ? 'checked' : ''}> Начальник участка</label>`
+       + (u.is_area_head ? ' ' + tg : '');
+}
+
+async function saveHead(id, on){
+  const r = await fetch(`/api/admin/users/${id}`, {method:'PUT', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({is_area_head: on})});
+  const d = await r.json();
+  if (r.ok){ alertMsg('success', on ? 'Отмечен начальником участка' : 'Отметка «начальник участка» снята'); load(); }
+  else { alertMsg('danger', d.message || 'Ошибка'); load(); }
 }
 
 let areaEditId = null;

@@ -99,7 +99,7 @@ def test_process_outbox_marks_sent_and_failed(register_client, app):
     enqueue_stage_arrival(db, did, 'Производство'); db.commit()
     calls = []
 
-    def ok_sender(token, chat, text):
+    def ok_sender(token, chat, text, **_kw):
         calls.append(chat)
         return (True, None)
     assert process_outbox(db, token='x', sender=ok_sender) == 2
@@ -107,7 +107,7 @@ def test_process_outbox_marks_sent_and_failed(register_client, app):
     assert db.execute("SELECT COUNT(*) FROM notification_outbox WHERE status='pending'").fetchone()[0] == 0
 
     enqueue_stage_arrival(db, did, 'ОТК'); db.commit()          # +1 pending (опенер 111)
-    def fail_sender(token, chat, text):
+    def fail_sender(token, chat, text, **_kw):
         return (False, 'boom')
     for _ in range(6):
         process_outbox(db, token='x', sender=fail_sender)
@@ -226,4 +226,30 @@ def test_reminder_skipped_when_not_due(register_client, app):
     _set_last_notified(db, did, now_dt - timedelta(minutes=10))   # всего 10 мин назад
     assert process_reminders(db, now_dt=now_dt) == 0
     assert _pings(db, did) == 0
+    db.close()
+
+
+# ── оформление пинга этапа: карточка с кнопками ──────────────────────────────
+def test_stage_ping_is_card_with_buttons(register_client, app, monkeypatch):
+    """Мастер (адресат «Моих входящих») получает такую же карточку, как начальник участка:
+    разметка, место дефекта, кнопки на сайт. Напоминание и проверка закрытия в УЗК — свой заголовок."""
+    import json
+    monkeypatch.setenv('WELDTEAM_SITE_URL', 'http://10.0.0.5:8090')
+    did, ids, db = _setup(app, register_client)
+
+    def ping(chat, dept, **kw):
+        db.execute('DELETE FROM notification_outbox')
+        enqueue_stage_arrival(db, did, dept, **kw)
+        db.commit()
+        return db.execute('SELECT text, parse_mode, buttons FROM notification_outbox WHERE chat_id=?', (chat,)).fetchone()
+
+    text, mode, buttons = ping('201', 'Производство')
+    assert mode == 'HTML' and text.startswith(f'📥 <b>Дефект #{did} у вас во входящих</b>')
+    assert 'Станция <code>CH-UB-90</code>' in text and 'Этап: <b>Производство</b>' in text
+    assert [b['url'] for b in json.loads(buttons)['inline_keyboard'][0]] == [
+        f'http://10.0.0.5:8090/defects#d{did}', 'http://10.0.0.5:8090/defects#mine']
+
+    text = ping('201', 'Производство', reminder=True)[0]
+    assert text.startswith('⏰ <b>Напоминание') and 'Никто ещё не взял в работу' in text
+    assert 'проверьте закрытие' in ping('111', 'ОТК')[0]
     db.close()
