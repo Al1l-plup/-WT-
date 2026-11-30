@@ -81,7 +81,7 @@ def test_actual_without_zones_by_role(register_client, app):
     op = _ask(db, '903')[1]
     assert 'Актуальных дефектов нет' in op and 'станции не назначены' in op
     wt = _ask(db, '904')[1]
-    assert 'этап «WeldTeam»' in wt and f'#{d["other"]}' in wt and f'#{d["mine"]}' not in wt
+    assert 'этап «WeldTeam»' in wt and f'/d{d["other"]}' in wt and f'/d{d["mine"]}' not in wt   # WeldTeam: /d<номер>
     db.close()
 
 
