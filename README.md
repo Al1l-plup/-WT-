@@ -86,6 +86,8 @@ python run.py                     # разработка; python wsgi.py — к�
   `powershell -ExecutionPolicy Bypass -File C:\WeldTeam\deploy\update.ps1` (тоже от администратора).
   Миграции базы применяются при перезапуске службы.
 - Порт и прочие настройки — в `C:\WeldTeam\.env`; лог — `C:\WeldTeam\logs\server.log`.
+- **Telegram-бот** (токен от @BotFather, адрес сайта для кнопок): `deploy\telegram_setup.ps1` от
+  администратора — место для токена в `.env`, проверка бота, перезапуск службы.
 
 Скрипты в `deploy/` — источник правды по установке; ручная пошаговая инструкция —
 [`docs/DEPLOY_WINDOWS.md`](docs/DEPLOY_WINDOWS.md) (версии в ней могут отставать от скриптов).

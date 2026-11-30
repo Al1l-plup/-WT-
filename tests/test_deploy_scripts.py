@@ -57,3 +57,39 @@ def test_scripts_parse(path):
            f"'{path}',[ref]$t,[ref]$e);$e.Count")
     r = subprocess.run([ps, '-NoProfile', '-NonInteractive', '-Command', cmd], capture_output=True, text=True, timeout=60)
     assert r.returncode == 0 and r.stdout.strip() == '0', r.stdout + r.stderr
+
+
+# ── telegram_setup.ps1: место для токена в .env и проверка бота на сервере ──
+def _tg_setup():
+    return (DEPLOY / 'telegram_setup.ps1').read_text(encoding='ascii')
+
+
+def test_telegram_setup_keeps_token_secret_and_order():
+    """Токен не выводится; .env копируется до правки; дописываются только недостающие ключи;
+    служба перезапускается только после того, как Telegram ответил на getMe."""
+    src = _tg_setup()
+    assert 'Get-Content $envFile' not in src and "replace(tok, '<token>')" in src
+    for key in ('WELDTEAM_TG_BOT_TOKEN', 'WELDTEAM_TG_BOT_USERNAME', 'WELDTEAM_SITE_URL'):
+        assert f"'{key}'" in src
+    assert src.index('Copy-Item $envFile $backup') < src.index('AppendAllText')
+    assert src.index('/getMe') < src.index('Restarting service')
+    assert 'IsInRole([Security.Principal.WindowsBuiltinRole]::Administrator)' in src
+
+
+def _tg_check_code():
+    return re.search(r"\$check = @'\r?\n(.*?)\r?\n'@", _tg_setup(), re.S).group(1)
+
+
+@pytest.mark.parametrize('env, line', [
+    ('WELDTEAM_TG_BOT_TOKEN=\nWELDTEAM_TG_BOT_USERNAME=\nWELDTEAM_SITE_URL=\n', 'token: MISSING'),
+    ('WELDTEAM_TG_BOT_TOKEN=abc\nWELDTEAM_TG_BOT_USERNAME=\n', 'bot name: MISSING'),
+])
+def test_telegram_setup_check_stops_without_token(tmp_path, env, line):
+    """Проверка из скрипта (её же запускает Python сервера): пустой токен или имя — код 2,
+    службу скрипт не перезапускает, в Telegram не ходит."""
+    import sys
+    code = tmp_path / 'check.py'
+    code.write_text(_tg_check_code(), encoding='ascii')
+    (tmp_path / '.env').write_text(env, encoding='utf-8')
+    r = subprocess.run([sys.executable, str(code), str(tmp_path / '.env')], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 2 and line in r.stdout, r.stdout + r.stderr
