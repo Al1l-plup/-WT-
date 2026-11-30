@@ -41,6 +41,7 @@ from datetime import time as dtime
 
 from app.constants import dept_label
 from app.defect_flow import (
+    BRAND_WHOLE,
     OPEN_STATUSES,
     _now,
     defect_area,
@@ -130,7 +131,8 @@ def enqueue_stage_arrival(conn, defect_id, dept, reminder=False):
     if not recipients:
         return 0
     text = _compose_stage_card(conn, card, dept, reminder)
-    buttons = _defect_buttons(defect_id)
+    from app.tg_actions import ACT_DEPTS, action_buttons  # WeldTeam действуют прямо из карточки
+    buttons = action_buttons(defect_id) if dept in ACT_DEPTS else _defect_buttons(defect_id)
     for wid, chat in recipients.items():
         _queue(conn, wid, chat, text, defect_id, KIND_STAGE, parse_mode='HTML', buttons=buttons)
     return len(recipients)
@@ -186,6 +188,21 @@ def send_telegram(token, chat_id, text, timeout=10, parse_mode=None, reply_marku
         except Exception:
             desc = None
         return (False, f'HTTP {e.code}: {desc or e.reason}'[:300])
+    except Exception as e:                                        # noqa: BLE001 — сеть не должна бросать
+        return (False, str(e)[:300])
+
+
+def _tg_call(token, method, **fields):
+    """Вызов метода Bot API (POST) → (ok, ошибка). Сеть и ошибки не бросает; адрес с токеном в текст
+    ошибки не попадает. Поля None не передаются."""
+    data = urllib.parse.urlencode({k: v for k, v in fields.items() if v is not None}).encode()
+    req = urllib.request.Request(f'https://api.telegram.org/bot{token}/{method}', data=data, method='POST')
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            body = json.loads(resp.read().decode())
+            return (True, None) if body.get('ok') else (False, str(body.get('description') or body)[:300])
+    except urllib.error.HTTPError as e:
+        return (False, f'HTTP {e.code}: {e.reason}'[:300])
     except Exception as e:                                        # noqa: BLE001 — сеть не должна бросать
         return (False, str(e)[:300])
 
@@ -591,7 +608,7 @@ def _zones_label(conn, worker_id):
     by_brand = {}
     for bid, seg in conn.execute('SELECT brand_id, segment FROM worker_area WHERE worker_id=? ORDER BY segment',
                                  (worker_id,)):
-        by_brand.setdefault(brand_name.get(bid, '?'), []).append(seg)
+        by_brand.setdefault(brand_name.get(bid, '?'), []).append('весь бренд' if seg == BRAND_WHOLE else seg)
     return ' · '.join(f'{b}: {", ".join(s)}' for b, s in by_brand.items()) or 'весь цех'
 
 
@@ -720,12 +737,79 @@ def start_reminder_scheduler(app, tick=60):
 # список открытых дефектов, за которые человек отвечает, по две строки: тип дефекта, точка,
 # станция; контролёр, дата, номер-ссылка. Зона — в заголовке, поэтому участка и модели в строках нет.
 BTN_ACTUAL = '📋 Актуальные'
+# Специалисты WeldTeam сами выбирают бренды, по которым им приходят дефекты (кнопка «🏷 Мои бренды»):
+# выбор хранится зоной «весь бренд» (defect_flow.BRAND_WHOLE) — её видит и администратор на «Пользователях».
+BTN_BRANDS = '🏷 Мои бренды'
+BRAND_SELF_DEPTS = ('WeldTeam',)
 ACTUAL_KEYBOARD = json.dumps({'keyboard': [[{'text': BTN_ACTUAL}]], 'resize_keyboard': True, 'is_persistent': True},
                              ensure_ascii=False)
+BRANDS_KEYBOARD = json.dumps({'keyboard': [[{'text': BTN_ACTUAL}, {'text': BTN_BRANDS}]], 'resize_keyboard': True,
+                              'is_persistent': True}, ensure_ascii=False)
 NO_KEYBOARD = json.dumps({'remove_keyboard': True})
 BOT_COMMANDS = [{'command': 'actual', 'description': 'Актуальные дефекты — мои станции'},
+                {'command': 'brands', 'description': 'Мои бренды (для WeldTeam)'},
                 {'command': 'stop', 'description': 'Отключить уведомления'}]
 _ACTUAL_TEXT_MAX = 3600          # список режется по длине, остальное — «и ещё N на сайте»
+
+
+def _dept(conn, worker_id):
+    return conn.execute('SELECT department FROM worker WHERE UniqueID=?', (worker_id,)).fetchone()[0]
+
+
+def _keyboard(conn, worker_id):
+    """Кнопки внизу чата: «Актуальные» всем, «Мои бренды» — тем, кто выбирает бренды сам (WeldTeam)."""
+    return BRANDS_KEYBOARD if _dept(conn, worker_id) in BRAND_SELF_DEPTS else ACTUAL_KEYBOARD
+
+
+def _brands_view(conn, worker_id):
+    """Сообщение «Мои бренды» (HTML) и кнопки-переключатели: ✅ — бренд выбран целиком."""
+    zones = worker_areas(conn, worker_id)
+    chosen = {b for b, z in zones if z == BRAND_WHOLE}
+    rows = [[{'text': ('✅ ' if bid in chosen else '☐ ') + name, 'callback_data': f'brand:{bid}'}]
+            for bid, name in conn.execute('SELECT UniqueID, brand FROM brand ORDER BY UniqueID')]
+    rows.append([{'text': ('✅ ' if not zones else '') + 'Все бренды', 'callback_data': 'brand:all'}])
+    text = (f'🏷 <b>Мои бренды</b>\nСейчас: <b>{_e(_zones_label(conn, worker_id))}</b>\n\n'
+            f'Дефекты на этапе «{_e(dept_label(_dept(conn, worker_id)))}» приходят только по отмеченным брендам — '
+            'и в уведомлениях, и в «Актуальных». Нажмите на бренд, чтобы отметить или снять.')
+    return text, json.dumps({'inline_keyboard': rows}, ensure_ascii=False)
+
+
+def toggle_brand(conn, worker_id, data, author=''):
+    """Переключить бренд из кнопки бота: 'brand:<id>' — весь бренд вкл/выкл, 'brand:all' — все бренды
+    (зон нет). Правка — в журнал, с автором «Фамилия Имя (Telegram)»."""
+    from app.audit import max_change_id, stamp_audit
+    since = max_change_id(conn)
+    if data == 'brand:all':
+        conn.execute('DELETE FROM worker_area WHERE worker_id=?', (worker_id,))
+    else:
+        bid = int(data.split(':', 1)[1])
+        had = conn.execute('SELECT 1 FROM worker_area WHERE worker_id=? AND brand_id=? AND segment=?',
+                           (worker_id, bid, BRAND_WHOLE)).fetchone()
+        conn.execute('DELETE FROM worker_area WHERE worker_id=? AND brand_id=?', (worker_id, bid))
+        if not had:
+            conn.execute('INSERT INTO worker_area (worker_id, brand_id, segment) VALUES (?,?,?)',
+                         (worker_id, bid, BRAND_WHOLE))
+    stamp_audit(conn, f'{author} (Telegram)'.strip(), None, since)
+    conn.commit()
+
+
+def bot_callback(conn, cq):
+    """Нажатие на кнопку под сообщением бота → (callback_id, chat, message_id, текст, кнопки, всплывашка);
+    текст None — сообщение не меняем. Сейчас это только «Мои бренды» у WeldTeam."""
+    msg = cq.get('message') or {}
+    chat, mid, data = (msg.get('chat') or {}).get('id'), msg.get('message_id'), cq.get('data') or ''
+    linked = _linked_worker(conn, chat) if chat else None
+    if not linked:
+        return (cq.get('id'), chat, mid, None, None, 'Этот чат не подключён к уведомлениям')
+    if not re.fullmatch(r'brand:(all|\d+)', data):
+        return (cq.get('id'), chat, mid, None, None, '')
+    if _dept(conn, linked[0]) not in BRAND_SELF_DEPTS:
+        return (cq.get('id'), chat, mid, None, None, 'Выбор брендов — для специалистов WeldTeam')
+    if data != 'brand:all' and not conn.execute('SELECT 1 FROM brand WHERE UniqueID=?', (int(data[6:]),)).fetchone():
+        return (cq.get('id'), chat, mid, None, None, 'Такого бренда нет')
+    toggle_brand(conn, linked[0], data, f'{linked[1]} {linked[2]}')
+    text, markup = _brands_view(conn, linked[0])
+    return (cq.get('id'), chat, mid, text, markup, 'Сохранено')
 
 
 def _who_text(conn, worker_id):
@@ -740,8 +824,10 @@ def _who_text(conn, worker_id):
     else:
         what = f'дефекты, которые приходят к вам во входящие (отдел «{dept_label(dept)}»), и напоминания'
     who = AREA_ROLES.get(role) or f'сотрудник отдела «{dept_label(dept)}»'
+    brands = (f'\nКнопка «{BTN_BRANDS}» — выбрать бренды, по которым получать дефекты.'
+              if dept in BRAND_SELF_DEPTS else '')
     return (f'Роль: {_e(who)}\nЗоны: {_e(_zones_label(conn, worker_id))}\nБудете получать: {_e(what)}.\n'
-            f'Кнопка «{BTN_ACTUAL}» внизу — список ваших открытых дефектов. Отключить — /stop.')
+            f'Кнопка «{BTN_ACTUAL}» внизу — список ваших открытых дефектов.{brands} Отключить — /stop.')
 
 
 def _open_rows(conn):
@@ -781,13 +867,20 @@ def _open_rows(conn):
 
 
 def actual_for(conn, worker_id):
-    """(чьё это, [дефекты]) — открытые дефекты, за которые человек отвечает. Есть зоны — дефекты
-    его участков и станций на любом этапе. Зон нет: начальнику — весь цех, оператору — ничего,
-    остальным — дефекты на этапе их отдела (как «Мои входящие»)."""
+    """(чьё это, [дефекты]) — открытые дефекты, за которые человек отвечает.
+    Специалисты (WeldTeam, ИТО, ОТО, УЗК — не Производство и без роли на участке) — дефекты на этапе
+    их отдела, а если заданы зоны или бренды — только по ним. Остальные: есть зоны — дефекты их
+    участков и станций на любом этапе; зон нет — начальнику весь цех, оператору ничего, мастеру —
+    этап его отдела (как «Мои входящие»)."""
     role, dept = conn.execute('SELECT area_role, department FROM worker WHERE UniqueID=?', (worker_id,)).fetchone()
     rows = _open_rows(conn)
-    if worker_areas(conn, worker_id):
-        brand_name = {bid: name for bid, name in conn.execute('SELECT UniqueID, brand FROM brand')}
+    zones = worker_areas(conn, worker_id)
+    brand_name = {bid: name for bid, name in conn.execute('SELECT UniqueID, brand FROM brand')}
+    if dept != 'Производство' and not role:
+        mine = _zone_test(conn, worker_id, brand_name)
+        label = f'этап «{dept_label(dept)}»' + (f' · {_zones_label(conn, worker_id)}' if zones else '')
+        return label, [r for r in rows if r['stage'] == dept and mine(r)]
+    if zones:
         mine = _zone_test(conn, worker_id, brand_name)
         return f'ваши зоны: {_zones_label(conn, worker_id)}', [r for r in rows if mine(r)]
     if role == ROLE_HEAD:
@@ -804,6 +897,8 @@ def _compose_actual(conn, worker_id):
     Точки группы B — первыми (‼️), затем свежие. Не влезает в сообщение — «и ещё N — на сайте»."""
     scope, rows = actual_for(conn, worker_id)
     site = _site_base()
+    from app.tg_actions import ACT_DEPTS
+    act = _dept(conn, worker_id) in ACT_DEPTS            # WeldTeam: /d<номер> — карточка с действиями в боте
     if not rows:
         return f'✅ <b>Актуальных дефектов нет</b>\n<i>{_e(scope)}</i>'
     rows.sort(key=lambda r: (r['id'],), reverse=True)
@@ -815,7 +910,8 @@ def _compose_actual(conn, worker_id):
         point = (f'📍 т.{_e(r["spot"])}' if r['spot'] not in (None, '', '—') else
                  f'📍 G-{_e(r["g"])}' if r['g'] else '')
         station = f'🏭 <code>{_e(r["station"])}</code>' if r['station'] else ''
-        num = (f'<a href="{_e(site)}/defects#d{r["id"]}">#{r["id"]}</a>' if site else f'#{r["id"]}')
+        num = (f'/d{r["id"]}' if act else
+               f'<a href="{_e(site)}/defects#d{r["id"]}">#{r["id"]}</a>' if site else f'#{r["id"]}')
         try:
             day = date.fromisoformat(str(r['date'])[:10]).strftime('%d.%m.%Y')
         except ValueError:
@@ -865,7 +961,7 @@ def bot_reply(conn, update):
             linked = _linked_worker(conn, chat)
             if linked:
                 return (chat, f'Вы уже подключены: {_e(linked[1])} {_e(linked[2])}.\n' + _who_text(conn, linked[0]),
-                        ACTUAL_KEYBOARD)
+                        _keyboard(conn, linked[0]))
             return (chat, _NEED_LINK, None)
         row = conn.execute('SELECT UniqueID, surname, name FROM worker '
                            'WHERE tg_link_code=? AND is_active=1', (code,)).fetchone()
@@ -875,13 +971,31 @@ def bot_reply(conn, update):
         conn.execute('UPDATE worker SET tg_chat_id=?, tg_link_code=NULL WHERE UniqueID=?', (str(chat), row[0]))
         conn.commit()
         return (chat, f'✅ Готово, {_e(row[1])} {_e(row[2])}! Уведомления о дефектах подключены.\n'
-                      + _who_text(conn, row[0]), ACTUAL_KEYBOARD)
+                      + _who_text(conn, row[0]), _keyboard(conn, row[0]))
     linked = _linked_worker(conn, chat)
     if not linked:
         return (chat, _NEED_LINK, None)
+    keyboard = _keyboard(conn, linked[0])
+    from app import tg_actions
+    if not text.startswith('/') and text not in (BTN_ACTUAL, BTN_BRANDS):
+        answered = tg_actions.answer_text(conn, chat, text)   # идёт диалог действия — это ответ
+        if answered:
+            return answered
+    elif tg_actions.cancel(chat) and cmd == '/cancel':
+        return (chat, 'Действие отменено.', keyboard)
+    if cmd == '/cancel':
+        return (chat, 'Отменять нечего.', keyboard)
+    m = re.fullmatch(r'/d(\d+)', cmd)
+    if m:
+        return (chat, *tg_actions.defect_view(conn, chat, int(m.group(1))))
     if cmd == '/actual' or text == BTN_ACTUAL or text.lower().strip('📋 ') in ('актуальные', 'актуальные дефекты'):
-        return (chat, _compose_actual(conn, linked[0]), ACTUAL_KEYBOARD)
-    return (chat, f'Нажмите «{BTN_ACTUAL}» внизу — пришлю список ваших открытых дефектов.', ACTUAL_KEYBOARD)
+        return (chat, _compose_actual(conn, linked[0]), keyboard)
+    if cmd == '/brands' or text == BTN_BRANDS or text.lower().strip('🏷 ') in ('мои бренды', 'бренды'):
+        if _dept(conn, linked[0]) not in BRAND_SELF_DEPTS:
+            return (chat, 'Выбор брендов — для специалистов WeldTeam. Ваши зоны настраивает администратор сайта.',
+                    keyboard)
+        return (chat, *_brands_view(conn, linked[0]))          # кнопки-переключатели под сообщением
+    return (chat, f'Нажмите «{BTN_ACTUAL}» внизу — пришлю список ваших открытых дефектов.', keyboard)
 
 
 def link_from_update(conn, update):
@@ -899,6 +1013,21 @@ def _get_updates(token, offset, timeout):
     return body.get('result', []) if body.get('ok') else []
 
 
+def _run_ops(token, callback_id, ops):
+    """Выполнить ответ на нажатие кнопки действий (tg_actions.handle_callback): всплывашка, правка
+    кнопок у сообщений, новые сообщения."""
+    _tg_call(token, 'answerCallbackQuery', callback_query_id=callback_id, text=ops.get('toast') or '')
+    for key in ('edit', 'edit_origin'):
+        if ops.get(key):
+            chat, mid, *markup = ops[key]
+            _tg_call(token, 'editMessageReplyMarkup', chat_id=chat, message_id=mid,
+                     reply_markup=(markup[0] if markup and markup[0] else json.dumps({'inline_keyboard': []})))
+    for chat, text, markup in ops.get('send') or []:
+        ok, _err = send_telegram(token, chat, text, parse_mode='HTML', reply_markup=markup)
+        if not ok:
+            send_telegram(token, chat, _plain(text), reply_markup=markup)
+
+
 _poller_started = False
 
 
@@ -913,12 +1042,9 @@ def start_poller(app, timeout=25):
     db_path = app.config['DB_PATH']
 
     def loop():
-        try:
-            req = urllib.request.Request(f'https://api.telegram.org/bot{token}/setMyCommands', method='POST',
-                                         data=urllib.parse.urlencode({'commands': json.dumps(BOT_COMMANDS, ensure_ascii=False)}).encode())
-            urllib.request.urlopen(req, timeout=15).close()
-        except Exception:                                        # noqa: BLE001 — меню команд не обязательно
-            log.warning('Меню команд бота не установлено', exc_info=True)
+        ok, err = _tg_call(token, 'setMyCommands', commands=json.dumps(BOT_COMMANDS, ensure_ascii=False))
+        if not ok:                                               # меню команд не обязательно
+            log.warning('Меню команд бота не установлено: %s', err)
         offset = None
         while True:
             try:
@@ -926,9 +1052,25 @@ def start_poller(app, timeout=25):
                     offset = upd.get('update_id', 0) + 1
                     conn = sqlite3.connect(db_path)
                     try:
-                        reply = bot_reply(conn, upd)
+                        cq = upd.get('callback_query')
+                        cb = bot_callback(conn, cq) if cq and str(cq.get('data', '')).startswith('brand:') else None
+                        ops = None
+                        if cq and not cb:
+                            from app.tg_actions import handle_callback
+                            ops = handle_callback(conn, cq)             # кнопки действий с дефектом
+                        reply = None if cq else bot_reply(conn, upd)
                     finally:
                         conn.close()
+                    if ops is not None:
+                        _run_ops(token, cq.get('id'), ops)
+                        continue
+                    if cb:                                       # нажали кнопку под сообщением
+                        cid, chat, mid, text, markup, toast = cb
+                        _tg_call(token, 'answerCallbackQuery', callback_query_id=cid, text=toast)
+                        if text:
+                            _tg_call(token, 'editMessageText', chat_id=chat, message_id=mid, text=text,
+                                     parse_mode='HTML', reply_markup=markup)
+                        continue
                     if reply and reply[1]:
                         chat, text, markup = reply
                         ok, _err = send_telegram(token, chat, text, parse_mode='HTML', reply_markup=markup)

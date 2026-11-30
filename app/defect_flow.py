@@ -189,8 +189,15 @@ def area_base(area):
     return area[:-2] if area and area[-2:] in ('-L', '-R') else (area or '')
 
 
+# Зона «весь бренд»: все участки и станции бренда, в том числе те, что появятся позже. Её ставит
+# специалист WeldTeam в боте («🏷 Мои бренды»); бренд сверяется в in_zones, здесь — любой участок.
+BRAND_WHOLE = '*'
+
+
 def zone_covers(zone, area, station=''):
     """Зона покрывает дефект с этим участком и станцией."""
+    if zone == BRAND_WHOLE:
+        return True
     if is_station_zone(zone):
         return bool(station) and zone == station
     return area_covered(zone, area)
@@ -264,7 +271,8 @@ def zone_choices(conn):
 
 def clean_zone_map(conn, areas_map):
     """Проверить и упростить выбор зон {brand_id: [зоны]} → (map, неизвестные).
-    Выбран участок или сторона целиком — станции внутри лишние. Неизвестный бренд или зона — в ошибки.
+    Выбран участок или сторона целиком — станции внутри лишние; выбран весь бренд (BRAND_WHOLE) —
+    лишнее всё остальное по бренду. Неизвестный бренд или зона — в ошибки.
     Ввод приводится рабочим ключом; старая запись вида 'EC2' понимается как участок 'EC'."""
     parents = _zone_parents(zone_tree(conn))
     out, unknown = {}, []
@@ -275,6 +283,12 @@ def clean_zone_map(conn, areas_map):
             unknown.append(str(bid))
             continue
         par = parents.get(bid, {})
+        if any(str(s).strip() == BRAND_WHOLE for s in segs or []):
+            if par:
+                out[bid] = [BRAND_WHOLE]
+            else:
+                unknown.append(str(bid))
+            continue
         codes = set()
         for s in segs or []:
             c = code_key(s)
@@ -598,6 +612,139 @@ def can_act_stage(current_stage_dept, dept, is_admin=False):
     if is_admin:
         return True
     return bool(current_stage_dept) and dept == current_stage_dept
+
+
+def open_stage_id(conn, defect_id, dept=None):
+    """UniqueID открытого этапа дефекта (left_at IS NULL); dept — только этап этого отдела."""
+    r = conn.execute("""SELECT UniqueID FROM defect_stage
+                        WHERE defect_id=? AND left_at IS NULL AND (? IS NULL OR dept=?)
+                        ORDER BY UniqueID DESC LIMIT 1""", (defect_id, dept, dept)).fetchone()
+    return r[0] if r else None
+
+
+# ── действия на этапе: одна точка для сайта и бота ───────────────────────────
+DENIED = 'Нет прав: дефект сейчас не на вашем этапе'
+
+
+def perform_action(conn, defect_id, uid, dept, is_admin, priv, action, data):
+    """Действие сотрудника с дефектом → (HTTP-код, сообщение): claim | release | close | otk_approve |
+    otk_reject | pass | bounce | delegate_oto | oto | reopen. Одни и те же проверки для сайта
+    (POST /api/defects/<id>/act) и Telegram-бота, чтобы правила не разошлись. Успех — код 200 и
+    commit; не прошла проверка — 4xx, база не тронута. Исключение — пробрасывается (откат — у
+    вызывающего). priv — админ или WeldTeam (аварийный клапан: действует на любом этапе)."""
+    data = data or {}
+    from app.constants import dept_label
+    d = conn.execute('SELECT status, current_stage_dept, assigned_worker_id FROM defects WHERE UniqueID=?',
+                     (defect_id,)).fetchone()
+    if not d:
+        return 404, 'Дефект не найден'
+    status, cur_dept, assignee = d[0], d[1], d[2]
+    acting = cur_dept or dept
+    # ── взять в работу / отпустить ───────────────────────────────────────
+    if action == 'claim':
+        if not can_act_stage(cur_dept, dept, priv):
+            return 403, DENIED
+        taken = conn.execute('UPDATE defects SET assigned_worker_id=? WHERE UniqueID=? AND assigned_worker_id IS NULL',
+                             (uid, defect_id)).rowcount
+        if not taken:
+            who = conn.execute("""SELECT TRIM(w.surname || ' ' || substr(w.name, 1, 1) || '.') FROM defects dd
+                                  JOIN worker w ON w.UniqueID = dd.assigned_worker_id WHERE dd.UniqueID=?""",
+                               (defect_id,)).fetchone()
+            return 400, f'Уже в работе у «{who[0]}»' if who and who[0] else 'Дефект уже в работе'
+        conn.commit()
+        return 200, 'Взято в работу'
+    if action == 'release':
+        if not (is_admin or assignee == uid):
+            return 403, 'Отпустить может только тот, кто взял (или админ)'
+        conn.execute('UPDATE defects SET assigned_worker_id=NULL WHERE UniqueID=?', (defect_id,))
+        conn.commit()
+        return 200, 'Отпущено'
+
+    # ── СТРОГО: действовать может только тот, кто ВЗЯЛ дефект в работу (WeldTeam/админ — клапан) ──
+    if action != 'reopen':
+        if not can_act_stage(cur_dept, dept, priv):
+            return 403, DENIED
+        if not priv and assignee != uid:
+            if assignee is None:
+                return 400, 'Сначала возьмите дефект в работу («Взять в работу»)'
+            return 403, 'Дефект в работе у другого сотрудника'
+
+    if action == 'close':
+        cm = (data.get('countermeasure') or '').strip()
+        if not cm:
+            return 400, 'Укажите контрмеру'
+        vin = (data.get('vin') or '').strip()
+        if vin_required(conn, defect_id) and not vin:
+            return 400, 'Станция MB/UB — укажите VIN (на каком авто проверили и решили закрыть)'
+        act_close(conn, defect_id, acting, uid, (data.get('cause') or '').strip(), cm, vin)
+        msg = 'Закрыто отделом — отправлено на согласование в УЗК'
+    elif action == 'otk_approve':
+        if status != 'pending_otk':
+            return 400, 'Дефект не на согласовании УЗК'
+        act_otk_approve(conn, defect_id, uid, (data.get('note') or '').strip() or None)
+        msg = 'УЗК согласовал закрытие — дефект закрыт'
+    elif action == 'otk_reject':
+        if status != 'pending_otk':
+            return 400, 'Дефект не на согласовании УЗК'
+        reason = (data.get('reason') or '').strip()
+        if not reason:
+            return 400, 'Добавьте комментарий — почему закрытие не согласовано'
+        if config_flag(conn, 'require_reject_photo', True):
+            sid = open_stage_id(conn, defect_id, OTK)      # открытый этап согласования УЗК
+            has_photo = sid and conn.execute('SELECT 1 FROM defect_photo WHERE defect_id=? AND stage_id=? LIMIT 1',
+                                             (defect_id, sid)).fetchone()
+            if not has_photo:
+                return 400, 'Приложите фото — подтвердите, что точка не закрыта'
+        back = act_otk_reject(conn, defect_id, uid, reason)
+        msg = f'Закрытие не согласовано — возврат отделу «{dept_label(back)}»'
+    elif action == 'pass':
+        note = (data.get('note') or '').strip()
+        if not note:
+            return 400, 'Добавьте комментарий — что проверили и почему передаёте дальше'
+        nxt = act_pass(conn, defect_id, uid, note)
+        msg = (f'Передано отделу «{dept_label(nxt)}»' if nxt
+               else 'Причина не выявлена — дефект в списке «не выявленные» (на недельный разбор)')
+    elif action == 'bounce':
+        to = (data.get('to_dept') or '').strip()
+        if not to:
+            return 400, 'Выберите отдел для возврата'
+        reason = (data.get('reason') or '').strip()
+        if not reason:
+            return 400, 'Добавьте комментарий — причину возврата'
+        act_bounce(conn, defect_id, uid, to, reason)
+        msg = f'Возвращено отделу «{dept_label(to)}» на доработку'
+    elif action == 'delegate_oto':
+        reason = (data.get('reason') or '').strip()
+        if not reason:
+            return 400, 'Добавьте комментарий для ОТО — что проверить/отрегулировать'
+        act_delegate_oto(conn, defect_id, acting, uid, reason)
+        msg = 'Заявка передана в ОТО (оборудование)'
+    elif action == 'oto':
+        if status != 'at_oto':
+            return 400, 'Дефект не передан в ОТО'
+        cm = (data.get('countermeasure') or '').strip()
+        if not cm:
+            return 400, 'Укажите контрмеру ОТО'
+        back = act_oto_countermeasure(conn, defect_id, uid, cm)
+        msg = f'Контрмера ОТО принята — возврат отделу «{dept_label(back)}»'
+    elif action == 'reopen':
+        if not priv:
+            return 403, 'Переоткрывать дефекты может только WeldTeam'
+        if status != 'closed':
+            return 400, 'Переоткрыть можно только закрытый дефект'
+        reason = (data.get('reason') or '').strip()
+        if not reason:
+            return 400, 'Добавьте комментарий — причину переоткрытия'
+        back = reopen(conn, defect_id, uid, reason)
+        msg = f'Дефект переоткрыт → отдел «{dept_label(back)}»'
+    else:
+        return 400, 'Неизвестное действие'
+    # передача/закрытие/возврат → этап сменился, снимаем «в работе» (следующий возьмёт заново).
+    # Снимок (станция и пр.) здесь НЕ переснимаем: он фиксируется при регистрации и при
+    # исправлении ОТК — иначе станция на дефекте «плыла» вслед за справочниками.
+    conn.execute('UPDATE defects SET assigned_worker_id=NULL WHERE UniqueID=?', (defect_id,))
+    conn.commit()
+    return 200, msg
 
 
 # ── приоритет для сортировки списка (0 — выше всех) ──────────────────────────
