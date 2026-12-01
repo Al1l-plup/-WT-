@@ -1,137 +1,169 @@
-"""3D-карта шпилек: одна сцена (app/static/stud-map/) на двух страницах.
+"""«Аналитика» → «Шпильки»: панель «Карта дефектов шпилек» — та же, что сейчас в PROD (неделя, категория
+дефекта, итоги, виды дефектов, станции, по неделям с таблицей, дефектные шпильки на кузове, карточка
+шпильки); новая только 3D над ней — по CAD (/studs/3d?ctx=analytics — app/blueprints/stud_map3d.py).
 
-* /studs                      — «Шпильки» → «Записать» (blueprint studs): QR машины → 3D её модели
-                                (?ctx=record — только шпильки с номерами, без дефектов) → шпилька → фото.
-* /analytics/studs            — «Аналитика» → «Шпильки»: карта дефектов и аналитика (?ctx=analytics).
-* /studs/map                  — прежний адрес вкладки «Визуализация» → /analytics/studs.
-* /studs/map/app/...          — сама карта: код из app/static/stud-map/ (в git), схемы из
-                                data/stud_map/ (НЕ в git — чертежи OEM). Всё — только для вошедших.
-* /studs/map/app/defects.json — данные карты, собираются на лету: Excel-реестр цеха из папки
-                                данных (data/stud_map/register.xlsx, если лежит) + записи раздела
-                                «Шпильки» (QR машины → шпилька → фото).
-* /api/stud-map/status        — установлены ли схемы, есть ли данные, что с реестром.
-
-Реестр через сайт не загружается: файл кладут в папку данных на сервере
-(или scripts/stud_map_update.py — проверит и положит). Пересборка — сама, когда файл поменялся.
-Доступ — как у раздела «Шпильки» (app/permissions.py: blueprint stud_map → studs).
+Данные панели — как у прежней карты:
+* записи журнала «Шпильки» (stud_defect) одним списком (model, week, date, category, studs, stud_no,
+  location, body_no, mass) — панель считает их сама (app/static/stud_analytics.js — перенос панели прежней
+  карты), раскраску шпилек отдаёт 3D (window.SM.setDefects);
+* шпилек по станциям («FRONT FLOOR · 47 шп.») и карточка шпильки (деталь, название, «Схема: …», фото) —
+  из папки прежней карты data/stud_map/ на сервере (body.json, views.json, parts/), как сейчас в PROD.
+  Папки нет — из файлов новой 3D (studs.json) и картинок «вида шпилек» раздела.
+Старый адрес /studs/map ведёт сюда. Доступ — как у раздела «Шпильки» (app/permissions.py).
 """
+import datetime as dt
 import json
 import os
+import re
+from collections import Counter, defaultdict
+from urllib.parse import quote
 
-from flask import (
-    Blueprint,
-    Response,
-    abort,
-    current_app,
-    jsonify,
-    redirect,
-    render_template,
-    request,
-    send_from_directory,
-)
+from flask import Blueprint, abort, current_app, redirect, render_template, send_from_directory
 
-from app import stud_map_data as smd
 from app import studs as st
+from app.blueprints import stud_map3d as sm3
+from app.blueprints import studs as studs_bp
 from app.db import get_db
 
 bp = Blueprint('stud_map', __name__)
 
-_SITE_SQL = """
-    SELECT d.id, d.created_at, d.vin_key, d.scheme_code, d.stud_no, s.shop_no,
-           COALESCE(NULLIF(d.station, ''), NULLIF(s.station, '')) AS station, d.category, d.source
-    FROM stud_defect d LEFT JOIN stud s ON s.stud_no = d.stud_no
-    ORDER BY d.id
-"""
+# вид дефекта (код записи) → категория прежней карты: подписи, порядок и цвета панели — те же
+OLD_CATEGORY = {'stick': 'Непровар (SW)', 'missing': 'Отсутствует', 'broken': 'Сломана по резьбе', 'bent': 'Погнута',
+                'torn': 'Сорвана (сварка ок)', 'shifted': 'Смещение'}
+UNKNOWN = 'Не указано'
+MASS_MIN = 10            # кузов с ≥10 дефектными шпильками за день — «массовое событие» (как у прежней карты)
+START_MODEL = 'A13T'     # прежняя карта открывается на Chery A13T
+_PHOTO = re.compile(r'[\w.-]+\.png')
+# бренды в графике «по неделям» (порядок столбика снизу вверх) и подписи моделей в таблицах
+BRANDS = (('Chery', ('A13T',)), ('Changan', ('CS55p',)), ('GWM', ('A01', 'P01')))
+LABEL = {'CS55p': 'CS55 Plus'}       # «CS55 Plus · передний пол»; остальные — кодом модели
+SHORT = {'CS55p': 'CS55'}            # подпись под точкой в графике повторов
+MAX_WEEKS = 104                      # недель подряд в странице — не больше двух лет
 
 
-def data_dir():
-    """data/stud_map/ рядом с БД (в тестах — во временной папке)."""
+def _old_dir():
+    """data/stud_map/ — папка прежней карты рядом с БД (не в git)."""
     return os.path.join(os.path.dirname(current_app.config['DB_PATH']), 'stud_map')
 
 
-def _code_dir():
-    return os.path.join(current_app.static_folder, 'stud-map')
+def _load_json(path):
+    try:
+        with open(path, encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
 
 
-def _register():
-    """(data, notes, error, mtime) реестра из папки данных; разбирается заново, только когда файл
-    поменялся. Нет файла — (None, [], None, None); файл не реестр — error с причиной."""
-    reg = smd.register_cached(data_dir())
-    if reg and reg[2]:
-        current_app.logger.warning('Карта шпилек: реестр не прочитан: %s', reg[2])
-    return reg or (None, [], None, None)
+def _old_map():
+    """(шпилек по станциям, карточки) прежней карты, если её папка на сервере, иначе ({}, {}).
+    Карточка: {модель: {номер: [деталь, название, виды схемы, фото]}} — те же поля, что у прежней карты."""
+    d = _old_dir()
+    body = _load_json(os.path.join(d, 'body.json')) or {}
+    views = _load_json(os.path.join(d, 'views.json')) or {}
+    if not isinstance(body, dict) or not isinstance(views, dict):
+        return {}, {}
+    parts = views.get('parts') or {}
+    names = defaultdict(list)
+    for v in views.get('views') or []:
+        for s in v.get('studs') or []:
+            names[(v.get('model'), str(s.get('no')))].append(v.get('name') or '')
+    card = {}
+    for m, studs in (body.get('body') or {}).items():
+        for s in studs or []:
+            no, key = str(s.get('no')), str(s.get('part') or '')
+            p = parts.get(key) or {}
+            photo = (f'/analytics/studs/parts/{quote(key)}.png'
+                     if key and os.path.isfile(os.path.join(d, 'parts', key + '.png')) else '')
+            card.setdefault(m, {})[no] = [p.get('pn') or key, p.get('name') or '', ', '.join(names[(m, no)]), photo]
+    return body.get('stations') or {}, card
 
 
-def _site(register):
-    """Строки карты из записей раздела «Шпильки» + что пропущено."""
-    records = [dict(r) for r in get_db().execute(_SITE_SQL)]
-    locs = smd.locations(register['rows']) if register else {}
-    return smd.site_rows(records, sources=st.SOURCES, locations=locs, zones=smd.stud_zones(data_dir()))
+def _photos():
+    """деталь → адрес картинки «вид шпильки» (data/uploads/studs/parts/, её же показывает «Записать») —
+    фото в карточке, когда папки прежней карты нет."""
+    out = {}
+    for r in get_db().execute('SELECT DISTINCT part, colour FROM stud WHERE active=1 ORDER BY part, colour'):
+        key = st.part_image_key(r['part'], r['colour'])
+        if not key or r['part'] in out:
+            continue
+        img = studs_bp._image_info('parts', key)
+        if img['has_image']:
+            out[r['part']] = f"/api/studs/parts/{quote(key)}/image?v={img['img_v']}"
+    return out
+
+
+def panel_data():
+    """Модели 3D (порядок кнопок), записи журнала, шпилек по станциям (для «· 47 шп.») и карточки шпилек."""
+    index = sm3._index()
+    have3d = sm3.scheme_models()
+    rows = sm3.journal_rows(0)
+    per_day = Counter((r['vin_key'], r['day']) for r in rows)
+    studs = {m: sm3.model_studs(m) for m in index['order']}
+    old_stations, old_card = _old_map()
+    photos = None
+    card = {}
+    for m in index['order']:
+        if old_card.get(m):
+            card[m] = old_card[m]
+            continue
+        photos = _photos() if photos is None else photos
+        card[m] = {no: [s.get('part') or '', '', (s.get('view') or '')[:1].upper() + (s.get('view') or '')[1:],
+                        photos.get(s.get('part') or '', '')] for no, s in studs[m].items()}
+    out = []
+    for r in rows:
+        model = r['model']
+        if not model:
+            continue                       # схема без модели карты
+        no = sm3.map_no(r['label'])
+        on_map = no in card.get(model, {}) or no in studs.get(model, {}) or (model not in have3d.values() and no)
+        out.append({'model': model, 'week': r['week'], 'date': r['day'].isoformat(),
+                    'category': OLD_CATEGORY.get(r['category'] or '', UNKNOWN), 'studs': 1,
+                    'stud_no': no if on_map else None,
+                    'location': r['station'] or UNKNOWN, 'body_no': '…' + str(r['vin_key'])[-6:],
+                    'part': r.get('part') or '', 'mass': per_day[(r['vin_key'], r['day'])] >= MASS_MIN,
+                    'source': r.get('line')})
+    models = [{'id': m, 'brand': index['models'][m].get('brand', ''), 'title': index['models'][m].get('title', m)}
+              for m in index['order']]
+    station_studs = {m: old_stations.get(m) or dict(Counter(sm3.station_name(s.get('station')) or UNKNOWN
+                                                            for s in studs[m].values()))
+                     for m in index['order']}
+    start = START_MODEL if START_MODEL in index['order'] else (index['order'][0] if index['order'] else '')
+    labels = {m: LABEL.get(m, m) for _b, ms in BRANDS for m in ms}
+    brands = [{'key': b, 'label': b + ' ' + ' + '.join(labels[m] for m in ms), 'models': list(ms)} for b, ms in BRANDS]
+    return {'rows': out, 'models': models, 'stationStuds': station_studs, 'studs': card, 'start': start,
+            'brands': brands, 'labels': labels, 'short': {m: SHORT.get(m, m) for m in labels},
+            'sources': st.SOURCES,             # «Откуда дефект»: источник — участок оператора FL / TRIM
+            'weeks': _weeks([r['day'] for r in rows]), 'today_week': sm3.week_key(dt.date.today())}
+
+
+def _weeks(days, today=None):
+    """Недели подряд (2026-W47 …) от первой записи до текущей — окна графиков «по неделям» и повторов
+    берут из них последние 5, 3 и 2 недели, в том числе недели без записей."""
+    today = today or dt.date.today()
+    start = min(days) if days else today
+    start = max(start, today - dt.timedelta(weeks=MAX_WEEKS))
+    monday = start - dt.timedelta(days=start.weekday())
+    out = []
+    while monday <= today:
+        out.append(sm3.week_key(monday))
+        monday += dt.timedelta(weeks=1)
+    return out
 
 
 @bp.route('/studs/map')
 def old_page():
-    return redirect('/analytics/studs')
+    return redirect('/analytics/studs', 301)
 
 
 @bp.route('/analytics/studs')
 def page():
-    return render_template('stud_map.html')
+    data = panel_data()
+    return render_template('stud_map.html', data=data, total=len(sm3.journal_rows(0)))
 
 
-@bp.route('/studs/map/app/')
-def app_index():
-    resp = send_from_directory(_code_dir(), 'index.html', max_age=0)
-    resp.headers['Cache-Control'] = 'no-cache'
-    return resp
-
-
-@bp.route('/studs/map/app/defects.json')
-def defects():
-    register, _notes, _err, _mtime = _register()
-    rows, _skipped = _site(register)
-    data = smd.combine(register, rows)
-    resp = Response(json.dumps(data, ensure_ascii=False, separators=(',', ':')), mimetype='application/json')
-    resp.headers['Cache-Control'] = 'no-cache'       # записи сайта и новый реестр — сразу на карте
-    return resp
-
-
-@bp.route('/studs/map/app/<path:fname>')
-def app_file(fname):
-    """Файл карты: схемы — из data/stud_map/, всё остальное (JS, шрифты) — из static."""
-    top = fname.split('/', 1)[0]
-    if fname in smd.DATA_FILES or ('/' in fname and top in smd.DATA_DIRS):
-        resp = send_from_directory(data_dir(), fname, max_age=0 if fname.endswith('.json') else 3600)
-        if fname.endswith('.json'):
-            resp.headers['Cache-Control'] = 'no-cache'
-        return resp
-    if top in smd.DATA_DIRS or fname.startswith('.') or fname.endswith('.gz') or fname.endswith('.xlsx'):
+@bp.route('/analytics/studs/parts/<fname>')
+def old_part_photo(fname):
+    """Фото детали в карточке шпильки — из data/stud_map/parts/, как у прежней карты."""
+    if not _PHOTO.fullmatch(fname):
         abort(404)
-    # скрипт карты (~530 КБ) — заранее сжатая копия .gz (~140 КБ), если браузер её принимает
-    if fname.startswith('app.') and fname.endswith('.js') and 'gzip' in request.headers.get('Accept-Encoding', '') \
-            and os.path.isfile(os.path.join(_code_dir(), fname + '.gz')):
-        resp = send_from_directory(_code_dir(), fname + '.gz', max_age=31536000, mimetype='text/javascript')
-        resp.headers['Content-Encoding'] = 'gzip'
-        resp.headers['Vary'] = 'Accept-Encoding'
-        return resp
-    return send_from_directory(_code_dir(), fname, max_age=31536000 if fname.startswith('app.') else 3600)
-
-
-@bp.route('/api/stud-map/status')
-def status():
-    d = data_dir()
-    register, notes, error, mtime = _register()
-    site, skipped = _site(register)
-    reg = None
-    if register or error:
-        reg = {'file': smd.REGISTER_FILE, 'updated': mtime, 'error': error, 'notes': notes,
-               'rows': len(register['rows']) if register else 0}
-    return jsonify({
-        'has_schemes': all(os.path.isfile(os.path.join(d, f)) for f in ('body.json', 'views.json')),
-        'has_data': bool(register or site),
-        'register': reg,
-        'site_rows': len(site),
-        'site_skipped': dict(skipped),
-        # схема раздела «Шпильки» → модель карты (номер шпильки у них общий — номер цеха)
-        'scheme_model': smd.SCHEME_MODEL,
-    })
+    return send_from_directory(os.path.join(_old_dir(), 'parts'), fname, max_age=3600)

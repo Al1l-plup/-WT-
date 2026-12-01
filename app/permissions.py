@@ -59,6 +59,7 @@ _BP_AREA = {
     'studs': 'studs',          # «Шпильки»: оператор сборки записывает, ИТО/УЗК разбирают
     'analytics': 'analytics',
     'stud_map': 'studs',       # 3D-карта шпилек на странице «Шпильки» (запись и карта дефектов)
+    'stud_map3d': 'studs',     # 3D-карта шпилек по CAD (/studs/3d): точные места шпилек по моделям и участкам
     'workers': 'workers',
     'explorer': 'explorer',
     'admin': 'editor',

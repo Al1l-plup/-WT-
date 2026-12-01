@@ -17,6 +17,7 @@ from app.blueprints import (
     pages,
     reconciliation,
     stud_map,
+    stud_map3d,
     studs,
     workers,
 )
@@ -30,6 +31,7 @@ _BLUEPRINTS = (
     studs.bp,
     analytics.bp,
     stud_map.bp,
+    stud_map3d.bp,
     workers.bp,
     explorer.bp,
     admin.bp,

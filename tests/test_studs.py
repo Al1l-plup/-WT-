@@ -98,6 +98,59 @@ def test_shop_numbers_not_overwritten_on_rerun(app):
         assert con.execute('SELECT COUNT(*) FROM stud').fetchone()[0] == 330
 
 
+def _migration(name):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name, ROOT / f'migrations/versions/{name}.py')
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_cs55_stations_from_register(app):
+    """0035: у всех 42 шпилек CS55 своя станция по нумерации цеха (Time Analysis: EC-10 1, FF-30 11, RF-60 18)."""
+    with _db(app) as con:
+        rows = con.execute("SELECT shop_no, station FROM stud WHERE scheme_code='CS55'").fetchall()
+    st_of = {r['shop_no']: r['station'] for r in rows}
+    assert len(st_of) == 42 and all(st_of.values())
+    counts = {}
+    for v in st_of.values():
+        counts[v] = counts.get(v, 0) + 1
+    assert counts == {'ENGINE COMP': 1, 'FRONT FLOOR': 11, 'REAR FLOOR': 18, 'WHEEL HOUSE': 12}
+    # на стыке переднего и заднего пола — по номеру, а не по зоне 3D; арки — обе стороны
+    assert (st_of['8001'], st_of['8012'], st_of['8013'], st_of['8018'], st_of['8019'], st_of['8030']) == (
+        'ENGINE COMP', 'FRONT FLOOR', 'REAR FLOOR', 'REAR FLOOR', 'REAR FLOOR', 'REAR FLOOR')
+    assert st_of['8031'] == st_of['8043'] == 'WHEEL HOUSE' and '8037' not in st_of
+
+
+def test_cs55_stations_signed_in_change_log(app):
+    """На сервере аудит уже включён: правки 0035 видны в Журнале правок с подписью миграции."""
+    mod = _migration('0035_stud_cs55_stations')
+    with _db(app) as con:
+        con.execute("UPDATE stud SET station=NULL WHERE scheme_code='CS55'")         # как до 0035
+        mod.signed(con.execute, '0035', lambda: mod.apply_stations(con.execute, mod.load_data()))
+        rows = con.execute("SELECT author, batch_id FROM change_log WHERE author='миграция 0035'").fetchall()
+        assert con.execute("SELECT COUNT(*) FROM stud WHERE scheme_code='CS55' AND station IS NULL").fetchone()[0] == 0
+    assert len(rows) == 42 and {r['batch_id'] for r in rows} == {'migration-0035'}
+
+
+def test_cs55_station_set_by_hand_not_overwritten(app):
+    """Повтор данных 0035 не затирает станцию, поправленную руками."""
+    mod = _migration('0035_stud_cs55_stations')
+    with _db(app) as con:
+        con.execute("UPDATE stud SET station='BODY SIDE' WHERE scheme_code='CS55' AND shop_no='8031'")
+        mod.apply_stations(con.execute, mod.load_data())
+        assert con.execute("SELECT station FROM stud WHERE scheme_code='CS55' AND shop_no='8031'").fetchone()[0] == 'BODY SIDE'
+
+
+def test_stick_category_is_called_neprovar(app):
+    """Вид дефекта «stick» на кнопке — «Непровар» (в реестре цеха «Склейка / Stick Weld» — это непровар) и стоит
+    сразу после «Отсутствует»: так и в кнопках «Записать», и в списках «Журнала»."""
+    assert st.CATEGORIES['stick'] == 'Непровар'
+    assert list(st.CATEGORIES) == ['missing', 'stick', 'broken', 'torn', 'bent', 'shifted']
+    with open(os.path.join(app.static_folder, 'studs.js'), encoding='utf-8') as f:
+        assert "const CAT_ORDER = ['missing', 'stick', 'broken', 'torn', 'bent', 'shifted'];" in f.read()
+
+
 def test_catalog_api(client):
     d = client.get('/api/studs/catalog').get_json()
     assert [s['code'] for s in d['schemes']] == ['P01G', 'A01', 'CS55', 'A13T']
@@ -289,14 +342,82 @@ def test_review_by_uzk_and_forbidden_for_production(client, register_client):
     assert r.status_code == 403
     uzk = register_client(department='ОТК')
     assert uzk.patch(f'/api/studs/records/{rid}', json={'category': 'zzz'}).status_code == 400
-    res = uzk.patch(f'/api/studs/records/{rid}', json={'category': 'missing', 'source': 'body', 'comment': 'нет'}).get_json()
+    res = uzk.patch(f'/api/studs/records/{rid}', json={'category': 'missing', 'comment': 'нет'}).get_json()
     assert res['status'] == 'success'
     rec = res['record']
     assert rec['category'] == 'missing' and rec['category_label'] == 'Отсутствует'
-    assert rec['source_label'] == 'Кузовной цех' and rec['reviewed_at'] and rec['reviewer']
+    assert rec['reviewed_at'] and rec['reviewer']
     assert client.get('/api/studs/records?status=new').get_json()['records'] == []
     cleared = uzk.patch(f'/api/studs/records/{rid}', json={}).get_json()['record']
     assert cleared['category'] is None and cleared['reviewed_at'] is None
+
+
+
+# ── источник: участок оператора (FL / TRIM) ─────────────────────────────────
+
+def _uid(app, login):
+    with _db(app) as con:
+        return con.execute('SELECT UniqueID FROM worker WHERE login=?', (login,)).fetchone()[0]
+
+
+def test_source_is_operator_line(app, register_client):
+    """Источник записи — участок оператора: FL или TRIM, ставит админ на «Пользователях». Новая запись
+    запоминает участок на момент записи; запись, сделанная до участка, показывает текущий участок оператора;
+    разбор источник не меняет."""
+    admin = register_client(login=app.config['ADMIN_EMAIL'])
+    op = register_client(department='Производство', login='fl-operator@weldteam.kz')
+    uid = _uid(app, 'fl-operator@weldteam.kz')
+    old = _post_record(op).get_json()['record']                     # участка ещё нет
+    assert old['source_label'] == ''
+    assert admin.put(f'/api/admin/users/{uid}', json={'stud_line': 'FL'}).status_code == 200
+    users = {u['UniqueID']: u for u in admin.get('/api/admin/users').get_json()['users']}
+    assert users[uid]['stud_line'] == 'FL'
+    assert admin.get('/api/admin/users').get_json()['stud_lines'] == {'FL': 'FL', 'TRIM': 'TRIM'}
+    new = _post_record(op, vin='MXMDB21B9TK193363').get_json()['record']
+    assert new['source_label'] == 'FL'
+    with _db(app) as con:
+        assert con.execute('SELECT source FROM stud_defect WHERE id=?', (new['id'],)).fetchone()[0] == 'FL'
+        assert con.execute('SELECT source FROM stud_defect WHERE id=?', (old['id'],)).fetchone()[0] is None
+    recs = {r['id']: r for r in op.get('/api/studs/records').get_json()['records']}
+    assert recs[old['id']]['source_label'] == 'FL'                  # старая — по текущему участку оператора
+    assert admin.put(f'/api/admin/users/{uid}', json={'stud_line': 'TRIM'}).status_code == 200
+    recs = {r['id']: r for r in op.get('/api/studs/records').get_json()['records']}
+    assert recs[new['id']]['source_label'] == 'FL' and recs[old['id']]['source_label'] == 'TRIM'
+    uzk = register_client(department='ОТК')
+    rev = uzk.patch(f'/api/studs/records/{new["id"]}', json={'category': 'bent', 'source': 'body'}).get_json()
+    assert rev['status'] == 'success' and rev['record']['source_label'] == 'FL'      # разбор источник не трогает
+    assert admin.put(f'/api/admin/users/{uid}', json={'stud_line': None}).status_code == 200
+    assert {r['id']: r for r in op.get('/api/studs/records').get_json()['records']}[old['id']]['source_label'] == ''
+
+
+def test_stud_line_admin_only_and_validated(app, register_client):
+    """Участок шпилек ставит только админ (как роль на участке), значения — FL или TRIM."""
+    admin = register_client(login=app.config['ADMIN_EMAIL'])
+    op = register_client(department='Производство', login='op-line@weldteam.kz')
+    uid = _uid(app, 'op-line@weldteam.kz')
+    assert op.put(f'/api/admin/users/{uid}', json={'stud_line': 'FL'}).status_code == 403
+    r = admin.put(f'/api/admin/users/{uid}', json={'stud_line': 'PAINT'})
+    assert r.status_code == 400 and 'FL' in r.get_json()['message']
+    with _db(app) as con:
+        assert con.execute('SELECT stud_line FROM worker WHERE UniqueID=?', (uid,)).fetchone()[0] is None
+
+
+def test_old_review_sources_are_not_shown(app, client):
+    """Прежний «источник» разбора (Кузовной цех, Поставщик …) в базе не трогаем, но не показываем: источник —
+    участок оператора."""
+    rid = _post_record(client).get_json()['record']['id']
+    with _db(app) as con:
+        con.execute("UPDATE stud_defect SET source='body' WHERE id=?", (rid,))
+    rec = {r['id']: r for r in client.get('/api/studs/records').get_json()['records']}[rid]
+    assert rec['source_label'] == ''
+
+
+def test_journal_review_form_has_no_source_choice(app, client):
+    page = client.get('/studs').get_data(as_text=True)
+    assert 'id="revSrc"' not in page and '<th>Источник</th>' in page
+    with open(os.path.join(app.static_folder, 'studs.js'), encoding='utf-8') as f:
+        js = f.read()
+    assert "['Источник', rec.source_label ||" in js and "source: $('revSrc')" not in js
 
 
 # ── удаление ─────────────────────────────────────────────────────────────────

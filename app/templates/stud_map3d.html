@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+{% if ctx %}<script>document.documentElement.className={{ ("embed ctx-" ~ ctx ~ (" lock" if lock else ""))|tojson }};</script>{% endif %}
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#f2f3f5">
+<title>Шпильки 3D — WeldTeam MES</title>
+<meta name="description" content="WeldTeam MES — 3D-карта шпилек по CAD: номер, участок, деталь и место каждой шпильки">
+{% if index.order %}
+<script>window.STUDMAP_ROOT='/studs/3d/data/';window.STUDMAP_INDEX={{ index|tojson }};window.STUDMAP_CTX={{ ctx|tojson }};window.STUDMAP_DEFQ={{ defq|tojson }};</script>
+<script src="/static/studmap3d-loader.js?v=4"></script>
+<script type="importmap">{"imports":{"three":"/studs/3d/js/vendor/three-r180/three.module.min.js","three/addons/":"/studs/3d/js/vendor/three-r180/addons/"}}</script>
+<script type="module" src="/studs/3d/js/studmap3d.js?v=11"></script>
+{% endif %}
+<style>
+/* VOICE: precise, calm workshop instrument — every mark on screen is data
+   IDEA: a CAD inspection table — the real body under a lamp, points tagged like on a measurement report
+   PICTURE: the live 3D body (decimated CAD in vehicle coordinates), most of the first screen
+   COLOUR and TYPE: light neutral field, silver (or wet-asphalt) metal, gold studs — the only warm colour; system UI type (no web fonts: offline plant server, phones first)
+   LAYOUT: viewport left, 340px tool column right; below 900px the column drops under the viewport */
+:root{color-scheme:light;--bg:#f2f3f5;--bg2:#ffffff;--line:#d6d9dd;--ink:#1c1f23;--mute:#5d636a;--stud:#c9961e;--nut:#2a9aa0;--weld:#d23b26;--man:#5b6bd6;--acc:#d4a017;--ov:rgba(255,255,255,.92)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip;display:flex;flex-direction:column}
+.top{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 18px;padding:14px max(2vw,16px);border-bottom:1px solid var(--line)}
+h1{margin:0;font:800 32px/1.05 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;text-wrap:balance}
+#stats{color:var(--mute);font-size:14px}
+.app{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 340px}
+.stage{position:relative;overflow:hidden;background:radial-gradient(120% 90% at 50% 40%,#ffffff 0%,#e6e8eb 75%);touch-action:none}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.stage.adding canvas{cursor:crosshair}
+.views{position:absolute;top:12px;left:12px;right:12px;display:flex;flex-wrap:wrap;gap:6px;pointer-events:none}
+.views button{pointer-events:auto}.views .sidech{border-color:var(--stud);font-weight:600}.views .sidech[aria-pressed=true]{background:var(--stud);color:#1a1206}
+button{font:inherit;color:inherit;cursor:pointer}
+.chip{height:40px;padding:0 12px;border-radius:8px;border:1px solid var(--line);background:var(--ov);font-size:14px;font-weight:600}
+.chip:hover{border-color:#a9aeb4}
+:focus-visible{outline:2px solid var(--stud);outline-offset:2px}
+.legend{position:absolute;left:12px;bottom:12px;display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--mute);background:var(--ov);padding:8px 12px;border-radius:8px;pointer-events:none;max-width:calc(100% - 24px)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px;box-shadow:0 0 0 2px #fff}
+.readout{position:absolute;right:12px;bottom:12px;background:var(--ov);border:1px solid var(--line);border-radius:8px;padding:8px 12px;font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.readout:empty{display:none}
+.stn{display:flex;flex-wrap:wrap;gap:6px;width:100%;margin-top:6px}
+.stn[hidden]{display:none}
+.stn .chip{height:40px}.mdl{margin:0 0 4px}.mdl .chip[aria-pressed=true]{background:var(--ink);color:var(--bg2);border-color:var(--ink)}.stn .chip[aria-pressed=true]{background:var(--stud);color:#1a1206;border-color:var(--stud)}
+.labels{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.lb{pointer-events:auto;cursor:pointer;font-family:inherit;line-height:1.3;touch-action:none}
+.lb::after{content:'';position:absolute;inset:-9px -6px}   /* bigger finger target than the visible number */
+.lb{position:absolute;left:0;top:0;transform:translate(-50%,-50%);background:#fff;color:#1c1f23;border:1.5px solid var(--stud);box-shadow:0 1px 3px rgba(0,0,0,.18);font-size:12px;font-weight:700;padding:1px 6px;border-radius:5px;white-space:nowrap;display:none;font-variant-numeric:tabular-nums;letter-spacing:.02em}
+.lb.sel{background:var(--stud);color:#1a1206;font-size:14px;padding:2px 8px;z-index:2}
+.lb.done{border-color:#2ea043;background:#e8f6ec;color:#14532d}   /* «Записать»: уже записана по этой машине */
+.fsb{position:absolute;top:12px;right:12px;z-index:3;width:44px;height:44px;border-radius:8px;border:1px solid var(--line);background:var(--ov);font-size:20px;line-height:1}
+.views{right:64px}
+
+.defn{font-size:15px;margin:-2px 0 10px}.defn b{font-size:26px;color:var(--h);margin-right:4px}
+.bars{display:grid;gap:4px;margin:0 0 10px}.bar{display:grid;grid-template-columns:minmax(0,9em) minmax(0,1fr) 2em;align-items:center;gap:8px;font-size:13px}
+.dtop{list-style:none;margin:0 0 8px;padding:0;display:grid;gap:4px}.dtop button{width:100%;min-height:40px;display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:transparent;font-size:14px;text-align:left}.dtop b{min-width:3.2em}.dtop span{margin-left:auto;font-weight:700;font-variant-numeric:tabular-nums}
+@media(pointer:coarse){.dtop button{min-height:44px}}
+.bar span{color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bar i{display:block;height:10px;border-radius:5px;background:var(--stud);min-width:4px}.bar b{text-align:right;font-variant-numeric:tabular-nums}
+.tag{position:absolute;transform:translate(-50%,calc(-100% - 14px));background:#fff;color:#1a1206;font-weight:600;font-size:13px;padding:3px 9px;border-radius:6px;pointer-events:none;white-space:nowrap;display:none}
+.load{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px;color:var(--mute);background:rgba(242,243,245,.75)}
+.load[hidden]{display:none}
+.prog{position:absolute;right:12px;top:60px;background:var(--ov);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:13px;color:var(--mute)}
+.prog[hidden]{display:none}
+.side{overflow:auto;border-left:1px solid var(--line);background:var(--bg2);padding:16px;display:flex;flex-direction:column;gap:22px}
+.side h2{margin:0 0 8px;font:700 15px/1.2 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--mute)}
+.opt{display:flex;align-items:center;gap:10px;min-height:40px;font-size:15px;cursor:pointer}
+.opt input{width:20px;height:20px;accent-color:var(--acc);margin:0}
+.opt small{margin-left:auto;color:var(--mute);font-variant-numeric:tabular-nums}
+.sw{width:14px;height:14px;border-radius:4px;flex:none}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.seg button{height:44px;border-radius:8px;border:1px solid var(--line);background:transparent;font-weight:600;font-size:15px}
+.seg button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#1a1206}
+.card{border:1px solid var(--line);border-radius:10px;padding:14px;background:var(--bg)}
+.kind{font-size:14px;color:var(--mute);display:flex;align-items:center}
+.cid{font:800 24px/1.1 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;margin:4px 0 10px}
+dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0 0 12px;font-size:14px}
+dt{color:var(--mute)}dd{margin:0;font-variant-numeric:tabular-nums}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+label{font-size:13px;color:var(--mute);display:block}
+input[type=text],input:not([type]){display:block;width:100%;height:44px;margin-top:3px;font:inherit;font-size:16px;color:var(--ink);background:var(--bg2);border:1px solid var(--line);border-radius:8px;padding:0 10px}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.btn{height:44px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:transparent;font-weight:600;font-size:15px}
+.btn.pri{background:var(--stud);color:#1a1206;border-color:var(--stud)}
+.hint{color:var(--mute);font-size:14px;margin:0}
+#list{list-style:none;margin:0;padding:0;display:grid;gap:4px;max-height:260px;overflow:auto}
+#list button{width:100%;text-align:left;min-height:40px;padding:6px 10px;border-radius:8px;border:1px solid var(--line);background:transparent;font-size:14px;display:flex;gap:8px;align-items:baseline}
+#list span{margin-left:auto;color:var(--mute);font-size:13px}
+.link{background:none;border:0;padding:0;color:var(--stud);text-decoration:underline;font-size:14px}
+textarea{width:100%;height:140px;font:12px/1.4 ui-monospace,monospace;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;margin-top:8px}
+.eng{border-top:1px solid var(--line);padding-top:6px}.eng summary{min-height:44px;display:flex;align-items:center;font-weight:700;color:var(--mute);cursor:pointer;list-style-position:inside}
+.engin{display:flex;flex-direction:column;gap:22px;padding-top:12px}
+@media(max-width:900px){body{height:auto;display:block}.app{grid-template-columns:minmax(0,1fr)}.stage{height:64vh;min-height:360px}.side{border-left:0;border-top:1px solid var(--line);overflow:visible}}
+@media(pointer:coarse){.chip,.stn .chip{height:44px;min-width:44px}.opt{min-height:44px}.opt input{width:24px;height:24px}.seg button,.btn{height:46px}}
+@media(max-width:600px){h1{font-size:22px}.top{padding:10px 12px}#stats{font-size:13px}
+  .stn,.views{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.stn::-webkit-scrollbar,.views::-webkit-scrollbar{display:none}
+  .stn .chip,.views .chip{flex:none}.views{pointer-events:auto;left:8px;right:8px;top:8px}.chip{padding:0 12px}
+  .legend{display:none}.readout{top:auto;bottom:10px;left:8px;right:8px;white-space:normal;font-size:13px}.prog{top:60px}
+  .stage{height:70vh}}
+.back{display:inline-flex;align-items:center;min-height:44px;margin:-8px 4px -8px 0;color:var(--mute);font-weight:600;font-size:15px;text-decoration:none;flex:none}
+/* во фрейме страниц сайта: «Записать» — только 3D (запись — на странице), «Аналитика» — 3D и дефекты сбоку */
+html.embed .back{display:none}
+#eng{display:none}   /* «Для инженера» (узлы, слои CAD, разметка) — не показываем */
+.card[hidden]{display:none}
+html.embed h1{font-size:20px}html.embed .top{padding:8px 12px}
+html.lock #mdl{display:none !important}
+/* «Аналитика»: под картой своя панель — у карты только 3D (без подсказки, списка, поиска, цвета, заголовка) */
+html.ctx-analytics .side,html.ctx-analytics #ttl,html.ctx-analytics #stats{display:none}
+html.ctx-analytics .app{grid-template-columns:minmax(0,1fr)}
+html.ctx-analytics body{height:100%;display:flex}html.ctx-analytics .stage{height:auto;min-height:300px}
+html.ctx-record .side{display:none}html.ctx-record .app{grid-template-columns:minmax(0,1fr)}
+html.ctx-record body{height:100%;display:flex}html.ctx-record .stage{height:auto;min-height:300px}
+/* телефон: над картой во фрейме — только кнопки моделей (участки, заголовок, виды — во весь экран);
+   виды «Изо / Спереди …» не показываем совсем — кузов крутят пальцем; участки и модели — в одну строку */
+@media(max-width:700px){
+  .views [data-v]{display:none}
+  html.embed:not(.fs) #ttl,html.embed:not(.fs) #stats,html.embed:not(.fs) #stn,html.embed:not(.fs) .views{display:none}
+  html.embed:not(.fs) .mdl{margin:0}
+  .stn{flex-wrap:nowrap}.stn .chip{flex:1 1 auto;min-width:44px;padding:0 6px;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+}
+.fpsm{position:absolute;left:8px;bottom:8px;z-index:4;max-width:calc(100% - 16px);padding:4px 8px;border-radius:6px;background:rgba(0,0,0,.72);color:#fff;font:12px/1.35 ui-monospace,monospace;pointer-events:none}   /* ?fps=1 */
+.nodata{max-width:640px;margin:40px auto;padding:20px;border:1px solid var(--line);border-radius:10px;background:var(--bg2);font-size:15px;line-height:1.5}
+</style>
+</head>
+<body>
+<header class="top"><a class="back" href="/studs">← Шпильки</a><nav class="stn mdl" id="mdl" aria-label="Модель" hidden></nav><h1 id="ttl">Карта шпилек</h1><span id="stats">Кузов собран из 5 CAD-узлов в системе координат автомобиля</span><nav class="stn" id="stn" aria-label="Участок"></nav></header>
+{% if not index.order %}<div class="nodata"><b>Модели 3D-карты не установлены.</b><br>Положите папку <code>studmap3d</code> (по папке на модель: <code>studs.json</code>, <code>catalog.json</code>, <code>models\*.glb</code>) в папку данных сервера рядом с базой и обновите страницу.</div>{% else %}
+<main class="app">
+  <section class="stage" id="stage" aria-label="3D-модель кузова">
+    <div class="views" id="views">
+      <button class="chip" data-v="iso">Изо</button><button class="chip" data-v="front">Спереди</button><button class="chip" data-v="back">Сзади</button><button class="chip" data-v="left">Слева</button><button class="chip" data-v="right">Справа</button><button class="chip" data-v="top">Сверху</button><button class="chip" data-v="bottom">Снизу</button>
+    </div>
+    <button class="fsb" id="fsBtn" type="button" aria-label="Во весь экран">⛶</button>
+    <div class="legend"><span><i class="dot" style="background:var(--stud)"></i>Шпилька с номером</span><span>Шпильки с другой стороны листа — в виде «Снизу» / «Сверху»</span></div>
+    <div class="readout" id="ro"></div>
+    <div class="labels" id="labels"></div>
+    <div class="tag" id="tag"></div>
+    <div class="prog" id="prog" hidden></div>
+    <div class="load" id="load"><div id="loadtxt">Загрузка…</div></div>
+  </section>
+  <aside class="side">
+    <div class="card" id="card"></div>
+    <div>
+      <h2>Поиск</h2>
+      <form id="sf"><input id="q" placeholder="ID, станция или № шпильки" autocomplete="off" aria-label="Поиск"></form>
+      <p class="hint" id="qmsg" aria-live="polite"></p>
+    </div>
+    <div>
+      <h2>Цвет кузова</h2>
+      <div class="seg"><button type="button" data-body="silver" aria-pressed="true">Серебро</button><button type="button" data-body="asphalt" aria-pressed="false">Мокрый асфальт</button></div>
+    </div>
+    <details class="eng" id="eng">
+      <summary>Для инженера: узлы, слои CAD, разметка</summary>
+      <div class="engin">
+    <div>
+      <h2>Режим</h2>
+      <div class="seg"><button id="mSel" aria-pressed="true">Выбор</button><button id="mAdd" aria-pressed="false">Поставить точку</button></div>
+    </div>
+    <div>
+      <h2>Узлы</h2>
+      <div id="asm"></div>
+    </div>
+    <div>
+      <h2>Слои</h2>
+      <div id="lay"></div>
+      <label class="opt"><input type="checkbox" id="lbl" checked>Номера шпилек</label>
+      <label class="opt"><input type="checkbox" id="xray">Маркеры сквозь металл</label>
+      <label class="opt"><input type="checkbox" id="glass">Полупрозрачный кузов</label>
+    </div>
+    <div>
+      <h2>Размечено · <span id="cnt">0</span></h2>
+      <ul id="list"></ul>
+      <p class="hint" id="exl" hidden>Исключено из кандидатов: <span id="exn">0</span> · <button class="link" id="exr" type="button">вернуть все</button></p>
+      <div class="btns"><button class="btn" id="bcopy" type="button">Скопировать JSON</button><button class="btn" id="bdl" type="button" hidden>Скачать JSON</button><label class="btn" style="display:inline-flex;align-items:center;color:var(--ink);font-size:15px">Загрузить JSON<input type="file" id="fimp" accept=".json,application/json" hidden></label></div>
+      <p class="hint" id="emsg" aria-live="polite"></p>
+      <textarea id="eta" hidden readonly aria-label="JSON разметки"></textarea>
+    </div>
+      </div>
+    </details>
+  </aside>
+</main>{% endif %}
+
+</body>
+</html>

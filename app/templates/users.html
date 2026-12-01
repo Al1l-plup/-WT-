@@ -15,7 +15,8 @@
     .u-inactive td{opacity:.5}
     .rowbtn{cursor:pointer;padding:6px 11px;border:1px solid var(--border);border-radius:6px;background:var(--card);font-size:13px;color:inherit}
     .rowbtn:hover{border-color:var(--accent)}
-    .u-dept,.u-role,.fld-in{padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:inherit;font-size:13px}
+    .u-line{display:block;margin-top:6px}
+    .u-dept,.u-role,.u-line,.fld-in{padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:inherit;font-size:13px}
     #tempDlg,#areaDlg,#tgDlg{border:1px solid var(--border);border-radius:12px;background:var(--card);color:inherit;max-width:440px;width:92%;padding:0}
     #tempDlg::backdrop,#areaDlg::backdrop,#tgDlg::backdrop{background:rgba(0,0,0,.5)}
     #areaDlg{max-height:85vh;overflow:auto}   /* длинный список участков — скролл внутри, кнопки не уезжают за экран */
@@ -61,6 +62,8 @@
        <b>мастер</b> — дефекты во входящих и напоминания; <b>оператор</b> — новые дефекты и повторы
        на своих станциях (без зон — ничего). Подключить Telegram можно ссылкой-приглашением —
        и тем, у кого нет входа на сайт (раздел «Только Telegram» ниже).</p>
+    <p><b>Шпильки: FL / TRIM</b> (под отделом) — участок, на котором человек записывает недостающие
+       шпильки: это <b>источник</b> его записей в «Шпильки» → «Журнал» (FL — финальная линия, TRIM — сборка).</p>
   </div>
 
   <div id="alert"></div>
@@ -146,6 +149,7 @@ let USERS_BY_ID = {};
 let ROLES = {};
 let TG_ON = false;
 let STAFF = [];
+let LINES = {};
 
 function alertMsg(type, msg){
   $('#alert').innerHTML = `<div class="alert alert-${type}" style="margin-bottom:12px">${msg}</div>`;
@@ -161,6 +165,7 @@ async function load(){
   ROLES = d.area_roles || {};
   TG_ON = !!d.tg_available;
   STAFF = d.staff || [];
+  LINES = d.stud_lines || {};
   USERS_BY_ID = {};
   d.users.concat(STAFF).forEach(u => { USERS_BY_ID[u.UniqueID] = u; });
   $('#ubody').innerHTML = d.users.map(u => {
@@ -178,7 +183,8 @@ async function load(){
     return `<tr class="${u.is_active ? '' : 'u-inactive'}" data-id="${u.UniqueID}" data-admin="${u.role==='admin'?1:0}">
       <td data-label="Сотрудник">${escapeHtml(fio || '—')}${u.position ? '<br><span style="opacity:.6;font-size:12px">'+escapeHtml(u.position)+'</span>' : ''}</td>
       <td data-label="Логин">${escapeHtml(u.login || '—')}</td>
-      <td data-label="Отдел"><select class="u-dept" ${u.role==='admin'?'title="Админ определяется по почте"':''}>${deptOptions(u.department)}</select></td>
+      <td data-label="Отдел"><select class="u-dept" ${u.role==='admin'?'title="Админ определяется по почте"':''}>${deptOptions(u.department)}</select>
+        <select class="u-line" aria-label="Участок шпилек — источник записей" title="Участок шпилек — источник записей оператора в «Журнале» шпилек">${lineOptions(u.stud_line)}</select></td>
       <td data-label="Зоны">${zonesCell(u)}</td>
       <td data-label="Роль">${role}</td>
       <td data-label="Статус">${status}</td>
@@ -197,6 +203,12 @@ async function load(){
 
 function deptOptions(sel){
   return DEPTS.map(x => `<option value="${escapeHtml(x)}" ${x===sel?'selected':''}>${escapeHtml(deptLabel(x))}</option>`).join('');
+}
+
+// Участок шпилек (FL / TRIM) — источник записей оператора в «Шпильки» → «Журнал»
+function lineOptions(sel){
+  return '<option value="">шпильки: —</option>' + Object.entries(LINES)
+    .map(([k, v]) => `<option value="${escapeHtml(k)}" ${k===sel?'selected':''}>шпильки: ${escapeHtml(v)}</option>`).join('');
 }
 
 function roleOptions(sel){
@@ -234,6 +246,8 @@ function bindRows(tbody){
     if (roleEl) roleEl.onclick = () => saveRole(id, tr.dataset.admin === '1' ? 'user' : 'admin');
     const aEl = tr.querySelector('.act-areas');
     if (aEl) aEl.onclick = () => openAreas(USERS_BY_ID[id]);
+    const lEl = tr.querySelector('.u-line');
+    if (lEl) lEl.onchange = e => saveLine(id, e.target.value);
     const rEl = tr.querySelector('.u-role');
     if (rEl) rEl.onchange = e => saveAreaRole(id, e.target.value);
     const iEl = tr.querySelector('.act-invite');
@@ -302,6 +316,13 @@ async function saveRole(id, role){
 async function saveAreaRole(id, role){
   const [r, d] = await putUser(id, {area_role: role || null});
   if (r.ok) alertMsg('success', role ? `Роль на участке: ${escapeHtml(ROLES[role])}` : 'Роль на участке снята');
+  else alertMsg('danger', d.message || 'Ошибка');
+  load();
+}
+
+async function saveLine(id, line){
+  const [r, d] = await putUser(id, {stud_line: line || null});
+  if (r.ok) alertMsg('success', line ? `Участок шпилек: ${escapeHtml(LINES[line] || line)} — источник его записей` : 'Участок шпилек снят');
   else alertMsg('danger', d.message || 'Ошибка');
   load();
 }
