@@ -1,5 +1,6 @@
 """Вкладка «Шпильки»: оператор сборки записывает недостающую шпильку (VIN с QR + тап по
-схеме + фото), ИТО/УЗК разбирают записи по фото (категория, источник).
+схеме + фото), ИТО/УЗК разбирают записи по фото (категория). Источник записи — участок оператора
+(FL / TRIM, worker.stud_line — ставит админ на «Пользователях»).
 
 QR читается в телефоне (static/vendor/jsQR.js) — фото QR на сервер не приходит, только VIN.
 Картинки в git не хранятся (чертежи OEM, снимки с водяными знаками), их загружает WeldTeam:
@@ -245,7 +246,7 @@ _RECORD_SQL = """
            d.photo IS NOT NULL AND d.photo <> '' AS has_photo,
            d.category, d.source, d.comment, d.reviewed_at,
            sc.title AS scheme_title, v.title AS view_title, s.part,
-           TRIM(COALESCE(w.surname,'') || ' ' || COALESCE(w.name,'')) AS operator,
+           TRIM(COALESCE(w.surname,'') || ' ' || COALESCE(w.name,'')) AS operator, w.stud_line AS operator_line,
            TRIM(COALESCE(rw.surname,'') || ' ' || COALESCE(rw.name,'')) AS reviewer
     FROM stud_defect d
     LEFT JOIN stud s ON s.stud_no = d.stud_no
@@ -275,8 +276,16 @@ def _row_out(r):
         d['station'] = _station(d['scheme_code'], d['stud_label'], None)
     d['has_photo'] = bool(d['has_photo'])
     d['category_label'] = st.CATEGORIES.get(d['category'] or '', d['category'] or '')
-    d['source_label'] = st.SOURCES.get(d['source'] or '', d['source'] or '')
+    # источник — участок оператора (FL / TRIM): записанный в записи, у старых записей — текущий у оператора
+    src = d['source'] if d['source'] in st.SOURCES else d.get('operator_line')
+    d['source_label'] = st.SOURCES.get(src or '', '')
     return d
+
+
+def _operator_line(db, uid):
+    """Участок оператора (FL / TRIM) — источник его новой записи; не задан — None."""
+    r = db.execute('SELECT stud_line FROM worker WHERE UniqueID=?', (uid,)).fetchone() if uid else None
+    return r['stud_line'] if r and r['stud_line'] in st.SOURCES else None
 
 
 @bp.route('/api/studs/records')
@@ -374,9 +383,9 @@ def record_create():
         f.save(path)
         now = _now()
         cur = db.execute('INSERT INTO stud_defect (created_at, created_by, vin, vin_key, scheme_code, stud_no, station, '
-                         'category, photo, card_qr) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                         'category, source, photo, card_qr) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
                          (now, uid, raw_vin, key, scheme, stud_no, _station(scheme, stud['label'], stud['station']),
-                          category, fname, card_qr))
+                          category, _operator_line(db, uid), fname, card_qr))
         db.execute('INSERT OR IGNORE INTO stud_vin_prefix (prefix, scheme_code, created_at, created_by) VALUES (?,?,?,?)',
                    (st.vin_prefix(key), scheme, now, uid))
         if token:   # незнакомая модель из QR: выбор оператора запоминается — дальше схема откроется сама
@@ -407,25 +416,23 @@ def record_photo(rid):
 
 @bp.route('/api/studs/records/<int:rid>', methods=['PATCH'])
 def record_review(rid):
-    """Разбор по фото: категория, источник, комментарий. ИТО, УЗК, WeldTeam, админ."""
+    """Разбор по фото: категория и комментарий. ИТО, УЗК, WeldTeam, админ. Источник (участок оператора
+    FL / TRIM) разбор не меняет — он ставится при записи."""
     uid, dept, is_admin = _ctx()
     if not st.can_review(dept, is_admin):
         return _err('Разбирают записи ИТО и УЗК', 403)
     body = request.get_json(silent=True) or {}
     category = (body.get('category') or '').strip() or None
-    source = (body.get('source') or '').strip() or None
     comment = (body.get('comment') or '').strip()[:500] or None
     if category and category not in st.CATEGORIES:
         return _err('Неизвестная категория')
-    if source and source not in st.SOURCES:
-        return _err('Неизвестный источник')
     db = get_db()
     if not db.execute('SELECT 1 FROM stud_defect WHERE id=?', (rid,)).fetchone():
         return _err('Запись не найдена', 404)
     try:
-        reviewed = category or source or comment
-        db.execute('UPDATE stud_defect SET category=?, source=?, comment=?, reviewed_by=?, reviewed_at=? WHERE id=?',
-                   (category, source, comment, uid if reviewed else None, _now() if reviewed else None, rid))
+        reviewed = category or comment
+        db.execute('UPDATE stud_defect SET category=?, comment=?, reviewed_by=?, reviewed_at=? WHERE id=?',
+                   (category, comment, uid if reviewed else None, _now() if reviewed else None, rid))
         db.commit()
         return jsonify({'status': 'success', 'message': 'Сохранено', 'record': _record(db, rid)})
     except Exception as e:  # noqa: BLE001

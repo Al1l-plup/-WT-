@@ -622,8 +622,8 @@
   }
 
   // Вид дефекта — кнопками до фото: без него фото не сделать; выбрал → фото → запись сразу уходит.
-  // Порядок — как чаще встречается в цеху; подписи — из справочника сервера (C.categories).
-  const CAT_ORDER = ['missing', 'broken', 'torn', 'bent', 'shifted', 'stick'];
+  // Порядок — «Отсутствует», сразу за ней «Непровар», дальше остальные; подписи — из справочника сервера (C.categories).
+  const CAT_ORDER = ['missing', 'stick', 'broken', 'torn', 'bent', 'shifted'];
   function renderCats() {
     const cats = (C && C.categories) || {};
     const codes = [...CAT_ORDER.filter(k => cats[k]), ...Object.keys(cats).filter(k => !CAT_ORDER.includes(k))];
@@ -791,19 +791,19 @@
     $('revPhoto').src = rec.has_photo ? `/api/studs/records/${rec.id}/photo` : '';
     $('revPhoto').hidden = !rec.has_photo;
     const info = [['Когда', fmtTime(rec.created_at)], ['VIN', rec.vin], ['Вид', rec.view_title], ['Артикул', rec.part],
-      ['Станция', rec.station || '—'], ['Оператор', rec.operator || '—']];
+      ['Станция', rec.station || '—'], ['Оператор', rec.operator || '—'],
+      ['Источник', rec.source_label || '— (у оператора не задан участок FL / TRIM)']];
     if (rec.reviewed_at) info.push(['Разобрал', `${rec.reviewer || '—'} · ${fmtTime(rec.reviewed_at)}`]);
     $('revInfo').innerHTML = info.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v || '—')}</dd>`).join('');
     const opts = (map, cur) => '<option value="">— не выбрано —</option>' +
       Object.entries(map).map(([k, v]) => `<option value="${esc(k)}"${k === cur ? ' selected' : ''}>${esc(v)}</option>`).join('');
     $('revCat').innerHTML = opts(C.categories, rec.category);
-    $('revSrc').innerHTML = opts(C.sources, rec.source);
     $('revComment').value = rec.comment || '';
     const can = C.can_review;
-    ['revCat', 'revSrc', 'revComment'].forEach(id => { $(id).disabled = !can; });
+    ['revCat', 'revComment'].forEach(id => { $(id).disabled = !can; });
     $('revSave').hidden = !can;
     $('revDelete').hidden = !canDelete(rec);
-    say($('revStatus'), 'info', can ? '' : 'Категорию и источник ставят ИТО и УЗК.');
+    say($('revStatus'), 'info', can ? '' : 'Категорию ставят ИТО и УЗК.');
     if (!dlg.open) {
       dlg.showModal();
       history.pushState({ studsDlg: 1 }, '');
@@ -822,7 +822,7 @@
     try {
       const res = await fetch('/api/studs/records/' + revRec.id, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ category: $('revCat').value, source: $('revSrc').value, comment: $('revComment').value }),
+        body: JSON.stringify({ category: $('revCat').value, comment: $('revComment').value }),
       }).then(readJson);
       if (res.status !== 'success') { say($('revStatus'), 'danger', esc(res.message || 'Не сохранено')); return; }
       toast('Сохранено');

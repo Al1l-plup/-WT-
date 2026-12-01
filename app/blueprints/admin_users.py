@@ -12,6 +12,7 @@ from flask import Blueprint, current_app, jsonify, render_template, request, ses
 from werkzeug.security import generate_password_hash
 
 from app import defect_flow as df
+from app import studs as st
 from app.constants import DEPARTMENTS
 from app.db import get_db
 from app.errors import api_error
@@ -41,7 +42,7 @@ def list_users():
     db = get_db()
     rows = db.execute("""
         SELECT UniqueID, surname, name, father_name, position, department,
-               login, email, role, is_active, must_change_password, start_date, area_role,
+               login, email, role, is_active, must_change_password, start_date, area_role, stud_line,
                CASE WHEN tg_chat_id IS NOT NULL AND tg_chat_id <> '' THEN 1 ELSE 0 END AS tg_connected
         FROM worker
         WHERE login IS NOT NULL AND login <> ''
@@ -71,6 +72,7 @@ def list_users():
         staff.append(d)
     return jsonify({'departments': DEPARTMENTS, 'users': users, 'staff': staff,
                     'area_roles': AREA_ROLES, 'areas_ref': df.brands_with_areas(db),
+                    'stud_lines': st.SOURCES,          # участок шпилек: источник записей оператора
                     'tg_available': bool(current_app.config.get('TG_BOT_TOKEN')
                                          and current_app.config.get('TG_BOT_USERNAME'))})
 
@@ -182,7 +184,7 @@ def reset_password(uid):
 
 @bp.route('/api/admin/users/<int:uid>', methods=['PUT'])
 def update_user(uid):
-    """Сменить отдел / активность / роль аккаунта / роль на участке (доступ
+    """Сменить отдел / активность / роль аккаунта / роль на участке / участок шпилек (доступ
     раздаёт отдел; роль admin — передача админских прав другому пользователю). Корневой
     админ (по ADMIN_EMAIL) всегда остаётся админом — его роль здесь менять нельзя."""
     db = get_db()
@@ -220,6 +222,13 @@ def update_user(uid):
         if role is not None and role not in AREA_ROLES:
             return jsonify({'status': 'error', 'message': 'Роль: начальник участка, мастер или оператор'}), 400
         db.execute('UPDATE worker SET area_role=? WHERE UniqueID=?', (role, uid))
+
+    if 'stud_line' in data:
+        # Участок шпилек (FL / TRIM) — источник записей этого оператора в «Шпильки» → «Журнал»
+        line = data['stud_line'] or None
+        if line is not None and line not in st.SOURCES:
+            return jsonify({'status': 'error', 'message': 'Участок шпилек: ' + ' или '.join(st.SOURCES)}), 400
+        db.execute('UPDATE worker SET stud_line=? WHERE UniqueID=?', (line, uid))
 
     try:
         db.commit()
