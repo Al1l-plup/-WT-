@@ -178,8 +178,10 @@ def stud_station(scheme_code, label):
 
 _JOURNAL_SQL = """
     SELECT d.id, d.created_at, d.vin_key, d.scheme_code, COALESCE(s.shop_no, CAST(d.stud_no AS TEXT)) AS label,
-           COALESCE(NULLIF(d.station, ''), NULLIF(s.station, '')) AS station, d.category, d.reviewed_at, s.part
+           COALESCE(NULLIF(d.station, ''), NULLIF(s.station, '')) AS station, d.category, d.reviewed_at, s.part,
+           d.source, w.stud_line AS operator_line
     FROM stud_defect d LEFT JOIN stud s ON s.stud_no = d.stud_no
+    LEFT JOIN worker w ON w.UniqueID = d.created_by
 """
 
 
@@ -222,6 +224,8 @@ def journal_rows(weeks=0, today=None):
         d['model'] = SCHEME_MODEL.get(d['scheme_code'])
         d['station'] = d['station'] or stud_station(d['scheme_code'], d['label'])
         d['category_label'] = st.CATEGORIES.get(d['category'] or '', d['category'] or '') or NO_CATEGORY
+        # источник — участок оператора (FL / TRIM): записанный в записи, у старых — текущий у оператора
+        d['line'] = d['source'] if d['source'] in st.SOURCES else (d['operator_line'] if d['operator_line'] in st.SOURCES else None)
         rows.append(d)
     return rows
 

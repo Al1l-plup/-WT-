@@ -65,7 +65,8 @@ def _other_stud(app, not_no=4021, scheme='A13T'):
 # ── старой карты нет ─────────────────────────────────────────────────────────
 
 def test_anonymous_gets_nothing(anon_client):
-    for url in ('/analytics/studs', '/studs/map', '/studs/3d?ctx=record', '/studs/3d/data/A13T/defects.json'):
+    for url in ('/analytics/studs', '/studs/map', '/studs/3d?ctx=record', '/studs/3d/data/A13T/defects.json',
+                '/analytics/studs/parts/A11-5100365.png'):
         assert anon_client.get(url).status_code in (302, 401), url
 
 
@@ -75,7 +76,8 @@ def test_old_map_address_goes_to_analytics(client):
 
 
 def test_old_map_is_gone(app, client):
-    """Старая карта (бандл, схемы data/stud_map, Excel-реестр) убрана: её адресов и файлов нет."""
+    """Старая 3D-карта (бандл, Excel-реестр) убрана: её адресов и кода нет. Из её папки data/stud_map панель
+    аналитики берёт только шпилек по станциям и карточку шпильки — см. test_analytics_panel_from_old_map_folder."""
     for url in ('/studs/map/app/', '/studs/map/app/defects.json', '/studs/map/app/body.json', '/api/stud-map/status'):
         assert client.get(url).status_code == 404, url
     root = os.path.dirname(app.root_path)
@@ -98,27 +100,45 @@ def test_analytics_without_records_and_models(client):
     assert 'href="/analytics/studs"' in client.get('/analytics').get_data(as_text=True)
 
 
-PANEL_IDS = ('weeks', 'cats', 'sumTitle', 'kMore', 'kProd', 'kTotal', 'kBodiesT', 'kMapT', 'catUnit', 'cbMore',
-             'catBase', 'catBars', 'locUnit', 'locBars', 'trendUnit', 'tblMore', 'trend', 'trendLegend',
-             'trendTable', 'studsTitle', 'studList', 'info')
+PANEL_IDS = ('weeks', 'cats', 'sumTitle', 'kMore', 'kProd', 'kTotal', 'kBodiesT', 'kMapT',
+             'wkLegend', 'wkChart', 'wkNote', 'bstUnit', 'bstTable', 'bstEmpty',
+             'typChart', 'typLegend', 'ttabUnit', 'ttabTable', 'ttabEmpty',
+             'ptsTitle', 'ptsLegend', 'ptsChart', 'ptsNote', 'ptabTitle', 'ptabTable', 'ptabEmpty',
+             'studsTitle', 'studList', 'info')
 
 
 def test_analytics_is_the_old_panel_under_new_3d(app, client):
-    """Как сейчас в DEV/PROD: панель «Карта дефектов шпилек» прежней карты (неделя, категория, итоги с «Ещё 2»,
-    виды дефектов с ⋯ базой процента, станции, по неделям с таблицей, дефектные шпильки, карточка шпильки);
-    сверху — новая 3D по CAD. Шрифты панели — свои (vendor/fonts), без внешних адресов."""
+    """Сверху новая 3D по CAD, под ней «Карта дефектов шпилек»: сверху как у прежней карты (неделя, категория,
+    итоги с «Ещё 2»), потом новая аналитика (по неделям по брендам, бренды и станции, повторы по точкам, станции и
+    точки модели), внизу как было — дефектные шпильки и карточка шпильки. Шрифты — свои (vendor/fonts)."""
     _model(app, 'A13T')
     page = client.get('/analytics/studs').get_data(as_text=True)
     assert page.index('id="smFrame"') < page.index('id="panel"')                  # 3D — сверху
     for el in PANEL_IDS:
         assert f'id="{el}"' in page, el
     for text in ('Карта дефектов шпилек', 'Неделя', 'Категория дефекта', 'Ещё 2', 'выпуск не указан',
-                 'дефектных шпилек', 'кузовов с дефектом', 'Виды дефектов', 'Процент от шпилек: весь кузов или станция',
-                 'Станции', 'По неделям', 'Таблица', 'Дефектные шпильки на кузове', 'Шпилька',
+                 'дефектных шпилек', 'кузовов с дефектом', 'По неделям', '· все бренды · шпилек', 'Бренды и станции',
+                 'Виды дефектов по неделям', 'Виды дефектов и откуда',
+                 'Повторы по точкам', 'По станциям и точкам', 'Дефектные шпильки на кузове', 'Шпилька',
                  'Нажмите на шпильку на схеме или в списке.'):
         assert text in page, text
+    for old in ('id="catBars"', 'id="locBars"', 'id="trend"', 'id="cbMore"', 'id="tblMore"'):   # прежние блоки убраны
+        assert old not in page, old
+    order = [page.index(f'id="{el}"') for el in ('sumTitle', 'wkChart', 'bstTable', 'typChart', 'ttabTable',
+                                                   'ptsChart', 'ptabTable', 'studList', 'info')]
+    assert order == sorted(order)
     assert re.search(r'<script src="/static/stud_analytics\.js\?v=\d+"></script>', page)
     assert '<html lang="ru">' in page and 'html[data-theme="dark"] .smp' in page
+    assert re.search(r'id="kMore"[^>]*>Ещё 2<svg', page) and '.smp #kMore svg { display: none; }' in page
+    assert '.smp p.empty { margin: 1em 0; }' in page and '.smp button:active { opacity: 1; }' in page
+    assert 'box-shadow: none; }' in page                    # у сайта .card с тенью — у прежней карты без
+    # оба ряда «график — таблица» одной ширины (5/12 и 7/12), график по центру высоты таблицы, высота графиков одна
+    assert '.smp .s-wk, .smp .s-typ, .smp .s-pts { grid-column: span 5; align-self: center; }' in page
+    assert '.smp .s-bst, .smp .s-ttab, .smp .s-ptab { grid-column: span 7; }' in page
+    assert '--bh: 210px' in page and '--ph: 210px' in page
+    # «Дополнительно» — повторы по точкам и станции модели: свёрнуто по умолчанию, открывается кнопкой
+    assert 'id="ptsMore"' in page and 'Дополнительно · повторы по точкам и станции модели' in page
+    assert re.search(r'id="ptsSec"[^>]*hidden', page) and re.search(r'id="ptabSec"[^>]*hidden', page)
     fonts = re.findall(r'url\("(/static/vendor/fonts/[^"]+\.woff2)"\)', page)
     assert len(fonts) >= 4 and 'fonts.googleapis' not in page
     for url in set(fonts):
@@ -130,7 +150,8 @@ def test_analytics_is_the_old_panel_under_new_3d(app, client):
 
 def test_analytics_data_in_old_format(app, client):
     """Записи журнала — в формате прежней карты: категория — её подписью, станция, неделя, кузов «…» + 6 знаков VIN,
-    номер шпильки — только если она есть на 3D; шпилек по станциям — для «· N шп.»; карточке — деталь, вид, фото."""
+    номер шпильки — только если она есть на карте. Папки прежней карты нет — шпилек по станциям и карточка
+    (деталь, «Схема: …», фото «вида шпильки») из файлов новой 3D."""
     shop = _shop_no(app)
     d3 = _model(app, 'A13T', [(shop, 'RF')])
     with open(os.path.join(d3, 'studs.json'), encoding='utf-8') as f:
@@ -153,6 +174,12 @@ def test_analytics_data_in_old_format(app, client):
     d = _panel(page)
     assert d['start'] == 'A13T' and [m['id'] for m in d['models']] == ['A13T']
     assert d['stationStuds'] == {'A13T': {'REAR FLOOR': 1}}
+    assert d['brands'] == [{'key': 'Chery', 'label': 'Chery A13T', 'models': ['A13T']},
+                           {'key': 'Changan', 'label': 'Changan CS55 Plus', 'models': ['CS55p']},
+                           {'key': 'GWM', 'label': 'GWM A01 + P01', 'models': ['A01', 'P01']}]
+    assert d['labels']['CS55p'] == 'CS55 Plus' and d['short']['CS55p'] == 'CS55' and d['labels']['P01'] == 'P01'
+    assert d['today_week'] == d['weeks'][-1] == '{}-W{:02d}'.format(*dt.date.today().isocalendar()[:2])
+    assert d['sources'] == {'FL': 'FL', 'TRIM': 'TRIM'} and {r['source'] for r in d['rows']} == {None}
     week = '{}-W{:02d}'.format(*dt.date.today().isocalendar()[:2])
     rows = sorted(d['rows'], key=lambda r: (r['stud_no'] is None, r['category']))
     assert [(r['model'], r['week'], r['stud_no'], r['location'], r['category'], r['studs'], r['mass'])
@@ -161,9 +188,51 @@ def test_analytics_data_in_old_format(app, client):
     assert rows[2]['stud_no'] is None and rows[2]['category'] == 'Непровар (SW)'   # шпильки нет на 3D
     assert {r['body_no'] for r in rows} == {'…' + VIN[-6:], '…' + VIN2[-6:]}
     assert rows[0]['date'] == dt.date.today().isoformat()
-    part, view, photo = d['studs']['A13T'][str(shop)]
-    assert (part, view) == ('P-77', 'вид сверху') and photo.startswith('/api/studs/parts/P-77_red/image?v=')
+    part, name, scheme, photo = d['studs']['A13T'][str(shop)]
+    assert (part, name, scheme) == ('P-77', '', 'Вид сверху') and photo.startswith('/api/studs/parts/P-77_red/image?v=')
     assert client.get(photo).status_code == 200
+
+
+def _old_map_folder(app, shop):
+    """Папка прежней карты data/stud_map/ — как на сервере сейчас: body.json (шпильки и шпилек по станциям),
+    views.json (детали и листы схем), parts/<деталь>.png (фото)."""
+    d = os.path.join(os.path.dirname(app.config['DB_PATH']), 'stud_map')
+    os.makedirs(os.path.join(d, 'parts'), exist_ok=True)
+    no = int(shop) if str(shop).isdigit() else shop
+    with open(os.path.join(d, 'body.json'), 'w', encoding='utf-8') as f:
+        json.dump({'body': {'A13T': [{'no': no, 'part': 'A11-5100365', 'pts': [[0, 0, 0, 0, 1, 0]]}]},
+                   'stations': {'A13T': {'FRONT FLOOR': 47, 'REAR FLOOR': 36, 'WHEEL HOUSE': 12}}}, f)
+    with open(os.path.join(d, 'views.json'), 'w', encoding='utf-8') as f:
+        json.dump({'parts': {'A11-5100365': {'pn': 'A11-5100365', 'name': 'Болт приварной с шестигранным буртом'}},
+                   'views': [{'model': 'A13T', 'name': 'Вид сверху', 'studs': [{'no': no}]},
+                             {'model': 'A13T', 'name': 'вк5', 'studs': [{'no': no}]}]}, f, ensure_ascii=False)
+    with open(os.path.join(d, 'parts', 'A11-5100365.png'), 'wb') as f:
+        f.write(b'\x89PNG\r\n\x1a\n' + b'\x00' * 32)
+    return d
+
+
+def test_analytics_panel_from_old_map_folder(app, client):
+    """Как сейчас в PROD: шпилек по станциям («FRONT FLOOR · 47 шп.») и карточка шпильки (деталь, название, листы
+    схемы, фото) — из папки прежней карты на сервере; фото отдаёт сайт, только .png из data/stud_map/parts/."""
+    shop = _shop_no(app)
+    _model(app, 'A13T', [(shop, 'RF')])
+    _old_map_folder(app, shop)
+    d = _panel(client.get('/analytics/studs').get_data(as_text=True))
+    assert d['stationStuds']['A13T'] == {'FRONT FLOOR': 47, 'REAR FLOOR': 36, 'WHEEL HOUSE': 12}
+    assert d['studs']['A13T'][str(shop)] == ['A11-5100365', 'Болт приварной с шестигранным буртом', 'Вид сверху, вк5',
+                                             '/analytics/studs/parts/A11-5100365.png']
+    assert client.get('/analytics/studs/parts/A11-5100365.png').status_code == 200
+    for bad in ('/analytics/studs/parts/body.json', '/analytics/studs/parts/..%2Fbody.json',
+                '/analytics/studs/parts/nope.png'):
+        assert client.get(bad).status_code == 404, bad
+
+
+def test_analytics_opens_on_a13t_like_the_old_map(app, client):
+    """Прежняя карта открывается на Chery A13T — панель и 3D тоже; модели A13T на сервере нет — первая модель."""
+    _model(app, 'A01')
+    assert _panel(client.get('/analytics/studs').get_data(as_text=True))['start'] == 'A01'
+    _model(app, 'A13T')
+    assert _panel(client.get('/analytics/studs').get_data(as_text=True))['start'] == 'A13T'
 
 
 def test_analytics_mass_event_and_unknown_category(app, client, monkeypatch):
@@ -180,9 +249,9 @@ def test_analytics_mass_event_and_unknown_category(app, client, monkeypatch):
 
 
 def test_analytics_panel_script(app):
-    """Перенос панели прежней карты: те же категории и цвета, фильтры, «Ещё 2», ⋯ база процента, график по неделям
-    с легендой, подсказкой и таблицей (помнит открытие), список шпилек и карточка. Модель панели — кнопки на 3D
-    (SM.onChange), раскраска — SM.setDefects, нажатие в 3D — карточка, шпилька из списка — камера к ней."""
+    """Панель: те же категории и цвета, что у прежней карты, фильтры, «Ещё 2», список шпилек и карточка; новые блоки —
+    по неделям по брендам (% к прошлой неделе), бренды и станции, повторы по точкам, станции и точки модели на 3D.
+    Модель — кнопки на 3D (SM.onChange), раскраска — SM.setDefects, нажатие в 3D, в списке или в повторах — карточка."""
     with open(os.path.join(app.static_folder, 'stud_analytics.js'), encoding='utf-8') as f:
         js = f.read()
     for cat, color in (('Непровар (SW)', '#D3922A'), ('Отсутствует', '#CF4339'), ('Сломана по резьбе', '#7652C4'),
@@ -192,8 +261,55 @@ def test_analytics_panel_script(app):
     assert "frame.src = '/studs/3d?ctx=analytics&weeks=0' + FPSQ + '#' + l.model;" in js
     assert 'w.SM.setDefects(out);' in js and 'w.__smPickStud = x =>' in js and 'w.SM.onChange(' in js
     assert 'if (w && w.SM && w.SM.select) w.SM.select(no);' in js
-    assert "'Схема: '" in js and "'photo'" in js and "' · всего записей: '" in js
-    assert "'stud-map.trendTable'" in js and 'new ResizeObserver(' in js
+    assert "'Схема: ' + (S[2] || '—')" in js and "de('div', 'note', S[1] || '')" in js and "' · всего записей: '" in js
+    assert "'stud-map.ptsMore'" in js and "se('ptsSec').hidden = se('ptabSec').hidden = !open;" in js
+    assert "'stud-map.kpiMore'" in js and "se('kMore').firstChild.textContent = open ? 'Скрыть' : 'Ещё 2';" in js
+    for fn in ('function brandWeeks()', 'function brandStations()', 'function repeatPoints()', 'function modelPoints()'):
+        assert fn in js, fn
+    assert ('function qi() { qh(); Zh(); Ll(); brandWeeks(); brandStations(); typeWeeks(); typeSources(); '
+            'repeatPoints(); modelPoints(); zs(); Fs(); push(); }') in js
+    for fn in ('function typeWeeks()', 'function typeSources()', 'const smooth = pts =>'):
+        assert fn in js, fn
+    assert "'Откуда дефект'" in js and 'D.sources' in js and "r.source === k" in js
+    assert "'% — изменение числа шпилек к прошлой неделе'" in js and 'weeksBack(5)' in js and 'weeksBack(3)' in js
+    for word in ("'↑ растёт'", "'↓ снижается'", "'→ на уровне'", "'0 две недели'", "'0 в '"):
+        assert word in js, word
+    assert 'filter(p => p.prev + p.cur >= 2)' in js and 'const TOP_POINTS = 7;' in js   # повтор — ≥2 записей за 2 недели, топ 7
+    assert 'frame.src = frameSrc(model);' in js and 'l.pendingSel' in js          # точка другой модели — сначала 3D
+
+
+
+def test_analytics_includes_models_without_3d(app, client):
+    """Записи моделей без 3D (GWM P01 — А-лист) тоже в аналитике: в столбиках «GWM A01 + P01», в «Бренды и
+    станции» и в повторах (номер — как записан); на 3D их нет."""
+    _model(app, 'A13T')
+    p01 = _other_stud(app, scheme='P01G')
+    assert _post_record(client, stud_no=p01['stud_no'], scheme='P01G')['status'] == 'success'
+    rows = _panel(client.get('/analytics/studs').get_data(as_text=True))['rows']
+    assert [(r['model'], r['stud_no']) for r in rows] == [('P01', str(p01['shop_no']))]
+
+
+def test_analytics_rows_carry_operator_line(app, client, register_client):
+    """«Откуда дефект» в аналитике — источник записи: участок оператора FL / TRIM (у старых записей — текущий
+    участок оператора, как в «Журнале»)."""
+    _model(app, 'A13T')
+    admin = register_client(login=app.config['ADMIN_EMAIL'])
+    op = register_client(department='Производство', login='trim-op@weldteam.kz')
+    assert _post_record(op)['status'] == 'success'                       # участка ещё нет
+    with _db(app) as con:
+        uid = con.execute("SELECT UniqueID FROM worker WHERE login='trim-op@weldteam.kz'").fetchone()[0]
+    assert [r['source'] for r in _panel(client.get('/analytics/studs').get_data(as_text=True))['rows']] == [None]
+    assert admin.put(f'/api/admin/users/{uid}', json={'stud_line': 'TRIM'}).status_code == 200
+    assert [r['source'] for r in _panel(client.get('/analytics/studs').get_data(as_text=True))['rows']] == ['TRIM']
+
+
+def test_analytics_weeks_are_continuous():
+    """Недели подряд от первой записи до текущей (в том числе пустые) — окна «5, 3 и 2 недели»; не больше двух лет."""
+    from app.blueprints import stud_map as sm
+    today = dt.date(2026, 12, 1)                                     # вторник, 2026-W49
+    assert sm._weeks([dt.date(2026, 11, 12)], today) == ['2026-W46', '2026-W47', '2026-W48', '2026-W49']
+    assert sm._weeks([], today) == ['2026-W49']
+    assert len(sm._weeks([dt.date(2020, 1, 1)], today)) == sm.MAX_WEEKS + 1
 
 
 @pytest.mark.skipif(shutil.which('node') is None, reason='node недоступен')
