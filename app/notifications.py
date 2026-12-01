@@ -43,6 +43,7 @@ from app.constants import dept_label
 from app.defect_flow import (
     BRAND_WHOLE,
     OPEN_STATUSES,
+    OTO,
     _now,
     defect_area,
     in_zones,
@@ -59,10 +60,13 @@ _MAX_ATTEMPTS = 5
 def _compose_stage_card(conn, c, dept, reminder=False):
     """Пинг «Мои входящие» — карточка, как у начальника участка (оформление и кнопки — раздел
     «начальники участков» ниже): что за дефект, где, кто выявил и что сейчас ждут от человека."""
+    outcome, handover = _handover(conn, c['id'])
     if reminder:
         head = f'⏰ <b>Напоминание: дефект #{c["id"]} ждёт во входящих</b>'
     elif dept == 'ОТК':                      # к УЗК дефект приходит только на проверку закрытия
         head = f'🔍 <b>Дефект #{c["id"]}: проверьте закрытие</b>'
+    elif dept == OTO and outcome == 'to_oto':
+        head = f'🔧 <b>Дефект #{c["id"]}: заявка в ОТО</b>'
     else:
         head = f'📥 <b>Дефект #{c["id"]} у вас во входящих</b>'
     lines = [head, f'<b>{_e(_code_title(conn, c["code"]))}</b>']
@@ -90,8 +94,48 @@ def _compose_stage_card(conn, c, dept, reminder=False):
         lines.append(f'↩️ Возвратов на доработку: <b>{c["returns"]}</b>')
     if reminder:
         lines.append('⏳ Никто ещё не взял в работу')
+    lines += [''] + handover
     lines += ['', f'➡️ Этап: <b>{_e(dept_label(dept))}</b>']
     return _join(lines)
+
+
+# Откуда дефект пришёл на этап: исход прошлого этапа (defect_stage.outcome) → (кто, подпись текста,
+# писать ли отдел). 'closed' здесь нет: у УЗК своя строка «🛠 Закрыл».
+_HANDOVER = {
+    'passed': ('📨 Передал', '📝', True),
+    'to_oto': ('📨 Передал', '📝 Что сделать:', True),
+    'returned': ('↩️ Вернул', '📝 Причина:', True),
+    'otk_rejected': ('❌ УЗК не согласовал', '📝 Причина:', False),
+    'oto_done': ('🔧 ОТО выполнил', '🧰 Контрмера ОТО:', False),
+}
+_HANDOVER_GAP = 60      # сек: передача = закрыть прошлый этап и открыть текущий одним действием
+
+
+def _handover(conn, defect_id):
+    """Кто передал дефект на текущий этап и что написал → (outcome, [строки HTML]); не передача
+    (первый этап, переоткрытие, повтор на точке) — (None, [])."""
+    cur = conn.execute('SELECT UniqueID, entered_at FROM defect_stage WHERE defect_id=? AND left_at IS NULL '
+                       'ORDER BY UniqueID DESC LIMIT 1', (defect_id,)).fetchone()
+    if not cur:
+        return None, []
+    prev = conn.execute('SELECT outcome, dept, actor_id, note, countermeasure, left_at FROM defect_stage '
+                        'WHERE defect_id=? AND UniqueID<? AND left_at IS NOT NULL ORDER BY UniqueID DESC LIMIT 1',
+                        (defect_id, cur[0])).fetchone()
+    if not prev or prev[0] not in _HANDOVER:
+        return None, []
+    try:
+        gap = abs((datetime.fromisoformat(cur[1]) - datetime.fromisoformat(prev[5])).total_seconds())
+    except (TypeError, ValueError):
+        return None, []
+    if gap > _HANDOVER_GAP:                   # дефект стоял (не решён) и его открыли заново — не передача
+        return None, []
+    who_label, text_label, with_dept = _HANDOVER[prev[0]]
+    who = ', '.join(x for x in (dept_label(prev[1]) if with_dept and prev[1] else '', _person(conn, prev[2])) if x)
+    lines = [f'{who_label}: {_e(who)}'] if who else []
+    text = prev[4] if prev[0] == 'oto_done' else prev[3]
+    if text:
+        lines.append(f'{text_label} <i>{_e(_short(text))}</i>')
+    return prev[0], lines
 
 
 def resolve_recipients(conn, defect_id, dept, brand_txt, seg, station=''):
