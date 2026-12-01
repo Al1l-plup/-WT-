@@ -1,15 +1,17 @@
 /* Выбор зон ответственности: бренд → участок → (сторона) → станции. Один и тот же на
    регистрации, в личном кабинете и у администратора (страница «Пользователи»).
 
-   Отвечаешь за весь участок — одна галочка «EC целиком». Не за весь — раскрываешь участок
-   и отмечаешь станции (EC1-10, EC2-10…). У участков со сторонами есть ещё «BS-L целиком».
-   Выбранное «целиком» покрывает всё внутри: вложенные галочки отмечены и недоступны, на
-   сервер уходит только сам участок или сторона.
+   Отвечаешь за весь бренд — одна галочка «Весь бренд» (зона '*': все участки бренда, в том
+   числе новые; её же WeldTeam ставят себе в боте). За весь участок — «EC целиком». Не за весь —
+   раскрываешь участок и отмечаешь станции (EC1-10, EC2-10…). У участков со сторонами есть ещё
+   «BS-L целиком». Выбранное «целиком» покрывает всё внутри: вложенные галочки отмечены и
+   недоступны, на сервер уходит только сам бренд, участок или сторона.
    Справочник ref = {brands: [{id, name}], tree: {brand_id: [{code, stations: [], sides: [{code, stations}]}]}}. */
 const ZonePicker = (function () {
   'use strict';
 
   const esc = s => (typeof escapeHtml === 'function' ? escapeHtml(s) : String(s == null ? '' : s));
+  const WHOLE = '*';   // «весь бренд» — defect_flow.BRAND_WHOLE
   const list = (map, id) => (map && (map[id] || map[String(id)])) || [];
 
   function chip(brandId, code, label, mine, name, level) {
@@ -57,17 +59,27 @@ const ZonePicker = (function () {
     }
   }
 
+  // «Весь бренд» отмечен — все участки бренда отмечены и недоступны; потом — каждый участок
+  function syncBrand(brand, changed) {
+    const whole = brand.querySelector('input[data-level=brand]');
+    if (whole) lock(whole, brand.querySelectorAll('.zp-area input'), changed);
+    brand.querySelectorAll('.zp-area').forEach(a => sync(a, changed));
+  }
+
   /** Нарисовать выбор. have = {brand_id: [зоны]}; name(brandId) — имя поля для обычной формы. */
   function render(host, ref, have, {name = null} = {}) {
     host.innerHTML = (ref.brands || []).map(b => {
       const areas = list(ref.tree, b.id);
       const mine = new Set(list(have, b.id));
       return `<div class="zp-brand"><div class="zp-title">${esc(b.name)}</div>` +
-        (areas.length ? areas.map(a => areaHtml(b.id, a, mine, name)).join('') : '<span class="zp-empty">нет участков</span>') +
+        (areas.length
+          ? `<div class="zp-list zp-whole">${chip(b.id, WHOLE, 'Весь бренд', mine, name, 'brand')}</div>` +
+            areas.map(a => areaHtml(b.id, a, mine, name)).join('')
+          : '<span class="zp-empty">нет участков</span>') +
         '</div>';
     }).join('');
-    host.querySelectorAll('.zp-area').forEach(a => sync(a));
-    host.onchange = e => { const a = e.target.closest('.zp-area'); if (a) sync(a, e.target); };
+    host.querySelectorAll('.zp-brand').forEach(b => syncBrand(b));
+    host.onchange = e => { const b = e.target.closest('.zp-brand'); if (b) syncBrand(b, e.target); };
   }
 
   /** Выбранное: {brand_id: [зоны]}; то, что покрыто «целиком», не входит. */

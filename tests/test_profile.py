@@ -21,12 +21,12 @@ def test_profile_needs_login(anon_client):
     assert anon_client.get('/profile').status_code == 302
 
 
-@pytest.mark.parametrize('dept', ['ОТК', 'Производство', 'ОТО'])
+@pytest.mark.parametrize('dept', ['ОТК', 'Производство', 'ИТО', 'ОТО', 'WeldTeam'])
 def test_every_department_opens_own_profile(register_client, dept):
     c = register_client(department=dept)
     assert c.get('/profile').status_code == 200
     p = c.get('/api/profile').get_json()
-    assert p['department'] == dept and p['has_zones'] is (dept == 'Производство')
+    assert p['department'] == dept and p['has_zones'] is (dept in ('Производство', 'ИТО', 'ОТО'))
     assert 'password' not in p
 
 

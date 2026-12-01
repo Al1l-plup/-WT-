@@ -23,7 +23,7 @@ from flask import (
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from app import defect_flow as df
-from app.constants import DEPARTMENTS, dept_label
+from app.constants import DEPARTMENTS, ZONE_DEPTS, dept_label
 from app.db import get_db
 from app.errors import api_error
 from app.permissions import can_edit_docs, is_readonly, visible_pages
@@ -134,14 +134,15 @@ def login():
 @bp.route('/register', methods=['GET', 'POST'])
 def register():
     areas = df.brands_with_areas(get_db())   # {brands:[...], areas:{brand_id:[участки]}} — для блока «Зона ответственности»
+    page = {'departments': DEPARTMENTS, 'dept_label': dept_label,
+            'areas_json': json.dumps(areas, ensure_ascii=False),
+            'zone_depts_json': json.dumps(list(ZONE_DEPTS), ensure_ascii=False)}
     if request.method == 'GET':
-        return render_template('register.html', departments=DEPARTMENTS, dept_label=dept_label,
-                               areas_json=json.dumps(areas, ensure_ascii=False))
+        return render_template('register.html', **page)
     data = request.form
 
     def err(msg):
-        return render_template('register.html', departments=DEPARTMENTS, dept_label=dept_label, error=msg, form=data,
-                               areas_json=json.dumps(areas, ensure_ascii=False))
+        return render_template('register.html', error=msg, form=data, **page)
 
     surname = (data.get('surname') or '').strip()
     name = (data.get('name') or '').strip()
@@ -164,7 +165,7 @@ def register():
     db = get_db()
     if db.execute('SELECT 1 FROM worker WHERE login=?', (login_,)).fetchone():
         return err('Такой логин уже занят')
-    # зоны ответственности (бренд + участок) — только у Производства/ИТО
+    # зоны ответственности (бренд + участок или весь бренд) — у отделов из ZONE_DEPTS
     zones = {}
     if dept in ZONE_DEPTS:
         picked = {b['id']: data.getlist(f"area_{b['id']}") for b in areas['brands']}
@@ -224,7 +225,7 @@ def change_password():
 
 # ── Личный кабинет: свои данные, зоны, почта, пароль ─────────────────────────
 # Отдел здесь не меняется: от него зависят права, его меняет администратор.
-ZONE_DEPTS = ('Производство', 'ИТО')     # у этих отделов «Мои входящие» и уведомления идут по зонам
+# Зоны — у отделов из constants.ZONE_DEPTS: по ним «Мои входящие» и уведомления.
 _MAX_TEXT = 100
 
 
@@ -258,7 +259,7 @@ def profile_get():
 
 @bp.route('/api/profile', methods=['PUT'])
 def profile_update():
-    """Свои ФИО, должность и (Производство/ИТО) зоны ответственности. Текст хранится как введён."""
+    """Свои ФИО, должность и (отделы из ZONE_DEPTS) зоны ответственности. Текст хранится как введён."""
     data = request.get_json(silent=True) or {}
     surname, name = (data.get('surname') or '').strip(), (data.get('name') or '').strip()
     father, position = (data.get('father_name') or '').strip(), (data.get('position') or '').strip()

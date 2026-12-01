@@ -7,7 +7,7 @@
   <meta name="description" content="WeldTeam MES — управление учётными записями">
   <title>Пользователи · WeldTeam MES</title>
   <script src="/static/theme.js"></script>
-  <script src="/static/zones.js?v=2"></script>
+  <script src="/static/zones.js?v=3"></script>
   <link rel="stylesheet" href="/static/style.css">
   <style>
     .role-badge{font-size:11px;padding:1px 7px;border-radius:5px;border:1px solid var(--border)}
@@ -116,7 +116,6 @@
   <div class="tempbox">
     <h3 style="margin:0 0 4px">Зоны ответственности</h3>
     <p style="color:var(--muted);font-size:13px;margin:0 0 4px" id="areaWho"></p>
-    <div id="areaWhole"></div>
     <div id="areaBody"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">
       <button class="btn btn-ghost" id="areaCancel" type="button">Отмена</button>
@@ -144,6 +143,7 @@
 <script>
 const $ = s => document.querySelector(s);
 let DEPTS = [];
+let ZONE_DEPTS = [];   // отделы с зонами ответственности — app/constants.py (из /api/admin/users)
 let AREAS_REF = {brands:[], areas:{}};
 let USERS_BY_ID = {};
 let ROLES = {};
@@ -161,6 +161,7 @@ async function load(){
   if (r.status === 403){ location.href = '/'; return; }
   const d = await r.json();
   DEPTS = d.departments;
+  ZONE_DEPTS = d.zone_depts || [];
   AREAS_REF = d.areas_ref || {brands:[], areas:{}};
   ROLES = d.area_roles || {};
   TG_ON = !!d.tg_available;
@@ -257,11 +258,12 @@ function bindRows(tbody){
   });
 }
 
-// Зоны + роль на участке + Telegram. Зоны и роль — у Производства и ИТО (и у всех, где роль уже
-// стоит, чтобы её можно было снять); staff — сотрудники без входа на сайт: им всё это всегда.
+// Зоны + роль на участке + Telegram. Зоны и роль — у отделов с зонами (ZONE_DEPTS: Производство,
+// ИТО, ОТО) и у всех, где роль уже стоит, чтобы её можно было снять; staff — сотрудники без входа
+// на сайт: им всё это всегда.
 function zonesCell(u, staff){
   // WeldTeam сами выбирают бренды в боте — их зоны тоже показываем, если они есть
-  const zoned = staff || u.department === 'Производство' || u.department === 'ИТО' || u.area_role
+  const zoned = staff || ZONE_DEPTS.includes(u.department) || u.area_role
     || Object.keys(u.areas || {}).length;
   if (!zoned) return '<span style="opacity:.5">—</span>';
   const am = u.areas || {};
@@ -289,13 +291,9 @@ let areaEditId = null;
 function openAreas(u){
   areaEditId = u.UniqueID;
   $('#areaWho').textContent = [u.surname, u.name].filter(Boolean).join(' ') + ' · ' + deptLabel(u.department);
-  // «весь бренд» (*) ставит себе специалист WeldTeam в боте («🏷 Мои бренды»): показываем галочкой,
-  // чтобы сохранение зон её не стёрло; снять — снять галочку
-  const am = u.areas || {};
-  $('#areaWhole').innerHTML = (AREAS_REF.brands || []).filter(b => (am[b.id] || am[String(b.id)] || []).includes('*'))
-    .map(b => `<label style="display:flex;align-items:center;gap:8px;margin:6px 0;font-size:13px;min-height:44px"><input type="checkbox" class="keep-whole" style="width:18px;height:18px" data-bid="${b.id}" checked>
-               ${escapeHtml(b.name)} — весь бренд (выбрано в Telegram)</label>`).join('');
-  ZonePicker.render($('#areaBody'), AREAS_REF, am);
+  // «Весь бренд» (*) — галочка у каждого бренда в ZonePicker: её ставит администратор или сам
+  // сотрудник, а WeldTeam — ещё и в боте («🏷 Мои бренды»); сохранение зон её не стирает
+  ZonePicker.render($('#areaBody'), AREAS_REF, u.areas || {});
   $('#areaDlg').showModal();
 }
 
@@ -383,8 +381,7 @@ $('#sFilter').addEventListener('input', renderStaff);
 
 $('#areaCancel').onclick = () => $('#areaDlg').close();
 $('#areaSave').onclick = async () => {
-  const map = ZonePicker.read($('#areaBody'));
-  document.querySelectorAll('#areaWhole .keep-whole:checked').forEach(c => { map[c.dataset.bid] = ['*']; });
+  const map = ZonePicker.read($('#areaBody'));   // «Весь бренд» → {бренд: ['*']}
   const r = await fetch(`/api/admin/users/${areaEditId}/areas`, {method:'PUT', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({areas: map})});
   const d = await r.json();

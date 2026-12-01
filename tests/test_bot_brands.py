@@ -125,9 +125,12 @@ def test_weldteam_brand_filters_pings_and_actual(register_client, app):
 
 
 def test_users_page_shows_and_keeps_brand_whole(register_client, app):
-    """Администратор видит «весь бренд» из бота, и сохранение зон его не стирает."""
+    """Администратор видит «весь бренд» из бота, и сохранение зон его не стирает: «Весь бренд» —
+    галочка у бренда в общем выборе зон (zones.js), отмеченная, если зона '*' уже стоит."""
     src = USERS_HTML.read_text(encoding='utf-8')
-    assert "s === '*' ? 'весь бренд'" in src and 'keep-whole' in src and "map[c.dataset.bid] = ['*']" in src
+    zones = (USERS_HTML.parent.parent / 'static' / 'zones.js').read_text(encoding='utf-8')
+    assert "s === '*' ? 'весь бренд'" in src and 'ZonePicker.read(' in src
+    assert "const WHOLE = '*'" in zones and "chip(b.id, WHOLE, 'Весь бренд', mine, name, 'brand')" in zones
     admin = register_client(department='WeldTeam', login=ADMIN_EMAIL)
     register_client(department='WeldTeam', login='u_wt@weldteam.kz')
     uid = next(u['UniqueID'] for u in admin.get('/api/admin/users').get_json()['users'] if u['login'] == 'u_wt@weldteam.kz')

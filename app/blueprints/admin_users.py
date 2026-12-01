@@ -13,7 +13,7 @@ from werkzeug.security import generate_password_hash
 
 from app import defect_flow as df
 from app import studs as st
-from app.constants import DEPARTMENTS
+from app.constants import DEPARTMENTS, ZONE_DEPTS
 from app.db import get_db
 from app.errors import api_error
 from app.notifications import AREA_ROLES
@@ -70,7 +70,7 @@ def list_users():
         d = dict(r)
         d['areas'] = df.worker_areas_map(db, d['UniqueID'])
         staff.append(d)
-    return jsonify({'departments': DEPARTMENTS, 'users': users, 'staff': staff,
+    return jsonify({'departments': DEPARTMENTS, 'zone_depts': list(ZONE_DEPTS), 'users': users, 'staff': staff,
                     'area_roles': AREA_ROLES, 'areas_ref': df.brands_with_areas(db),
                     'stud_lines': st.SOURCES,          # участок шпилек: источник записей оператора
                     'tg_available': bool(current_app.config.get('TG_BOT_TOKEN')

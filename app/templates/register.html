@@ -7,7 +7,7 @@
   <meta name="description" content="WeldTeam MES — система управления точечной сваркой цеха BS">
   <title>Регистрация · WeldTeam MES</title>
   <script src="/static/theme.js"></script>
-  <script src="/static/zones.js?v=2"></script>
+  <script src="/static/zones.js?v=3"></script>
   <link rel="stylesheet" href="/static/style.css">
   <style>
     .authbox{max-width:420px;margin:6vh auto;border:1px solid var(--border);border-radius:14px;padding:26px;background:var(--card)}
@@ -57,7 +57,7 @@
       <label>Зона ответственности (участки по брендам)</label>
       <div id="areaBrands"></div>
       <p class="sub" style="margin:6px 0 0;opacity:.6">Отметьте участки, за которые отвечаете на каждом бренде — по ним вам будут адресоваться дефекты.
-        «Целиком» — обе стороны участка. Изменить можно потом в личном кабинете.</p>
+        «Весь бренд» — все участки бренда, «целиком» — обе стороны участка. Изменить можно потом в личном кабинете.</p>
     </div>
     <div class="fld"><label>Логин — ваша почта, любая (Gmail, Mail.ru…) * <span title="На эту почту будут приходить уведомления об изменениях (рассылка)." style="cursor:help;opacity:.7">❓</span></label>
       <input name="login" type="text" inputmode="email" autocapitalize="none" spellcheck="false" required placeholder="name@mail.ru" autocomplete="username" value="{{ (form or {}).get('login','') }}"></div>
@@ -72,12 +72,13 @@
 <script>
 (function(){
   const AREAS = {{ areas_json | safe }} || {brands:[], areas:{}};
+  const ZONE_DEPTS = {{ zone_depts_json | safe }};   // отделы с зонами — app/constants.py
   const dept = document.querySelector('select[name=department]');
   const block = document.getElementById('areaBlock');
   const host = document.getElementById('areaBrands');
   function render(){
     const d = dept.value;
-    if (d !== 'Производство' && d !== 'ИТО'){ block.style.display='none'; host.innerHTML=''; return; }
+    if (!ZONE_DEPTS.includes(d)){ block.style.display='none'; host.innerHTML=''; return; }
     if (block.style.display !== 'none' && host.innerHTML) return;   // выбор уже на экране — не сбрасываем
     block.style.display='';
     ZonePicker.render(host, AREAS, {}, {name: id => `area_${id}`});
