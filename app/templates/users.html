@@ -10,7 +10,7 @@
   <script src="/static/zones.js?v=3"></script>
   <link rel="stylesheet" href="/static/style.css">
   <style>
-    .role-badge{font-size:11px;padding:1px 7px;border-radius:5px;border:1px solid var(--border)}
+    .role-badge{font-size:11px;padding:1px 7px;border-radius:5px;border:1px solid var(--border);white-space:nowrap}
     .role-admin{background:color-mix(in srgb,var(--accent) 22%,transparent);border-color:var(--accent)}
     .u-inactive td{opacity:.5}
     .rowbtn{cursor:pointer;padding:6px 11px;border:1px solid var(--border);border-radius:6px;background:var(--card);font-size:13px;color:inherit}
@@ -28,6 +28,16 @@
     .tgcell{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
     .addrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0 12px}
     .addrow .fld-in{min-width:0;flex:1 1 130px}
+    /* Таблицы: общий стиль даёт select ширину 100% ячейки — в авто-таблице он сжимался до «Wel»,
+       а кнопки действий в одну строку забирали треть ширины. Список — по своему тексту, кнопки — столбиком. */
+    .u-dept,.u-line,.u-role{width:auto;min-width:150px;max-width:100%}
+    .acts{display:flex;flex-direction:column;align-items:stretch;gap:6px}
+    @media (min-width:641px){
+      .ucol-name{min-width:160px}
+      .ucol-login{min-width:150px;overflow-wrap:anywhere}
+      .ucol-zones{min-width:220px}
+      .ucol-acts{min-width:160px}
+    }
     @media (max-width:640px){
       .rowbtn,.u-dept,.u-role,.fld-in{min-height:44px}
       .u-dept,.u-role,.fld-in{font-size:16px}   /* поля от 16px — iOS не увеличивает страницу */
@@ -71,7 +81,7 @@
     <table class="tbl tbl-mobile" id="utbl">
       <thead><tr>
         <th>Сотрудник</th><th>Логин (почта)</th><th>Отдел</th><th>Зоны и роль на участке</th><th>Роль</th>
-        <th>Статус</th><th style="text-align:right">Действия</th>
+        <th>Статус</th><th>Действия</th>
       </tr></thead>
       <tbody id="ubody"><tr><td colspan="7">Загрузка…</td></tr></tbody>
     </table>
@@ -92,7 +102,7 @@
     <input class="fld-in" id="sFilter" placeholder="Поиск по фамилии" aria-label="Поиск по фамилии" style="width:100%;margin-bottom:8px">
     <table class="tbl tbl-mobile" id="stbl">
       <thead><tr>
-        <th>Сотрудник</th><th>Отдел</th><th>Зоны и роль на участке</th><th>Статус</th><th style="text-align:right">Действия</th>
+        <th>Сотрудник</th><th>Отдел</th><th>Зоны и роль на участке</th><th>Статус</th><th>Действия</th>
       </tr></thead>
       <tbody id="sbody"><tr><td colspan="5">Загрузка…</td></tr></tbody>
     </table>
@@ -182,18 +192,18 @@ async function load(){
       ? (u.must_change_password ? '<span class="badge bw">ждёт смены пароля</span>' : '<span class="badge bs">активен</span>')
       : '<span class="badge bm">отключён</span>';
     return `<tr class="${u.is_active ? '' : 'u-inactive'}" data-id="${u.UniqueID}" data-admin="${u.role==='admin'?1:0}">
-      <td data-label="Сотрудник">${escapeHtml(fio || '—')}${u.position ? '<br><span style="opacity:.6;font-size:12px">'+escapeHtml(u.position)+'</span>' : ''}</td>
-      <td data-label="Логин">${escapeHtml(u.login || '—')}</td>
-      <td data-label="Отдел"><select class="u-dept" ${u.role==='admin'?'title="Админ определяется по почте"':''}>${deptOptions(u.department)}</select>
+      <td data-label="Сотрудник" class="ucol-name">${escapeHtml(fio || '—')}${u.position ? '<br><span style="opacity:.6;font-size:12px">'+escapeHtml(u.position)+'</span>' : ''}</td>
+      <td data-label="Логин" class="ucol-login">${escapeHtml(u.login || '—')}</td>
+      <td data-label="Отдел"><select class="u-dept" aria-label="Отдел" ${u.role==='admin'?'title="Админ определяется по почте"':''}>${deptOptions(u.department)}</select>
         <select class="u-line" aria-label="Участок шпилек — источник записей" title="Участок шпилек — источник записей оператора в «Журнале» шпилек">${lineOptions(u.stud_line)}</select></td>
-      <td data-label="Зоны">${zonesCell(u)}</td>
+      <td data-label="Зоны" class="ucol-zones">${zonesCell(u)}</td>
       <td data-label="Роль">${role}</td>
       <td data-label="Статус">${status}</td>
-      <td data-label="Действия" style="text-align:right;white-space:nowrap">
+      <td data-label="Действия" class="ucol-acts"><div class="acts">
         ${roleBtn}
         <button class="rowbtn act-reset">Сбросить пароль</button>
         <button class="rowbtn act-toggle">${u.is_active ? 'Отключить' : 'Включить'}</button>
-      </td>
+      </div></td>
     </tr>`;
   }).join('') || '<tr><td colspan="7">Нет учётных записей</td></tr>';
   $('#sDept').innerHTML = deptOptions('Производство');
@@ -224,13 +234,13 @@ function renderStaff(){
     const fio = [u.surname, u.name, u.father_name].filter(Boolean).join(' ');
     const status = u.is_active ? '<span class="badge bs">активен</span>' : '<span class="badge bm">отключён</span>';
     return `<tr class="${u.is_active ? '' : 'u-inactive'}" data-id="${u.UniqueID}">
-      <td data-label="Сотрудник">${escapeHtml(fio || '—')}${u.position ? '<br><span style="opacity:.6;font-size:12px">'+escapeHtml(u.position)+'</span>' : ''}</td>
-      <td data-label="Отдел"><select class="u-dept">${deptOptions(u.department)}</select></td>
-      <td data-label="Зоны">${zonesCell(u, true)}</td>
+      <td data-label="Сотрудник" class="ucol-name">${escapeHtml(fio || '—')}${u.position ? '<br><span style="opacity:.6;font-size:12px">'+escapeHtml(u.position)+'</span>' : ''}</td>
+      <td data-label="Отдел"><select class="u-dept" aria-label="Отдел">${deptOptions(u.department)}</select></td>
+      <td data-label="Зоны" class="ucol-zones">${zonesCell(u, true)}</td>
       <td data-label="Статус">${status}</td>
-      <td data-label="Действия" style="text-align:right;white-space:nowrap">
+      <td data-label="Действия" class="ucol-acts"><div class="acts">
         <button class="rowbtn act-toggle">${u.is_active ? 'Отключить' : 'Включить'}</button>
-      </td>
+      </div></td>
     </tr>`;
   }).join('') || `<tr><td colspan="5">${q ? 'Никого не нашли' : 'Нет сотрудников без входа на сайт'}</td></tr>`;
   bindRows($('#sbody'));
