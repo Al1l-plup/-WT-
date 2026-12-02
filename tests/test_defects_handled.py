@@ -122,6 +122,54 @@ def test_closed_handled_outside_top50_comes_in_handled_extra(register_client, ap
     assert target not in {r['UniqueID'] for r in b['handled_extra']}
 
 
+def test_admin_sees_any_users_handled_on_request(register_client, app):
+    """Админ по запросу (?handled_by=<id>) видит «Отработанные» любого сотрудника; остальным —
+    только свои: чужой id → 403, а список сотрудников для выбора им не приходит."""
+    otk = register_client(department='ОТК')
+    prod = register_client(department='Производство', login='h5_prod@x.kz', surname='Сагинтаев', name='Ерлан')
+    admin = register_client(department='WeldTeam', login=app.config['ADMIN_EMAIL'])
+    did = _reg(otk, 92030)['defect_id']
+    assert _act(prod, did, 'pass', note='не наше')['status'] == 'success'
+    prod_id = prod.get('/api/me').get_json()['uid']
+
+    b = _board(admin)
+    assert _whats(b, did) == [] and b['handled_by'] == admin.get('/api/me').get_json()['uid']   # без запроса — свои
+    people = {p['UniqueID']: p for p in b['handled_people']}
+    assert people[prod_id]['name'] == 'Сагинтаев Ерлан' and people[prod_id]['dept'] == 'Производство'
+
+    b = _board(admin, f'?handled_by={prod_id}')
+    assert b['handled_by'] == prod_id and _whats(b, did) == ['passed']
+    assert _whats(_board(admin, f"?handled_by={otk.get('/api/me').get_json()['uid']}"), did) == ['registered']
+
+    assert admin.get('/api/defects/all?handled_by=999999').status_code == 400
+    assert admin.get('/api/defects/all?handled_by=abc').status_code == 400
+    r = otk.get(f'/api/defects/all?handled_by={prod_id}')
+    assert r.status_code == 403 and 'админ' in r.get_json()['message']
+    assert 'handled_people' not in _board(otk) and 'handled_people' not in _board(register_client(department='WeldTeam', login='h5_wt@x.kz'))
+
+
+def test_admin_request_brings_others_closed_in_handled_extra(register_client, app):
+    """Закрытые вне 50 последних досылаются по действиям выбранного сотрудника, а не админа."""
+    ctrl = register_client(department='ОТК', login='h6_otk@x.kz')
+    admin = register_client(department='WeldTeam', login=app.config['ADMIN_EMAIL'])
+    ctrl_id = ctrl.get('/api/me').get_json()['uid']
+    now = datetime.datetime.now().isoformat(timespec='seconds')
+    db = sqlite3.connect(app.config['DB_PATH'])
+    ins = "INSERT INTO defects (problem_code, root_cause, solution, df_date, status) VALUES ('CR','','',?,'closed')"
+    occ = 'INSERT INTO defect_occurrence (defect_id, occ_date, registered_by) VALUES (?,?,NULL)'
+    for _ in range(55):
+        db.execute(occ, (db.execute(ins, ('2020-01-01',)).lastrowid, '2020-01-01'))
+    target = db.execute(ins, ('2000-01-01',)).lastrowid
+    db.execute(occ, (target, '2000-01-01'))
+    db.execute("""INSERT INTO defect_stage (defect_id, dept, entered_at, left_at, outcome, actor_id)
+                  VALUES (?, 'ОТК', '2000-01-02T08:00:00', ?, 'otk_approved', ?)""", (target, now, ctrl_id))
+    db.commit()
+    db.close()
+    assert target not in {r['UniqueID'] for r in _board(admin)['handled_extra']}
+    b = _board(admin, f'?handled_by={ctrl_id}')
+    assert target in {r['UniqueID'] for r in b['handled_extra']} and _whats(b, target) == ['otk_approved']
+
+
 def test_actor_index_comes_from_migration(app):
     db = sqlite3.connect(app.config['DB_PATH'])
     try:

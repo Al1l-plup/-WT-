@@ -88,6 +88,9 @@
     /* подсказка про ограничение по зонам ответственности на вкладке «Мои входящие» */
     .zone-note{font-size:12px;color:var(--muted);background:color-mix(in srgb,var(--accent) 8%,transparent);border:1px solid var(--border);border-radius:6px;padding:6px 10px;margin:.25rem 0 .5rem;line-height:1.35}
     .zone-note b{color:var(--text)}
+    /* «Отработанные мной» у админа: чьи действия показать */
+    .hby{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:.25rem 0 .5rem;font-size:13px}
+    .hby select{width:auto;min-width:220px;max-width:100%}
     /* комментарий контролёра при регистрации и выявления в карточке */
     .reg-comment{margin:.5rem 0 0}
     .reg-comment textarea{width:100%;min-height:52px;resize:vertical}
@@ -215,6 +218,9 @@
       .dfm input{min-height:44px;max-width:none;font-size:16px}
       .dfm .btn{flex:none;padding:0 10px;font-size:13px}
       .zone-note{margin:.75rem}                           /* под списком: над ним отнимала бы строки */
+      .hby{margin:.5rem;flex-wrap:nowrap}
+      .hby label{flex:none}
+      .hby select{flex:1;min-width:0;min-height:44px;font-size:16px}
 
       /* строки как в таблице компьютера: те же данные, колонки выровнены.
          Раскладка fixed: длинное значение обрезается, а не расширяет страницу (иначе телефон уменьшает всё) */
@@ -421,7 +427,7 @@
       <button class="dtab" data-tab="unresolved"><span class="lng">⚠ Не выявленные</span><span class="sht">Не выявл.</span> <span class="cnt" id="c-unres">0</span></button>
       <button class="dtab" data-tab="closed"><span class="lng">✓ Закрытые</span><span class="sht">Закрытые</span> <span class="cnt" id="c-closed">0</span></button>
       <button class="dtab" data-tab="controller"><span class="lng">👤 Контролёр</span><span class="sht">Контролёр</span> <span class="cnt" id="c-ctrl">0</span></button>
-      <button class="dtab" data-tab="handled" title="Дефекты, с которыми вы что-то сделали: зарегистрировали, передали, вернули, отправили в ОТО, закрыли, согласовали"><span class="lng">🛠 Отработанные мной</span><span class="sht">Отработанные</span> <span class="cnt" id="c-handled">0</span></button>
+      <button class="dtab" data-tab="handled" title="Дефекты, с которыми вы что-то сделали: зарегистрировали, передали, вернули, отправили в ОТО, закрыли, согласовали"><span class="lng" id="handledLng">🛠 Отработанные мной</span><span class="sht">Отработанные</span> <span class="cnt" id="c-handled">0</span></button>
     </div>
 
     <style>
@@ -478,6 +484,8 @@
 const $ = id => document.getElementById(id);
 let ME = {}, BOARD = {open:[], unresolved:[], closed:[]}, TAB = 'mine', openId = null;
 let lastId = null;   // телефон: последний открытый дефект — строка подсвечена, когда вернулись к списку
+let HBY = null;      // «Отработанные мной»: чьи действия — null мои; админ выбирает любого сотрудника (id строкой)
+let boardSeq = 0;    // номер запроса доски: ответ на устаревший запрос (быстро сменили даты/сотрудника) не рисуем
 const DEPTS = ['Производство', 'WeldTeam', 'ИТО', 'ОТО', 'ОТК'];   // ОТК — чтобы можно было вернуть на исправление данных
 const STAGE_LABEL = {closed:'закрыл (на согласование УЗК)', passed:'передал дальше', returned:'вернул на доработку',
                      to_oto:'передал в ОТО', oto_done:'контрмера ОТО', reopened:'переоткрыл',
@@ -788,6 +796,24 @@ function handledTodayCount(b){
 }
 // все дефекты доски + закрытые, отработанные мной, которых нет в списке закрытых (handled_extra)
 function handledPool(b){ return b.open.concat(b.unresolved, b.closed, b.handled_extra || []); }
+// админ: «Чьи действия» — любой сотрудник (сервер присылает handled_people только админу)
+function hbyName(){
+  const p = (BOARD.handled_people || []).find(x => String(x.UniqueID) === HBY);
+  return p ? (p.name || '#' + p.UniqueID) : '#' + HBY;
+}
+function whoBar(){
+  const people = TAB === 'handled' && ME.is_admin && BOARD.handled_people;
+  if (!people) return '';
+  const groups = new Map();   // действующие — по отделам (порядок с сервера), неактивные — в конце
+  people.filter(p => p.UniqueID !== ME.uid).forEach(p => {
+    const g = p.is_active ? (deptLabel(p.dept) || 'Без отдела') : 'Неактивные';
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(p);
+  });
+  const opt = p => `<option value="${p.UniqueID}"${String(p.UniqueID) === HBY ? ' selected' : ''}>${esc(p.name || '#' + p.UniqueID)}</option>`;
+  return `<div class="hby"><label for="hbySel">👤 Чьи действия</label><select id="hbySel"><option value="">Мои</option>` +
+    [...groups].map(([g, ps]) => `<optgroup label="${esc(g)}">${ps.map(opt).join('')}</optgroup>`).join('') + '</select></div>';
+}
 
 function priv(){ return !!(ME.is_admin || ME.privileged || ME.dept === 'WeldTeam'); }
 
@@ -795,7 +821,14 @@ function loadBoard(){
   const qs = new URLSearchParams();
   const f = $('fFrom') && $('fFrom').value, t = $('fTo') && $('fTo').value;
   if (f && t){ qs.set('date_from', f); qs.set('date_to', t); }   // для «Закрытых» диапазон берём с сервера (иначе только топ-50)
-  fetch('/api/defects/all' + (qs.toString() ? '?' + qs.toString() : '')).then(r=>r.json()).then(d=>{
+  if (HBY && ME.is_admin) qs.set('handled_by', HBY);             // «Отработанные»: действия выбранного сотрудника
+  const seq = ++boardSeq;
+  fetch('/api/defects/all' + (qs.toString() ? '?' + qs.toString() : '')).then(r => r.json().then(d => ({ok: r.ok, d}))).then(({ok, d}) => {
+    if (seq !== boardSeq) return;
+    if (!ok && HBY){   // сотрудника удалили или права сменились — показываем свои
+      HBY = null; toast(d.message || 'Не удалось показать действия сотрудника'); loadBoard(); return;
+    }
+    if (!ok) throw new Error(d.message);
     BOARD = d;
     $('c-mine').textContent = d.open.filter(x => x.mine).length;
     $('c-all').textContent = d.open.length;
@@ -803,9 +836,12 @@ function loadBoard(){
     $('c-unres').textContent = d.unresolved.length;
     $('c-closed').textContent = d.closed.length;
     $('c-ctrl').textContent = mineTodayCount(d);   // мои выявления за сегодня — на любом этапе
-    $('c-handled').textContent = handledTodayCount(d);   // дефекты, с которыми я что-то сделал сегодня
+    $('c-handled').textContent = handledTodayCount(d);   // дефекты, с которыми я (или выбранный админом) что-то сделал сегодня
+    // админ смотрит чужие действия — видно на самой вкладке, с любой другой вкладки тоже
+    $('handledLng').textContent = HBY ? '🛠 Отработанные: ' + hbyName() : '🛠 Отработанные мной';
     renderList();
   }).catch(() => {
+    if (seq !== boardSeq) return;
     $('defectList').innerHTML = `<div class="alert alert-danger" style="margin:.75rem">Нет связи с сервером — список не обновился.
       <button class="btn btn-ghost btn-sm" onclick="loadBoard()">↻ Повторить</button></div>`;
   });
@@ -982,11 +1018,12 @@ function renderList(){
     acts.forEach(a => { cnt[a.what] = (cnt[a.what] || 0) + 1; });
     const parts = Object.keys(ACT_LABEL).filter(k => cnt[k]).map(k => `${ACT_LABEL[k]} — ${cnt[k]}`)
       .concat(Object.keys(cnt).filter(k => !ACT_LABEL[k]).map(k => `${esc(k)} — ${cnt[k]}`));
-    zoneNote = `<div class="zone-note">🛠 Вы отработали за <b>${periodText()}</b>: дефектов — <b>${rows.length}</b>${parts.length ? ' (' + parts.join(' · ') + ')' : ''}. На любом этапе, и закрытые. Другой день — «С даты / По дату».</div>`;
+    const who = HBY ? `<b>${esc(hbyName())}</b> отработал(а)` : 'Вы отработали';
+    zoneNote = `<div class="zone-note">🛠 ${who} за <b>${periodText()}</b>: дефектов — <b>${rows.length}</b>${parts.length ? ' (' + parts.join(' · ') + ')' : ''}. На любом этапе, и закрытые. Другой день — «С даты / По дату».</div>`;
   }
   // телефон: подсказка под списком — экран отдан строкам, а при коротком или пустом списке она сразу на виду
   const compact = isCompact();
-  host.innerHTML = (compact ? '' : zoneNote) + mbar + `<div class="tbl-wrap"><table class="tbl dtable t-${TAB}">
+  host.innerHTML = whoBar() + (compact ? '' : zoneNote) + mbar +`<div class="tbl-wrap"><table class="tbl dtable t-${TAB}">
     <thead><tr>${head}</tr><tr class="dftr">${fbtns}</tr></thead>
     <tbody id="dtbody"></tbody></table></div>` + (compact ? zoneNote : '');
   host.querySelectorAll('th.sortable').forEach(th => th.addEventListener('click', () => cycleSort(th.dataset.col)));
@@ -996,6 +1033,8 @@ function renderList(){
     const b = $('fOpen'); if (b) b.focus({preventScroll: true});   // панель перерисовывается: прежней кнопки уже нет
   }}));
   $('fRefresh').addEventListener('click', loadBoard);
+  const hs = $('hbySel');
+  if (hs) hs.addEventListener('change', () => { HBY = hs.value || null; openId = null; loadBoard(); });
   renderFilterPanel();
   updateFilterSummary();
   renderRows();
@@ -1079,7 +1118,7 @@ function openColFilter(ck, btn){
 var uiRestored = false;     // до восстановления не сохраняем: ранняя перерисовка затёрла бы сохранённый вид (var — без «мёртвой зоны» let)
 function saveDefUi(){
   if (!uiRestored) return;
-  PageState.save('defects', {tab: TAB, from: $('fFrom').value, to: $('fTo').value, gq: GQ, sort: SORT,
+  PageState.save('defects', {tab: TAB, from: $('fFrom').value, to: $('fTo').value, gq: GQ, sort: SORT, hby: HBY,
                              filt: Object.fromEntries(Object.entries(FILT).map(([k, s]) => [k, [...s]]))});
 }
 function restoreDefUi(){
@@ -1098,6 +1137,7 @@ function restoreDefUi(){
   }
   if (s.sort && (s.sort.col === null || COLS.some(c => c.k === s.sort.col))) SORT = {col: s.sort.col, dir: s.sort.dir === -1 ? -1 : 1};
   GQ = typeof s.gq === 'string' ? s.gq : '';
+  HBY = (ME.is_admin && typeof s.hby === 'string' && /^\d+$/.test(s.hby)) ? s.hby : null;   // чужие действия — только админу
 }
 function renderRows(){
   const tb = $('dtbody'); if (!tb) return;
@@ -1106,7 +1146,8 @@ function renderRows(){
   const rows = currentRows(), shown = cols();
   if (!rows.length){
     const filtered = shown.some(c => FILT[c.k]) || GQ.trim() || $('fFrom').value || $('fTo').value;
-    const empty = TAB === 'handled' ? `За ${periodText()} вы ещё ничего не отработали` : 'Здесь пока нет дефектов';
+    const empty = TAB !== 'handled' ? 'Здесь пока нет дефектов'
+      : HBY ? `За ${periodText()} ${esc(hbyName())} ничего не отработал(а)` : `За ${periodText()} вы ещё ничего не отработали`;
     tb.innerHTML = `<tr class="empty-row"><td data-label="" colspan="${shown.length + 1}" style="text-align:center;color:var(--muted);padding:1.25rem;white-space:normal">${filtered ? 'Ничего не найдено — измените фильтры или поиск' : empty}</td></tr>`;
     return;
   }

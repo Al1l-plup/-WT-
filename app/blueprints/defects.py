@@ -432,6 +432,27 @@ def _my_acts(db, uid):
     return out
 
 
+def _handled_uid(db, myuid):
+    """Чьи действия во вкладке «Отработанные мной»: свои; админ по запросу (?handled_by=<id>) —
+    любого сотрудника. (uid, None) или (None, (сообщение, код))."""
+    raw = (request.args.get('handled_by') or '').strip()
+    if not raw:
+        return myuid, None
+    if not session.get('is_admin'):
+        return None, ('Чужие действия может смотреть только админ', 403)
+    if not raw.isdigit() or not db.execute('SELECT 1 FROM worker WHERE UniqueID=?', (int(raw),)).fetchone():
+        return None, ('Нет такого сотрудника', 400)
+    return int(raw), None
+
+
+def _handled_people(db):
+    """Сотрудники для выбора «Чьи действия» (админ): действующие — по отделам, затем неактивные."""
+    return [dict(r) for r in db.execute("""
+        SELECT UniqueID, TRIM(COALESCE(surname,'') || ' ' || COALESCE(name,'')) AS name,
+               COALESCE(department,'') AS dept, COALESCE(is_active,1) AS is_active
+        FROM worker ORDER BY COALESCE(is_active,1) DESC, department, surname, name""")]
+
+
 def _period(df_from, df_to, today):
     """Период вкладок-отчётов («Контролёр», «Отработанные мной»): как на странице — без дат
     сегодня, одна граница — открытый с другой стороны."""
@@ -443,6 +464,9 @@ def _period(df_from, df_to, today):
 @bp.route('/api/defects/all')
 def defects_all():
     db = get_db()
+    acts_uid, err = _handled_uid(db, session.get('uid'))
+    if err:
+        return jsonify({'status': 'error', 'message': err[0]}), err[1]
     base = """
         SELECT d.UniqueID, d.df_date, d.problem_code,
                COALESCE(d.status,'registered')             as status,
@@ -534,10 +558,10 @@ def defects_all():
     myuid = session.get('uid')
     privileged = bool(session.get('is_admin') or mydept == 'WeldTeam')
 
-    # «Отработанные мной»: что я сделал с дефектами. Закрытые, отработанные мной за период, но
-    # не попавшие в список закрытых (там 50 последних и выявленные за период), — досылаем
-    # отдельно (handled_extra), чтобы не менять вкладку «Закрытые».
-    acts = _my_acts(db, myuid) if myuid else {}
+    # «Отработанные мной»: что я (админ — выбранный сотрудник) сделал с дефектами. Закрытые,
+    # отработанные за период, но не попавшие в список закрытых (там 50 последних и выявленные
+    # за период), — досылаем отдельно (handled_extra), чтобы не менять вкладку «Закрытые».
+    acts = _my_acts(db, acts_uid) if acts_uid else {}
     h_from, h_to = _period(df_from, df_to, date.today().isoformat())
     shown = {r['UniqueID'] for r in (*open_rows, *unresolved_rows, *closed_rows)}
     extra_ids = [did for did, lst in acts.items()
@@ -573,7 +597,7 @@ def defects_all():
         # последнее: по дате, а в один день — более позднее по порядку записи (max берёт первое из равных)
         last = max(enumerate(d['occ']), key=lambda t: (t[1]['date'] or '', t[0]))[1]
         d['last_by'], d['last_by_name'] = last['by'], last['name']
-        d['acts'] = acts.get(d['UniqueID'], [])          # что с ним сделал я — «Отработанные мной»
+        d['acts'] = acts.get(d['UniqueID'], [])          # что с ним сделал я (или выбранный админом) — «Отработанные мной»
         return d
 
     # полные справочники для фильтров (чтобы участок/бренд были доступны всегда,
@@ -581,10 +605,13 @@ def defects_all():
     all_segments = sorted({s for segs in df.segments_by_brand(db).values() for s in segs})
     all_brands = [r[0] for r in db.execute('SELECT brand FROM brand ORDER BY UniqueID')]
     my_zones_list = sorted({f"{brand_name.get(bid, '?')}·{seg}" for (bid, seg) in my_zones})
+    extra = {'handled_people': _handled_people(db)} if session.get('is_admin') else {}
     return jsonify({'open': [row(r) for r in open_rows],
                     'unresolved': [row(r) for r in unresolved_rows],
                     'closed': [row(r) for r in closed_rows],
                     'handled_extra': [row(r) for r in extra_rows],
+                    'handled_by': acts_uid,                  # чьи действия в acts
+                    **extra,
                     'my_dept': mydept,
                     'privileged': privileged,
                     'zoned': has_zones and not privileged,   # «Мои входящие» ограничены зонами
