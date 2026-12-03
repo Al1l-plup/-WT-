@@ -74,6 +74,22 @@ def parse_card_qr(text) -> dict:
     return {'vin': vin_from_qr(raw), 'model_token': token if _MODEL_TOKEN_RE.fullmatch(token) else None}
 
 
+def _alnum(s) -> str:
+    return re.sub(r'[^A-Z0-9]', '', str(s or '').upper())
+
+
+def scheme_by_model_name(token, schemes) -> str | None:
+    """Модель из QR, которой нет в stud_model_token → схема, если модель — это название схемы на
+    сайте: HAVAL_JOLION → «Haval Jolion», TANK_300 и GWM_TANK_300 → «Tank 300». Сравнение без
+    пробелов, «_» и регистра; марка спереди допускается. schemes — пары (код, название).
+    Ни одной или две схемы подошли — None (тогда модель выбирают руками, как раньше)."""
+    t = _alnum(token)
+    if not t:
+        return None
+    hits = [code for code, title in schemes if (n := _alnum(title)) and (t == n or t.endswith(n))]
+    return hits[0] if len(hits) == 1 else None
+
+
 def vin_prefix(key: str) -> str:
     return (key or '')[:VIN_PREFIX_LEN]
 

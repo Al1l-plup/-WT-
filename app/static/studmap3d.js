@@ -16,7 +16,7 @@ const ASM=MI.assemblies||[];
 // on the site the same map sits in a frame: ctx 'record' («Шпильки» → «Записать»: tap a stud → the page records it)
 // or 'analytics' («Аналитика» → «Шпильки»: studs coloured by defects from the journal); the page talks to window.SM
 const CTX=window.STUDMAP_CTX||'',REC=CTX==='record';
-let DONE=new Set();const changeCbs=[];const changed=()=>changeCbs.forEach(f=>{try{f()}catch(e){console.warn(e)}});
+let DONE=new Set(),PICK=new Set();const changeCbs=[];const changed=()=>changeCbs.forEach(f=>{try{f()}catch(e){console.warn(e)}});
 // neutral body colours (no blue): silver or wet asphalt; studs are gold so they stand out on either
 const SHADE={asphalt:['#6a6f75','#71767c','#666b71','#6d7278','#63686e'],silver:['#b4b9bf','#bbc0c6','#aeb3b9','#b8bdc3','#b1b6bc']};
 const BODY={asphalt:{c:ASM.map((a,i)=>SHADE.asphalt[i%5]),hw:'#43474c',m:.3,r:.42},silver:{c:ASM.map((a,i)=>SHADE.silver[i%5]),hw:'#7e848b',m:.25,r:.5}};
@@ -59,7 +59,7 @@ const ptsMat=new THREE.ShaderMaterial({uniforms:{bias:{value:10},pr:{value:rende
  vertexShader:'attribute vec3 mcol;attribute float msize;varying vec3 vC;uniform float bias;uniform float pr;void main(){vC=mcol;if(msize<.5){gl_Position=vec4(2.,2.,2.,1.);gl_PointSize=0.;return;}vec4 mv=modelViewMatrix*vec4(position,1.);mv.xyz+=normalize(-mv.xyz)*bias;gl_Position=projectionMatrix*mv;gl_PointSize=msize*pr;}',
  fragmentShader:'varying vec3 vC;void main(){vec2 p=gl_PointCoord*2.-1.;float r=dot(p,p);if(r>1.)discard;float e=smoothstep(.5,.64,r);gl_FragColor=vec4(mix(vC,vec3(.03,.06,.17),e*.9),1.);}'});
 const pts=new THREE.Points(new THREE.BufferGeometry(),ptsMat);pts.frustumCulled=false;pts.renderOrder=2;scene.add(pts);
-let M=[],sel=null,mode='sel',anim=null,cat=null;
+let M=[],sel=null,mode='sel',anim=null,cat=null,lastFit=null,fitBox=null,fsRefit=false;
 const V=a=>new THREE.Vector3(a[0],a[1],a[2]);
 const visible=m=>asmOn[m.asm]!==false&&layers[m.kind]&&!S.excluded[m.id]&&!(m.kind==='stud'&&cadUsed.has(m.id))&&!(m.kind==='reg'&&station&&m.rec.station!==station);
 
@@ -143,8 +143,6 @@ function creased(g,deg){
 const prog=$('#prog');
 function status(){
   prog.hidden=loaded+failed>=requested.size&&!failed;prog.textContent=failed?`Не загрузилось узлов: ${failed}`:`Узлы: ${loaded} из ${requested.size}`;
-  if(!cat)return;const R=M.filter(m=>m.kind==='reg'&&(!station||m.rec.station===station));
-  $('#stats').textContent=`${station?station+' · '+(STUDS.stations[station]?.name||'')+' · ':''}${R.length} ${pl(R.length,'шпилька','шпильки','шпилек')}${DEFMODE?(n=>` · ${n} ${pl(n,'дефект','дефекта','дефектов')} с номером`)(R.reduce((a,m)=>a+m.n,0)):''}${fromCache&&fromCache===loaded?' · модель из памяти телефона':''}`;
 }
 // A model file is cut into pieces of ~600 mm (each would be a separate draw call, 70–150 per model) with positions
 // stored as integers + a per-piece offset/scale. Here the pieces of one assembly are baked to world space and merged:
@@ -204,7 +202,7 @@ function renderModels(){
 renderModels();
 $('#mdl').addEventListener('click',e=>{const b=e.target.closest('[data-m]');if(b&&b.dataset.m!==MODEL)location.hash=b.dataset.m});
 function renderStn(){
-  $('#stn').innerHTML=[['',matchMedia('(max-width:600px)').matches?'Всё':'Весь кузов'],...Object.entries(STUDS.stations).map(([k,v])=>[k,k==='WH'?'Арки':k])].map(([k,t])=>`<button type="button" class="chip" data-st="${esc(k)}" aria-pressed="${k===station}">${esc(t)}</button>`).join('');
+  $('#stn').innerHTML=[['',matchMedia('(max-width:600px)').matches?'Всё':'Весь кузов'],...Object.entries(STUDS.stations).map(([k])=>[k,k])].map(([k,t])=>`<button type="button" class="chip" data-st="${esc(k)}" aria-pressed="${k===station}">${esc(t)}</button>`).join('');
 }
 $('#stn').addEventListener('click',e=>{const b=e.target.closest('[data-st]');if(!b)return;const k=b.dataset.st;
   goHash(k)});
@@ -351,9 +349,11 @@ function renderList(){
 $('#list').addEventListener('click',e=>{const b=e.target.closest('button[data-id]');if(!b)return;const m=M.find(x=>x.id===b.dataset.id);if(m){select(m);flyTo(m)}});
 $('#exr').addEventListener('click',()=>{S.excluded={};save();refresh();renderList()});
 
-function select(m,quiet){sel=m;refresh();renderCard();$('#ro').textContent='';if(m&&m.kind!=='reg')readout(m.base,m.asm);   // stud: coordinates are in its card
-  // «Записать»: a tapped stud goes to the page (defect type + photo); full screen closes so the page's card is seen
-  if(REC&&m&&m.kind==='reg'&&!quiet&&typeof window.__smRecordStud==='function'){fullscreen(false);window.__smRecordStud({no:m.id})}
+function select(m,quiet){
+  // «Записать»: нажатая шпилька добавляется в выбор страницы (нажали ещё раз — снята); выбранные подсвечены,
+  // записывает кнопка «Записать (N)» внизу карты — тогда карта и выходит из «во весь экран»
+  if(REC&&m&&m.kind==='reg'){if(!quiet&&typeof window.__smRecordStud==='function')window.__smRecordStud({no:m.id});return}
+  sel=m;refresh();renderCard();$('#ro').textContent='';if(m&&m.kind!=='reg')readout(m.base,m.asm);   // stud: coordinates are in its card
   // «Аналитика»: the panel under the map shows the tapped stud's card
   if(CTX==='analytics'&&!quiet&&typeof window.__smPickStud==='function')window.__smPickStud(m&&m.kind==='reg'?{no:m.id}:null)}
 function readout(p,asm){$('#ro').textContent=`X ${f1(p.x)} · Y ${f1(p.y)} · Z ${f1(p.z)} мм · ${asmName(asm)}`}
@@ -424,7 +424,7 @@ $('#mSel').addEventListener('click',()=>setMode('sel'));$('#mAdd').addEventListe
 addEventListener('keydown',e=>{if(e.key==='Escape'){select(null);setMode('sel')}});
 
 const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
-function animTo(t,p,instant){if(instant||reduce){controls.target.copy(t);camera.position.copy(p);return}anim={t0:performance.now(),ft:controls.target.clone(),fp:camera.position.clone(),tt:t,tp:p}}
+function animTo(t,p,instant){lastFit=null;if(instant||reduce){anim=null;controls.target.copy(t);camera.position.copy(p);return}anim={t0:performance.now(),ft:controls.target.clone(),fp:camera.position.clone(),tt:t,tp:p}}
 function flyTo(m,instant){
   if(asmOn[m.asm]===false){asmOn[m.asm]=true;ensureModel(m.asm);if(groups[m.asm])groups[m.asm].visible=true;const cb=document.querySelector(`[data-a="${m.asm}"]`);if(cb)cb.checked=true;refresh()}
   let d=m.dir&&m.kind!=='weld'?m.dir.clone().normalize():camera.position.clone().sub(controls.target).normalize();
@@ -440,11 +440,22 @@ function flyTo(m,instant){
   $('#qmsg').textContent=bd<200?'Эта точка в закрытой полости: включите «Полупрозрачный кузов», чтобы видеть её с расстояния.':'';
 }
 const VIEWS={iso:[-1,-1.1,.8],front:[-1,0,0],back:[1,0,0],left:[0,-1,0],right:[0,1,0],top:[0,-.001,1],bottom:[0,.001,-1]}; // as on the register's 2D sheets: front left, right side up
+// The body (or a station) is fitted to the map's current size. The map's frame changes size — full screen on a phone
+// (narrow and tall instead of wide), turning the phone, the window — so the last fit is remembered and redone on
+// resize, until a finger or the mouse moves the camera. Entering or leaving full screen fits it again even then —
+// from the same side, so a body turned by hand is not cut off at the edges.
+// Every corner of the box stays inside the frame (with a margin), perspective included: seen from the side, a body
+// is longer than a ball around it would allow for, and its near end looks bigger.
+const FITM=.88;
 function fit(box,dir,instant){
-  if(box.isEmpty())return;const c=box.getCenter(new THREE.Vector3()),r=box.getSize(new THREE.Vector3()).length()/2;
-  const vf=THREE.MathUtils.degToRad(camera.fov),hf=2*Math.atan(Math.tan(vf/2)*camera.aspect),d=r/Math.sin(Math.min(vf,hf)/2)*.92;
-  animTo(c,c.clone().addScaledVector(V(dir).normalize(),d),instant);
+  if(box.isEmpty())return;const c=box.getCenter(new THREE.Vector3()),f=V(dir).normalize();
+  const ty=Math.tan(THREE.MathUtils.degToRad(camera.fov)/2)*FITM,tx=ty*camera.aspect;
+  const r=new THREE.Vector3().crossVectors(camera.up,f);if(r.lengthSq()<1e-9)r.set(1,0,0);r.normalize();const u=new THREE.Vector3().crossVectors(f,r);
+  let d=0;for(let i=0;i<8;i++){const q=new THREE.Vector3(i&1?box.max.x:box.min.x,i&2?box.max.y:box.min.y,i&4?box.max.z:box.min.z).sub(c);
+    d=Math.max(d,q.dot(f)+Math.max(Math.abs(q.dot(r))/tx,Math.abs(q.dot(u))/ty))}
+  animTo(c,c.clone().addScaledVector(f,Math.max(d,50)),instant);lastFit={box:box.clone(),dir};fitBox=lastFit.box;
 }
+controls.addEventListener('start',()=>{lastFit=null});
 function view(k,instant){
   if(!cat)return;const box=new THREE.Box3();for(const a of ASM){const b=cat.assemblies[a.k]?.bounds;if(asmOn[a.k]!==false&&b){box.expandByPoint(V(b[0]));box.expandByPoint(V(b[1]))}}
   fit(box,VIEWS[k],instant);
@@ -492,20 +503,20 @@ document.addEventListener('gesturestart',e=>e.preventDefault());
 // numbers move with transform (no page layout every frame) and are touched only when something changed
 const lbShow=(el,on)=>{if(el._on!==on){el._on=on;el.style.display=on?'block':'none'}};
 function updateLabels(){
-  const on=labelsOn&&layers.reg,W=stage.clientWidth,H=stage.clientHeight,cand=[],placed=[];
+  const on=labelsOn&&layers.reg,W=stage.clientWidth,H=stage.clientHeight,cand=[],placed=[],hi=m=>m===sel||PICK.has(m.id);
   for(const m of M){if(m.kind!=='reg')continue;const el=lblEl[m.id];
-    if(!on||!visible(m)||(m.occ&&m!==sel)){if(el)lbShow(el,false);continue}
+    if((!on&&!hi(m))||!visible(m)||(m.occ&&!hi(m))){if(el)lbShow(el,false);continue}
     tmp.copy(m.tip).project(camera);if(tmp.z>1||tmp.z<-1){if(el)lbShow(el,false);continue}
     cand.push([m,(tmp.x+1)/2*W,(1-tmp.y)/2*H,tmp.z])}
-  cand.sort((a,b)=>(b[0]===sel)-(a[0]===sel)||a[3]-b[3]);        // selected first, then nearest
+  cand.sort((a,b)=>hi(b[0])-hi(a[0])||a[3]-b[3]);                // selected first, then nearest
   for(const [m,x,y] of cand){let el=lblEl[m.id];
     if(!el){el=lblEl[m.id]=document.createElement('button');el.type='button';el.className='lb';el.dataset.id=m.id;lbls.appendChild(el);paintLabel(m)}
-    const w=(m===sel?50:40)+(DEFMODE&&m.n?18:0),hh=20,hit=b=>placed.some(p=>b[0]<p[2]&&b[2]>p[0]&&b[1]<p[3]&&b[3]>p[1]);
+    const w=(hi(m)?50:40)+(DEFMODE&&m.n?18:0),hh=20,hit=b=>placed.some(p=>b[0]<p[2]&&b[2]>p[0]&&b[1]<p[3]&&b[3]>p[1]);
     // try above the stud tip, then below, right, left — numbers never overlap and are hidden only as a last resort
     const opts=[[0,-hh/2-8],[0,hh/2+8],[w/2+8,0],[-w/2-8,0],[w/2+6,-hh/2-6],[-w/2-6,-hh/2-6],[w/2+6,hh/2+6],[-w/2-6,hh/2+6],[0,-hh*1.5-10],[0,hh*1.5+10],[w+10,0],[-w-10,0]];let ok=null;
-    for(const [dx,dy] of opts){const b=[x+dx-w/2,y+dy-hh/2,x+dx+w/2,y+dy+hh/2];if(m===sel||!hit(b)){ok=[dx,dy,b];break}}
+    for(const [dx,dy] of opts){const b=[x+dx-w/2,y+dy-hh/2,x+dx+w/2,y+dy+hh/2];if(hi(m)||!hit(b)){ok=[dx,dy,b];break}}
     if(!ok){lbShow(el,false);continue}
-    placed.push(ok[2]);if(el._sel!==(m===sel)){el._sel=m===sel;el.classList.toggle('sel',el._sel)}
+    placed.push(ok[2]);if(el._sel!==hi(m)){el._sel=hi(m);el.classList.toggle('sel',el._sel)}
     lbShow(el,true);const px=Math.round(x+ok[0]),py=Math.round(y+ok[1]);
     if(el._x!==px||el._y!==py){el._x=px;el._y=py;el.style.transform=`translate(${px}px,${py}px) translate(-50%,-50%)`}}
 }
@@ -520,7 +531,8 @@ function updateTag(){
 // full screen: Fullscreen API where the browser allows it; otherwise (iPhone, no tap) the page stretches the map's frame
 const FRAME=(()=>{try{return window.frameElement}catch(e){return null}})();
 const fsNow=()=>!!(document.fullscreenElement||document.webkitFullscreenElement||(FRAME&&FRAME.classList.contains('sm-fs')));
-function fsPaint(){const on=fsNow();document.documentElement.classList.toggle('fs',on);const b=$('#fsBtn');if(!b)return;b.textContent=on?'✕':'⛶';b.setAttribute('aria-pressed',on);b.setAttribute('aria-label',on?'Выйти из полноэкранного режима':'Во весь экран');b.title=b.getAttribute('aria-label')}
+let fsWas=false;
+function fsPaint(){const on=fsNow();if(on!==fsWas){fsWas=on;fsRefit=true}document.documentElement.classList.toggle('fs',on);const b=$('#fsBtn');if(!b)return;b.textContent=on?'✕':'⛶';b.setAttribute('aria-pressed',on);b.setAttribute('aria-label',on?'Выйти из полноэкранного режима':'Во весь экран');b.title=b.getAttribute('aria-label')}
 function pseudoFs(on){if(!FRAME)return;FRAME.classList.toggle('sm-fs',on);try{FRAME.ownerDocument.documentElement.classList.toggle('sm-fs-on',on)}catch(e){}fsPaint()}
 function fullscreen(on){
   if(on===fsNow())return;
@@ -530,12 +542,25 @@ function fullscreen(on){
 }
 document.addEventListener('fullscreenchange',fsPaint);document.addEventListener('webkitfullscreenchange',fsPaint);
 $('#fsBtn')?.addEventListener('click',()=>fullscreen(!fsNow()));fsPaint();
+// «Аналитика»: «№» — номера шпилек показать / скрыть (выбор запоминается на телефоне)
+const LBK='studmap-labels';
+function paintLb(){const b=$('#lbBtn');if(!b)return;const t=labelsOn?'Скрыть номера шпилек':'Показать номера шпилек';
+  b.classList.toggle('off',!labelsOn);b.setAttribute('aria-pressed',labelsOn);b.setAttribute('aria-label',t);b.title=t}
+function setLabels(on,remember){labelsOn=on;$('#lbl').checked=on;paintLb();req();if(remember){try{localStorage.setItem(LBK,on?'1':'0')}catch(e){}}}
+if(CTX==='analytics'){try{if(localStorage.getItem(LBK)==='0')setLabels(false)}catch(e){}}
+$('#lbBtn')?.addEventListener('click',()=>setLabels(!labelsOn,true));$('#lbl').addEventListener('change',paintLb);paintLb();
+// «Записать»: выбранные шпильки (их держит страница) и кнопка «Записать (N)» внизу карты
+function paintPick(){const box=$('#pick');if(!box)return;const n=PICK.size;box.hidden=!REC||!n;if(!n)return;
+  $('#pickTxt').textContent=[...PICK].join(', ');$('#pickGo').textContent=n>1?`Записать (${n})`:'Записать'}
+$('#pickGo')?.addEventListener('click',()=>{fullscreen(false);if(typeof window.__smRecordGo==='function')window.__smRecordGo()});
+$('#pickClr')?.addEventListener('click',()=>{if(typeof window.__smRecordClear==='function')window.__smRecordClear()});
 // what the page («Шпильки», «Аналитика») may ask of the map in its frame
 window.SM={ready:false,
   info:()=>({model:MODEL,station,nums:M.filter(m=>m.kind==='reg').map(m=>m.id),
     stations:Object.entries(STUDS.stations).map(([k,v])=>({k,name:v.name||k,nums:(v.studs||[]).map(String)}))}),
   onChange:f=>{changeCbs.push(f);if(window.SM.ready)f()},
   setDone:nums=>{DONE=new Set((nums||[]).map(String));for(const m of M)if(m.kind==='reg')paintLabel(m);colorGlyphs();req()},
+  setPicked:nums=>{PICK=new Set((nums||[]).map(String));paintPick();req()},
   select:no=>{const m=M.find(x=>x.kind==='reg'&&x.id===String(no));if(m){select(m,true);flyTo(m)}},
   station:k=>goHash(k||''),
   fullscreen:on=>fullscreen(on!==false),
@@ -543,7 +568,18 @@ window.SM={ready:false,
   setDefects:def=>{DEF=def||{studs:{},unnumbered:{},weeks:[]};for(const m of M)if(m.kind==='reg'){m.n=DEF.studs?.[m.id]?.total||0;paintLabel(m)}
     colorGlyphs();renderDefects();status();req()},
 };
-const ro=new ResizeObserver(()=>{const w=stage.clientWidth,h=stage.clientHeight;if(!w||!h)return;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();occPending=true;req()});ro.observe(stage);
+// how much of the scene the narrower side of the map shows (tan of its half-angle)
+const halfSpan=a=>{const vf=THREE.MathUtils.degToRad(camera.fov);return Math.tan(Math.min(vf,2*Math.atan(Math.tan(vf/2)*a))/2)};
+let roSized=false;
+const ro=new ResizeObserver(()=>{const w=stage.clientWidth,h=stage.clientHeight;if(!w||!h)return;const a0=camera.aspect;
+  renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();
+  // not moved by hand since the last fit, or full screen switched: fit again to the new size
+  const cd=camera.position.clone().sub(controls.target),f=lastFit||(fsRefit&&fitBox?{box:fitBox,dir:[cd.x,cd.y,cd.z]}:null);fsRefit=false;
+  if(f)fit(f.box,f.dir,!anim)
+  // turned or zoomed by hand: keep what was seen across the narrower side — full screen on a phone (narrow and
+  // tall) moves the camera back instead of cutting the body off left and right
+  else if(roSized&&!anim){const k=halfSpan(a0)/halfSpan(camera.aspect);if(Math.abs(k-1)>.01)camera.position.sub(controls.target).multiplyScalar(k).add(controls.target)}
+  roSized=true;occPending=true;req()});ro.observe(stage);
 // ?fps=1 (also passed through by «Шпильки» and «Аналитика»): frames per second, JS time of a frame, the visibility
 // pass and the BVH build, draw calls and triangles — to measure on the phone itself
 const FPS=/[?&]fps=1\b/.test(location.search);let fpsEl=null,fpsN=0,fpsT=performance.now(),fpsJs=0,fpsMax=0;

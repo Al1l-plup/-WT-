@@ -163,7 +163,12 @@ def vin_lookup():
     row = _token_row(db, token)
     no_scheme = bool(row) and not row['scheme_code']
     scheme, source = (row['scheme_code'], 'qr') if row and row['scheme_code'] else (None, None)
-    if not row:
+    if not row and token:
+        # модель из QR ещё не в списке, но это название схемы на сайте — открываем сразу, без выбора
+        by_name = st.scheme_by_model_name(token, db.execute('SELECT code, title FROM stud_scheme').fetchall())
+        if by_name:
+            scheme, source = by_name, 'qr'
+    if not row and not scheme:
         r = db.execute('SELECT scheme_code FROM stud_vin_prefix WHERE prefix=?', (st.vin_prefix(key),)).fetchone()
         scheme, source = (r['scheme_code'], 'vin') if r else (None, None)
     return jsonify({'status': 'success', 'vin': raw, 'vin_key': key, 'model_token': token,

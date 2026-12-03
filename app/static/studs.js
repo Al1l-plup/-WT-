@@ -46,7 +46,7 @@
 
   // qr — сырой текст QR карты (уходит с записью), token — модель из него (пусто: нижний QR или VIN руками),
   // noScheme — модель знакома, но схемы шпилек для неё нет
-  function blank() { return { vin: '', vinKey: '', qr: '', token: '', noScheme: false, scheme: '', view: '', sel: null, cat: '', cam: 0, t: 0, recView: '3d' }; }
+  function blank() { return { vin: '', vinKey: '', qr: '', token: '', noScheme: false, scheme: '', view: '', sels: [], cat: '', cam: 0, t: 0, recView: '3d' }; }
   function save() { S.t = Date.now(); try { localStorage.setItem(STORE, JSON.stringify(S)); } catch { /* приватный режим */ } }
   function restore() {
     try {
@@ -298,6 +298,8 @@
       const w = mapWin();
       if (!w) return;
       w.__smRecordStud = ({ no }) => onMapPick(no);   // без машины — подсказка «сначала QR»
+      w.__smRecordGo = () => { if (S.sels.length) { openSheet(); $('sheet').scrollIntoView({ behavior: 'smooth', block: 'end' }); } };
+      w.__smRecordClear = clearPicks;
       // карта загрузилась / сменился участок: отметки записанных, список под картой, «во весь экран»
       if (w.SM && w.SM.onChange) w.SM.onChange(() => { markMapDone(); if (mapFsWanted) showMap(); });
     });
@@ -316,19 +318,20 @@
     else mapFsWanted = true;
   }
 
-  // Нажали шпильку в 3D (или номер в списке): номер на карте — номер цеха (label) в схеме этой машины
+  // Нажали шпильку в 3D (или номер в списке): номер на карте — номер цеха (label) в схеме этой машины.
+  // Шпилька добавляется к выбранным (нажали ещё раз — снята): одна, две, три… — записываются вместе.
   function onMapPick(no) {
     const w = mapWin();
-    if (w && w.SM) w.SM.fullscreen(false);
     if (!S.vinKey || !schemeByCode[S.scheme]) {     // машины ещё нет — сначала QR
+      if (w && w.SM) w.SM.fullscreen(false);
       say($('qrStatus'), 'info', `Шпилька №${esc(no)}: сначала сфотографируйте <b>верхний QR</b> машины — откроется её 3D, там и запишите.`);
       $('carCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
       return;
     }
     const s = C.studs.find(x => x.scheme_code === S.scheme && mapNo(x.label) === String(no));
     if (!s) { toast(`Шпильки №${no} нет в схеме ${S.scheme} на сайте — сообщите WeldTeam`, true); return; }
-    S.view = s.view_key;
-    selectStud(s.stud_no);
+    if (!S.sels.includes(s.stud_no)) S.view = s.view_key;
+    toggleStud(s.stud_no);
   }
 
   // Без машины — 3D любой модели (выбор модели — в карте); машина с моделью — 3D этой модели без выбора
@@ -356,6 +359,7 @@
   function markMapDone() {
     const w = mapWin();
     if (w && w.SM && w.SM.setDone) w.SM.setDone(S.vinKey ? carRecords.map(r => mapNo(r.stud_label)) : []);
+    if (w && w.SM && w.SM.setPicked) w.SM.setPicked(S.vinKey ? pickedLabels() : []);
     renderNums();
   }
 
@@ -369,14 +373,14 @@
     box.hidden = false;
     const cur = info.stations.find(x => x.k === info.station) || null;
     $('mapStations').innerHTML = `<button type="button" data-st="" aria-pressed="${!cur}">Весь кузов<span class="cnt">${info.nums.length}</span></button>` +
-      info.stations.map(x => `<button type="button" data-st="${esc(x.k)}" title="${esc(x.name)}" aria-pressed="${cur === x}">${esc(x.k === 'WH' ? 'Арки' : x.k)}<span class="cnt">${x.nums.length}</span></button>`).join('');
+      info.stations.map(x => `<button type="button" data-st="${esc(x.k)}" title="${esc(x.name)}" aria-pressed="${cur === x}">${esc(x.k)}<span class="cnt">${x.nums.length}</span></button>`).join('');
     const nums = (cur ? info.nums.filter(n => cur.nums.includes(n)) : info.nums.slice())
       .sort((a, b) => a.localeCompare(b, 'ru', { numeric: true }));
     $('mapNumTitle').textContent = '· ' + (cur ? cur.name : 'весь кузов') + ' · ' + nums.length;
     const done = new Set(S.vinKey ? carRecords.map(r => mapNo(r.stud_label)) : []);
-    const sel = S.sel && studByNo[S.sel] ? mapNo(studByNo[S.sel].label) : null;
+    const picked = new Set(pickedLabels());
     $('mapNumGrid').innerHTML = nums.map(n =>
-      `<button type="button" data-no="${esc(n)}" class="${done.has(n) ? 'done' : ''}" aria-pressed="${n === sel}">${esc(n)}${done.has(n) ? ' ✓' : ''}</button>`).join('');
+      `<button type="button" data-no="${esc(n)}" class="${done.has(n) ? 'done' : ''}" aria-pressed="${picked.has(n)}">${esc(n)}${done.has(n) ? ' ✓' : ''}</button>`).join('');
   }
 
   // Список под картой (листы, станции, номера) — свёрнут под кнопкой «Список шпилек»; раскрыт или нет — запоминается
@@ -459,7 +463,7 @@
     $('schemeCard').hidden = !sheet;
     if (sheet) { renderViews(); renderMap(true); }
     renderCarRecords();
-    if (S.sel && sc) openSheet(); else closeSheet();
+    if (S.sels.length && sc) openSheet(); else closeSheet();
     syncMap();
   }
 
@@ -481,7 +485,7 @@
     if (!schemeByCode[code]) return;
     S.scheme = code;
     S.view = (viewsOf(code)[0] || {}).view_key || '';
-    S.sel = null;
+    S.sels = [];
     save();
     renderCar();
     showMap();
@@ -505,7 +509,7 @@
       : `<div class="noimg" style="aspect-ratio:${v.width}/${v.height}">Картинка этого вида ещё не загружена на сервер (Журнал → «Картинки схем»). Кружки шпилек стоят на своих местах.</div>`;
     const done = doneSet();
     const marks = studsOf(v.view_key).map(s =>
-      `<button type="button" class="mk${s.stud_no === S.sel ? ' sel' : ''}${done.has(s.stud_no) ? ' done' : ''}" data-no="${s.stud_no}"
+      `<button type="button" class="mk${S.sels.includes(s.stud_no) ? ' sel' : ''}${done.has(s.stud_no) ? ' done' : ''}" data-no="${s.stud_no}"
          style="left:${s.x}%;top:${s.y}%;--c:${COLOURS[s.colour] || '#ffd400'}" aria-label="Шпилька ${esc(s.label)}"><i></i><span>${esc(s.label)}</span></button>`).join('');
     map.innerHTML = pic + marks;
     renderLegend(v);
@@ -551,7 +555,7 @@
     document.querySelectorAll('#map .mk').forEach(b => {
       const no = +b.dataset.no;
       b.classList.toggle('done', done.has(no));
-      b.classList.toggle('sel', no === S.sel);
+      b.classList.toggle('sel', S.sels.includes(no));
     });
     markMapDone();
   }
@@ -594,26 +598,46 @@
     $('zoomIn').disabled = z >= ZOOMS[ZOOMS.length - 1];
   }
 
-  function selectStud(no) {
-    S.sel = no;
-    S.cat = '';                      // вид дефекта — заново для каждой шпильки
+  // выбранные шпильки — номерами на 3D-карте
+  const pickedLabels = () => S.sels.filter(n => studByNo[n]).map(n => mapNo(studByNo[n].label));
+
+  // Шпилька в выбор / из выбора. Вид дефекта и фото — одни на все выбранные (запись по каждой);
+  // выбор опустел — вид дефекта выбирают заново.
+  function toggleStud(no) {
+    const i = S.sels.indexOf(no);
+    if (i >= 0) S.sels.splice(i, 1); else S.sels.push(no);
+    if (!S.sels.length) S.cat = '';
     S.cam = 0;
     save();
     refreshMarks();
-    renderNums();
     say($('sendStatus'), '', '');
     pendingPhoto = null;
-    openSheet();
+    if (S.sels.length) openSheet(); else closeSheet();
+  }
+
+  function clearPicks() {
+    S.sels = []; S.cat = ''; S.cam = 0; save();
+    pendingPhoto = null;
+    refreshMarks();
+    closeSheet();
   }
 
   function openSheet(note) {
-    const s = studByNo[S.sel];
-    if (!s) { closeSheet(); return; }
-    const v = viewsOf(S.scheme).find(x => x.view_key === s.view_key);
-    $('selNo').textContent = s.label;
-    $('selMeta').textContent = [s.part, v && v.title, s.station ? 'станция ' + s.station : '',
-      String(s.label).endsWith('?') ? 'номер уточняется в цехе' : ''].filter(Boolean).join(' · ');
-    const pic = partPicUrl(partKey(s));
+    const list = S.sels.map(n => studByNo[n]).filter(Boolean);
+    if (!list.length) { closeSheet(); return; }
+    const s = list.length === 1 ? list[0] : null;
+    if (s) {
+      const v = viewsOf(S.scheme).find(x => x.view_key === s.view_key);
+      $('selHead').textContent = 'Шпилька ' + s.label;
+      $('selMeta').textContent = [s.part, v && v.title, s.station ? 'станция ' + s.station : '',
+        String(s.label).endsWith('?') ? 'номер уточняется в цехе' : ''].filter(Boolean).join(' · ');
+    } else {
+      const st = [...new Set(list.map(x => x.station).filter(Boolean))];
+      $('selHead').textContent = `Шпильки (${list.length}): ` + list.map(x => x.label).join(', ');
+      $('selMeta').textContent = st.length ? (st.length > 1 ? 'станции ' : 'станция ') + st.join(', ') : '';
+    }
+    $('photoBtn').textContent = s ? '📷 Сфотографировать шпильку' : '📷 Сфотографировать шпильки';
+    const pic = s ? partPicUrl(partKey(s)) : '';
     $('selPic').hidden = !pic;
     if (pic) $('selPic').src = pic; else $('selPic').removeAttribute('src');
     renderCats();
@@ -657,34 +681,51 @@
   }
 
   async function send() {
-    if (sending || !pendingPhoto || !S.sel) return;
+    if (sending || !pendingPhoto || !S.sels.length) return;
     if (!S.cat) { $('catBtns').classList.add('need'); say($('sendStatus'), 'warn', 'Выберите вид дефекта — фото уйдёт сразу'); return; }
     sending = true;
     const btn = $('photoBtn');
     btn.disabled = true;
-    say($('sendStatus'), 'info', 'Отправляю фото…');
+    const total = S.sels.length;
+    say($('sendStatus'), 'info', total > 1 ? `Отправляю фото… (${total})` : 'Отправляю фото…');
+    const left = [], errs = [];
+    let offline = false, done = 0, last = null;
     try {
-      const fd = new FormData();
-      fd.append('vin', S.vin);
-      fd.append('scheme_code', S.scheme);
-      fd.append('stud_no', String(S.sel));
-      fd.append('category', S.cat);
-      if (S.qr) fd.append('card_qr', S.qr);   // сырой текст QR: сервер сверит VIN и запомнит новую модель
-      fd.append('photo', await shrinkPhoto(pendingPhoto));
-      const res = await fetch('/api/studs/records', { method: 'POST', body: fd }).then(readJson);
-      if (res.status !== 'success') { say($('sendStatus'), 'danger', esc(res.message || 'Не записано')); return; }
-      pendingPhoto = null;
-      if (res.record && !carRecords.some(r => r.id === res.record.id)) carRecords.unshift(res.record);
-      toast((res.duplicate ? '' : '✓ ') + res.message + (res.duplicate || !res.record ? '' : ' · ' + (res.record.category_label || '')));
-      S.sel = null;
-      S.cat = '';
+      const photo = await shrinkPhoto(pendingPhoto);
+      for (const no of S.sels.slice()) {        // запись по каждой шпильке — с тем же фото и видом дефекта
+        const fd = new FormData();
+        fd.append('vin', S.vin);
+        fd.append('scheme_code', S.scheme);
+        fd.append('stud_no', String(no));
+        fd.append('category', S.cat);
+        if (S.qr) fd.append('card_qr', S.qr);   // сырой текст QR: сервер сверит VIN и запомнит новую модель
+        fd.append('photo', photo);
+        let res;
+        try { res = await fetch('/api/studs/records', { method: 'POST', body: fd }).then(readJson); } catch { offline = true; left.push(no); continue; }
+        if (res.status !== 'success') { left.push(no); errs.push(esc(((studByNo[no] || {}).label || no) + ': ' + (res.message || 'не записано'))); continue; }
+        done++; last = res;
+        if (res.record && !carRecords.some(r => r.id === res.record.id)) carRecords.unshift(res.record);
+      }
+    } catch {
+      offline = true; left.splice(0, left.length, ...S.sels);
+    }
+    try {
+      if (last) {
+        toast(total === 1 ? (last.duplicate ? '' : '✓ ') + last.message + (last.duplicate || !last.record ? '' : ' · ' + (last.record.category_label || ''))
+          : `✓ Записано шпилек: ${done}` + (last.record ? ' · ' + (last.record.category_label || '') : ''));
+      }
+      S.sels = left;
+      if (!left.length) { pendingPhoto = null; S.cat = ''; closeSheet(); }
+      else {
+        openSheet();
+        say($('sendStatus'), 'danger', (done ? `Записано ${done} из ${total}. ` : '') + (offline
+          ? `Нет связи с сервером — ${done ? 'остальные не сохранены' : total > 1 ? 'записи не сохранены' : 'запись не сохранена'}. <button class="btn btn-sm btn-primary" type="button" id="retryBtn">Отправить ещё раз</button>`
+          : errs.join('<br>')));
+      }
       save();
-      closeSheet();
       refreshMarks();
       renderCarRecords();
-      updateNewCount();
-    } catch {
-      say($('sendStatus'), 'danger', 'Нет связи с сервером — запись не сохранена. <button class="btn btn-sm btn-primary" type="button" id="retryBtn">Отправить ещё раз</button>');
+      if (done) updateNewCount();
     } finally {
       sending = false;
       btn.disabled = !S.cat;
@@ -954,7 +995,8 @@
     $('mapNumGrid').addEventListener('click', e => {
       const b = e.target.closest('button[data-no]'), w = mapWin();
       if (!b) return;
-      if (w && w.SM && w.SM.select) w.SM.select(b.dataset.no);
+      const adding = !pickedLabels().includes(b.dataset.no);
+      if (adding && w && w.SM && w.SM.select) w.SM.select(b.dataset.no);   // камера — к добавленной шпильке
       onMapPick(b.dataset.no);
     });
     $('viewMode').addEventListener('click', e => {
@@ -975,7 +1017,7 @@
     });
     $('map').addEventListener('click', e => {
       const b = e.target.closest('.mk');
-      if (b) selectStud(+b.dataset.no);
+      if (b) toggleStud(+b.dataset.no);
     });
     $('zoomIn').addEventListener('click', () => applyZoom(ZOOMS[Math.min(ZOOMS.length - 1, ZOOMS.indexOf(zoom) + 1)]));
     $('zoomOut').addEventListener('click', () => applyZoom(ZOOMS[Math.max(0, ZOOMS.indexOf(zoom) - 1)]));
@@ -1008,12 +1050,7 @@
       const f = e.target.files && e.target.files[0];
       if (f) onPhotoFile(f); else { S.cam = 0; save(); }
     }));
-    $('selCancelBtn').addEventListener('click', () => {
-      S.sel = null; S.cat = ''; S.cam = 0; save();
-      document.querySelectorAll('#map .mk.sel').forEach(b => b.classList.remove('sel'));
-      closeSheet();
-      renderNums();
-    });
+    $('selCancelBtn').addEventListener('click', clearPicks);
     $('sendStatus').addEventListener('click', e => { if (e.target.id === 'retryBtn') send(); });
     $('carRecords').addEventListener('click', e => {
       const b = e.target.closest('[data-del]');
@@ -1072,10 +1109,12 @@
     if (prev && prev.vinKey) {
       S = prev;
       if (S.scheme && !schemeByCode[S.scheme]) S.scheme = '';
-      if (S.sel && !studByNo[S.sel]) S.sel = null;
+      if (!Array.isArray(S.sels)) S.sels = S.sel ? [S.sel] : [];   // сохранено прежней версией (одна шпилька)
+      delete S.sel;
+      S.sels = S.sels.filter(n => studByNo[n]);
       renderCar();
       loadCarRecords();
-      if (S.sel && S.cam) {
+      if (S.sels.length && S.cam) {
         openSheet('Страница перезапустилась во время съёмки — телефону не хватило памяти. Снимите ещё раз или сфотографируйте камерой телефона и выберите фото из галереи.');
         S.cam = 0;
         save();
