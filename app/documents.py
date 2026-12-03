@@ -107,7 +107,8 @@ _WB_COLUMNS = [
     {'label': 'Модель (код)', 'field': 'model_code', 'expr': 'wp.model_code', 'edit': True,
      'table': 'weld_point', 'col': 'model_code',
      'hint': 'Код модели для связей (A13T, A01, P01G, CS55, CS65). Заполняется автоматически из '
-             '«Вариант (Models)» (BA); обычно править вручную не нужно. Код + № точки → карточка точки.'},
+             '«Вариант (Models)» (BA); обычно править вручную не нужно. Код + № точки → карточка точки. '
+             'Пусто — сайт берёт модель из BA, а если пусто и там — модель вкладки (см. «Модель → сайт»).'},
     {'label': 'Клещи id', 'field': 'gun_id', 'expr': 'wp.gun_id', 'edit': False},
     {'label': 'Точка id', 'field': 'spot_id', 'expr': 'wp.spot_id', 'edit': False},
     {'label': 'Файл-источник', 'field': 'source_file', 'expr': 'wp.source_file', 'edit': False},
@@ -117,6 +118,9 @@ _WB_COLUMNS = [
      'table': 'weld_point', 'col': 'row_order', 'hidden': True},
     # Как сайт понял строку: рабочие ключи из сырых колонок (app/normalize.py). Сырые
     # значения выше не меняются никогда — здесь видно, во что их превратила обработка.
+    {'label': 'Модель → сайт', 'field': 'k_model', 'expr': 'wk.model_key', 'edit': False, 'origin': 'auto',
+     'hint': 'Модель строки для сайта: «Модель (код)»; пусто — «Вариант (Models)»; пусто и там — модель '
+             'вкладки. По ней ищутся карточка точки и станция.'},
     {'label': '№ точки → сайт', 'field': 'k_spot', 'expr': 'wk.spot_key', 'edit': False, 'origin': 'auto',
      'hint': 'Как сайт понял «№ точки»: «0020», «20», «20.0» → 20. По этому номеру ищутся точка, дефекты, станция.'},
     {'label': 'G → сайт', 'field': 'k_g', 'expr': 'wk.g_num', 'edit': False, 'origin': 'auto',
@@ -152,7 +156,7 @@ def _wb_tab_model_code(db, token):
     точное совпадение токена с карточкой модели; иначе None (пользователь впишет сам)."""
     try:
         row = db.execute(
-            "SELECT model_code FROM weld_point WHERE source_file LIKE '%'||?||'%' AND model_code IS NOT NULL "
+            "SELECT model_code FROM weld_point WHERE source_file LIKE '%'||?||'%' AND TRIM(COALESCE(model_code,'')) <> '' "
             "GROUP BY model_code ORDER BY COUNT(*) DESC LIMIT 1", (token,)).fetchone()
         if row and row[0]:
             return row[0]

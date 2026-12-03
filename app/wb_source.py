@@ -27,11 +27,47 @@ SPOT_WELDING_TYPES = ('PSW', 'RSW')
 
 
 # ── сырые строки WB → рабочие ключи (правила — только app/normalize.py) ──────────
+class ModelResolver:
+    """Модель строки WB → рабочий ключ модели. Источники по порядку:
+    1. «Модель (код)» (BB) — как записано;
+    2. пусто — «Вариант (Models)» (BA): код справочника точно или единственный по началу
+       (P01 → P01G); не распознан (A04) — как есть: строка не привяжется, это видно;
+    3. пусто и там — модель вкладки WB, в которой строка (токен вкладки в файле-источнике).
+    Без 2–3 строка с пустым «Модель (код)» теряла карточку точки и станцию, а довязка при
+    старте закрывала её связки с клещами (сервер 2026-12-03: 499 строк A01, дефекты без G).
+    Справочники читаются один раз."""
+
+    def __init__(self, db):
+        self.codes = {k for (c,) in db.execute('SELECT model_code FROM model') if (k := code_key(c))}
+        self.tabs = [(code_key(t), self.known(t)) for (t,) in db.execute('SELECT match_token FROM wb_tab')
+                     if code_key(t)]
+
+    def known(self, raw):
+        """Код справочника моделей для текста (точно или единственный по началу) или None."""
+        k = code_key(raw)
+        if k is None:
+            return None
+        if k in self.codes:
+            return k
+        pref = [c for c in self.codes if c.startswith(k)]
+        return pref[0] if len(pref) == 1 else None
+
+    def key(self, model_code, model_variant, source_file):
+        k = code_key(model_code)
+        if k:
+            return k
+        if code_key(model_variant):
+            return self.known(model_variant) or code_key(model_variant)
+        src = code_key(source_file) or ''
+        tab = {code for tok, code in self.tabs if tok in src}
+        return tab.pop() if len(tab) == 1 else None
+
+
 def refresh_wb_keys(db, wp_ids=None):
     """Пересчитать рабочие ключи строк WB (weld_point_key) из СЫРЫХ колонок weld_point.
     Сырые колонки не меняются. Пишет только изменившееся; при полном пересчёте удаляет
     ключи удалённых строк. Возвращает число записанных строк ключей."""
-    sql = 'SELECT id, model_code, spot_number, gun_mntc, wb_station FROM weld_point'
+    sql = 'SELECT id, model_code, model_variant, source_file, spot_number, gun_mntc, wb_station FROM weld_point'
     ksql = 'SELECT weld_point_id, model_key, spot_key, g_num, station_key FROM weld_point_key'
     if wp_ids is None:
         rows, have = db.execute(sql).fetchall(), db.execute(ksql).fetchall()
@@ -40,9 +76,10 @@ def refresh_wb_keys(db, wp_ids=None):
         rows = [r for i in ids for r in db.execute(sql + ' WHERE id=?', (i,)).fetchall()]
         have = [r for i in ids for r in db.execute(ksql + ' WHERE weld_point_id=?', (i,)).fetchall()]
     have = {r[0]: tuple(r[1:]) for r in have}
+    models = ModelResolver(db)
     upserts = []
-    for wid, model, spot, gun, station in rows:
-        keys = (code_key(model), spot_key(spot), g_number(gun), station_key(station))
+    for wid, model, variant, source, spot, gun, station in rows:
+        keys = (models.key(model, variant, source), spot_key(spot), g_number(gun), station_key(station))
         if have.get(wid) != keys:
             upserts.append((wid, *keys))
     db.executemany(
@@ -111,6 +148,16 @@ def relinkable_gun_rows(db):
         'WHERE w.gun_id IS NULL AND k.g_num IS NOT NULL') if len(by_g.get(g, [])) == 1]
 
 
+def relinkable_spot_rows(db):
+    """id строк WB без карточки точки, у которых модель и № точки теперь определяются
+    (модель взялась из «Вариант (Models)» или вкладки, карточку модели добавили)."""
+    codes = {code_key(c) for (c,) in db.execute('SELECT model_code FROM model')}
+    return [wid for wid, mk, sk in db.execute(
+        'SELECT w.id, k.model_key, k.spot_key FROM weld_point w JOIN weld_point_key k ON k.weld_point_id = w.id '
+        'WHERE w.spot_id IS NULL AND k.model_key IS NOT NULL AND k.spot_key IS NOT NULL')
+        if mk in codes and sk.isdigit()]
+
+
 def _step(db, name, fn, errors):
     """Шаг синхронизации в своей точке сохранения: сбой шага откатывает только его."""
     db.execute(f'SAVEPOINT {name}')
@@ -142,7 +189,8 @@ def sync_wb(db, before_facts=None):
     _, keys = _step(db, 'wb_keys', lambda: refresh_wb_keys(db), errors)
     # Перечень (Excel цеха) → пистолеты: до довязки, чтобы новые G сразу довязались в WB
     _, register = _step(db, 'register', lambda: sync_register(db), errors)
-    for wid in relinkable_gun_rows(db):
+    # довязка: G-номер появился в Перечне; модель строки определилась — карточка точки и связки
+    for wid in sorted(set(relinkable_gun_rows(db)) | set(relinkable_spot_rows(db))):
         ok, _ = _step(db, 'wb_relink', lambda w=wid: resolve_weld_point_links(db, [w]), errors)
         if ok:
             relinked += 1

@@ -29,6 +29,7 @@ from app.errors import api_error
 from app.snapshots import SNAP_CORRECTION, SNAP_MANUAL, snapshot_defect
 from app.wb_source import (
     OPEN_ISSUE_STATUSES,
+    ModelResolver,
     issue_doc_ids,
     open_issue_count,
     rebuild_issues,
@@ -418,12 +419,7 @@ def _canonical_model_code(db, raw):
     v = str(raw or '').strip()
     if not v:
         return ''
-    codes = _known_model_codes(db)
-    for c in codes:
-        if c.upper() == v.upper():
-            return c
-    pref = [c for c in codes if c.upper().startswith(v.upper())]
-    return pref[0] if len(pref) == 1 else v
+    return ModelResolver(db).known(v) or v      # то же правило, что у рабочего ключа модели WB
 
 
 def _is_known_model(db, code):
