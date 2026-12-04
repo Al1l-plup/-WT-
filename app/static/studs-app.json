@@ -1,0 +1,15 @@
+{
+  "name": "Шпильки · WeldTeam MES",
+  "short_name": "Шпильки",
+  "description": "Запись недостающих шпилек по QR машины на 3D-карте",
+  "lang": "ru",
+  "start_url": "/studs",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0d1117",
+  "theme_color": "#161b22",
+  "icons": [
+    {"src": "/static/icons/studs-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "/static/icons/studs-512.png", "sizes": "512x512", "type": "image/png"}
+  ]
+}

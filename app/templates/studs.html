@@ -6,6 +6,12 @@
   <meta name="theme-color" content="#161b22">
   <meta name="description" content="WeldTeam MES — шпильки: запись по QR машины на 3D-схеме и разбор">
   <title>Шпильки · WeldTeam MES</title>
+  <!-- «На экран Домой» (iPhone, Android): «Шпильки» открываются как приложение — без панелей браузера -->
+  <link rel="manifest" href="/static/studs-app.json">
+  <link rel="apple-touch-icon" href="/static/icons/studs-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Шпильки">
   <link rel="stylesheet" href="/static/style.css">
   <!-- 3D-карта (фрейм после QR): её код — заранее, в кэш браузера, пока оператор снимает QR -->
   <link rel="prefetch" href="/studs/3d/js/vendor/three-r180/three.module.min.js">
@@ -14,7 +20,7 @@
   <link rel="prefetch" href="/studs/3d/js/vendor/three-r180/addons/loaders/GLTFLoader.js">
   <link rel="prefetch" href="/studs/3d/js/vendor/three-r180/addons/libs/meshopt_decoder.module.js">
   <link rel="prefetch" href="/studs/3d/js/vendor/three-r180/addons/utils/BufferGeometryUtils.js">
-  <link rel="prefetch" href="/studs/3d/js/studmap3d.js?v=11">
+  <link rel="prefetch" href="/studs/3d/js/studmap3d.js?v=16">
   <link rel="prefetch" href="/studs/3d/js/studmap3d-bvh.js?v=2">
   <link rel="prefetch" href="/static/studmap3d-loader.js?v=4">
   <script src="/static/theme.js"></script>
@@ -237,7 +243,7 @@
     <div class="sp-sheet" id="sheet" hidden>
       <div class="sp-selhead">
         <img class="lg-pic" id="selPic" alt="" hidden>
-        <div><h3>Шпилька <span id="selNo"></span></h3>
+        <div><h3 id="selHead"></h3>
           <div class="meta" id="selMeta"></div></div>
       </div>
       <div class="sp-cathead" id="catHead">Вид дефекта</div>
@@ -318,6 +324,6 @@
 
 <script src="/static/vendor/jsQR.js"></script>
 <script src="/static/page-state.js?v=1"></script>
-<script src="/static/studs.js?v=30"></script>
+<script src="/static/studs.js?v=31"></script>
 </body>
 </html>

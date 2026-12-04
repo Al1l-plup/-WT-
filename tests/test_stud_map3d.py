@@ -94,13 +94,32 @@ def test_index_follows_files(app, client):
     assert before != after == _sha(os.path.join(d, 'models', 'FF.glb'))
 
 
+def test_body_refits_when_map_resizes(app):
+    """Во весь экран на телефоне окно карты из широкого становится узким и высоким: кузов вписывается заново
+    (иначе обрезан по бокам), пока его не сдвинули пальцем или мышью; при входе и выходе из полноэкранного
+    режима — всегда."""
+    with open(os.path.join(app.static_folder, 'studmap3d.js'), encoding='utf-8') as f:
+        js = f.read()
+    assert 'lastFit={box:box.clone(),dir}' in js and "controls.addEventListener('start',()=>{lastFit=null})" in js
+    assert 'f=lastFit||(fsRefit&&fitBox?{box:fitBox,dir:[cd.x,cd.y,cd.z]}:null);fsRefit=false;' in js
+    assert 'if(f)fit(f.box,f.dir,!anim)' in js and 'lastFit={box:box.clone(),dir};fitBox=lastFit.box;' in js
+    # вход и выход из полноэкранного режима — кузов вписывается заново и после поворота рукой (с того же ракурса)
+    assert 'function fsPaint(){const on=fsNow();if(on!==fsWas){fsWas=on;fsRefit=true}' in js
+    assert 'function animTo(t,p,instant){lastFit=null;' in js                       # к шпильке / двойной щелчок — не вписываем
+    # вписывается коробка кузова целиком (все 8 углов, с перспективой), а не шар вокруг неё: сбоку кузов длиннее шара
+    assert 'd=Math.max(d,q.dot(f)+Math.max(Math.abs(q.dot(r))/tx,Math.abs(q.dot(u))/ty))' in js and 'r/Math.sin(' not in js
+    # кузов уже крутили руками: при развороте во весь экран камера отъезжает — по ширине видно то же, что было
+    assert 'const k=halfSpan(a0)/halfSpan(camera.aspect);' in js and 'camera.position.sub(controls.target).multiplyScalar(k)' in js
+
+
 def test_phone_layout(client, app):
-    """Телефон: поля от 16px, всё, на что нажимают, — от 44px, страница не уезжает вбок."""
+    """Телефон: поля от 16px, всё, на что нажимают, — от 44px (кнопки моделей, участков и сторон над картой —
+    34px: по просьбе цеха на 10 px ниже, чтобы не закрывали кузов), страница не уезжает вбок."""
     _model(app, 'A13T')
     html = client.get('/studs/3d').get_data(as_text=True)
     assert 'name="viewport" content="width=device-width, initial-scale=1.0"' in html
     assert 'font-size:16px' in re.search(r'input\[type=text\][^}]*\}', html).group(0)
-    assert '@media(pointer:coarse){.chip,.stn .chip{height:44px;min-width:44px}.opt{min-height:44px}' in html
+    assert '@media(pointer:coarse){.chip,.stn .chip{height:34px;min-width:34px}.opt{min-height:44px}' in html
     assert 'min-height:44px' in re.search(r'\.back\{[^}]*\}', html).group(0)
 
 

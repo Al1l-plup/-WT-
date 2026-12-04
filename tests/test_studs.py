@@ -209,6 +209,48 @@ def test_vin_lookup_by_top_qr_opens_scheme(client):
     assert client.get('/api/studs/vin', query_string={'qr': 'https://example.kz'}).status_code == 400
 
 
+def test_scheme_by_model_name():
+    schemes = [('P01G', 'Tank 300'), ('A01', 'Haval Jolion'), ('CS55', 'Changan CS55 Plus'), ('A13T', 'Chery Tiggo 2 Pro')]
+    f = lambda t: st.scheme_by_model_name(t, schemes)  # noqa: E731
+    assert f('HAVAL_JOLION') == 'A01' and f('TANK_300') == 'P01G' and f('GWM_TANK_300') == 'P01G'   # марка спереди — ок
+    assert f('CHANGAN_CS55PLUS') == 'CS55' and f('CHERY_TIGGO2_PRO') == 'A13T'
+    assert f('NEW_MODEL_X') is None and f('HAVAL_JOLION_PRO') is None and f('') is None and f(None) is None
+    assert st.scheme_by_model_name('GWM_TANK_300', schemes + [('X1', 'GWM Tank 300')]) is None   # две схемы — выбирают руками
+
+
+def test_vin_lookup_opens_scheme_by_model_name_without_choice(client):
+    """HAVAL_JOLION в списке моделей нет, но это название схемы на сайте — схема открывается сразу."""
+    qr = 'LGWEF6A57MH000003' + 'GW-A01-TEST|TC_KZ_E-KZ.0000.00002|HAVAL_JOLION|1500 кг|'
+    r = client.get('/api/studs/vin', query_string={'qr': qr}).get_json()
+    assert (r['model_token'], r['scheme_code'], r['scheme_source'], r['no_scheme']) == ('HAVAL_JOLION', 'A01', 'qr', False)
+    qr = 'LGWEF6A57MH000004' + 'GW-P01-TEST|TC_KZ_E-KZ.0000.00003|GWM TANK 300|2500 кг|'
+    assert client.get('/api/studs/vin', query_string={'qr': qr}).get_json()['scheme_code'] == 'P01G'
+
+
+def test_studs_page_installs_as_home_screen_app(app, client):
+    """«На экран Домой»: «Шпильки» открываются как приложение — без панелей браузера (на iPhone иначе нельзя)."""
+    import json
+    html = client.get('/studs').get_data(as_text=True)
+    assert '<link rel="manifest" href="/static/studs-app.json">' in html
+    assert '<meta name="apple-mobile-web-app-capable" content="yes">' in html and 'href="/static/icons/studs-180.png"' in html
+    r = client.get('/static/studs-app.json')
+    assert r.status_code == 200
+    m = json.loads(r.get_data(as_text=True))
+    assert (m['start_url'], m['scope'], m['display']) == ('/studs', '/', 'standalone')
+    for icon in m['icons']:
+        assert os.path.isfile(os.path.join(app.static_folder, icon['src'].removeprefix('/static/')))
+    assert os.path.isfile(os.path.join(app.static_folder, 'icons', 'studs-180.png'))
+
+
+def test_one_photo_records_each_picked_stud(app, client):
+    """Несколько шпилек за раз: страница шлёт по записи на шпильку с тем же фото и видом — каждая записана."""
+    vin = 'LGWEF6A57MH000005'
+    ids = [_post_record(client, vin=vin, scheme='A01', stud_no=no).get_json()['record']['id'] for no in (2001, 2002)]
+    assert len(set(ids)) == 2
+    recs = client.get('/api/studs/records', query_string={'vin': vin}).get_json()['records']
+    assert sorted(r['stud_no'] for r in recs) == [2001, 2002]
+
+
 def test_tiggo4_has_no_scheme_and_is_not_learned(client):
     """Tiggo 4 (T19) — модель известна, схемы шпилек нет. Подсказки по началу VIN нет (у Tiggo 4 и
     Tiggo 2 Pro оно одинаковое), а ручной выбор оператора не привязывает Tiggo 4 к чужой схеме."""
@@ -257,7 +299,7 @@ def test_model_tokens_admin(client, register_client):
     assert client.delete('/api/studs/model-tokens/CHERY_TIGGO2_PRO').get_json()['status'] == 'success'
     assert client.delete('/api/studs/model-tokens/CHERY_TIGGO2_PRO').status_code == 404
     r = client.get('/api/studs/vin', query_string={'qr': T2P_QR}).get_json()
-    assert r['model_token'] == 'CHERY_TIGGO2_PRO' and r['scheme_source'] != 'qr'     # забыта — выберут заново
+    assert (r['model_token'], r['scheme_code'], r['scheme_source']) == ('CHERY_TIGGO2_PRO', 'A13T', 'qr')  # по названию схемы
 
 
 # ── запись оператора ─────────────────────────────────────────────────────────

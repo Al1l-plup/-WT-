@@ -325,7 +325,7 @@ def test_analytics_frame_has_only_3d(app, client):
     _model(app, 'A13T')
     html = client.get('/studs/3d?ctx=analytics&weeks=0').get_data(as_text=True)
     assert 'document.documentElement.className="embed ctx-analytics";' in html
-    assert 'html.ctx-analytics .side,html.ctx-analytics #ttl,html.ctx-analytics #stats{display:none}' in html
+    assert 'html.ctx-analytics .side{display:none}' in html
     with open(os.path.join(app.static_folder, 'studmap3d.js'), encoding='utf-8') as f:
         js = f.read()
     assert 'setDefects:def=>{DEF=def||' in js
@@ -432,9 +432,9 @@ def test_map_frame_api(app):
     with open(os.path.join(app.static_folder, 'studmap3d.js'), encoding='utf-8') as f:
         js = f.read()
     assert 'window.SM={ready:false,' in js
-    for name in ('info:', 'onChange:', 'setDone:', 'select:', 'station:', 'fullscreen:'):
+    for name in ('info:', 'onChange:', 'setDone:', 'setPicked:', 'select:', 'station:', 'fullscreen:'):
         assert name in js, name
-    assert "if(REC&&m&&m.kind==='reg'&&!quiet&&typeof window.__smRecordStud==='function')" in js
+    assert "if(REC&&m&&m.kind==='reg'){if(!quiet&&typeof window.__smRecordStud==='function')" in js
     assert "FRAME.classList.toggle('sm-fs',on)" in js                     # iPhone: окно карты растягивает страница
     assert 'DONE.has(m.id)?cDone:cStud' in js and "(done?' ✓':'')" in js
     with open(os.path.join(app.static_folder, 'studmap3d-loader.js'), encoding='utf-8') as f:
@@ -454,11 +454,56 @@ def test_phone_shows_only_models_over_the_map(app, client):
     html = client.get('/studs/3d?ctx=record').get_data(as_text=True)
     phone = re.search(r'@media\(max-width:700px\)\{(.*?)\n\}', html, re.S).group(1)
     assert '.views [data-v]{display:none}' in phone
-    assert 'html.embed:not(.fs) #ttl,html.embed:not(.fs) #stats,html.embed:not(.fs) #stn,html.embed:not(.fs) .views{display:none}' in phone
-    assert '.stn{flex-wrap:nowrap}' in phone and 'min-width:44px' in phone
+    assert 'html.embed:not(.fs) #stn,html.embed:not(.fs) .views{display:none}' in phone
+    assert '.stn{flex-wrap:nowrap}' in phone and 'min-width:34px' in phone
     with open(os.path.join(app.static_folder, 'studmap3d.js'), encoding='utf-8') as f:
         js = f.read()
     assert "matches?'Всё':'Весь кузов'" in js and "IDX.models[k].brand+' '+k" in js
+
+
+def test_3d_has_no_title_or_counter_small_chips_and_wh(app, client):
+    """Над картой — только кнопки моделей и участков: без «Шпильки · <модель>» и «N шпилек»; кнопки
+    моделей, участков и сторон на 10 px ниже (34 px на телефоне); участок колёсных арок подписан WH."""
+    _model(app, 'A13T')
+    for ctx in ('', '?ctx=record', '?ctx=analytics&weeks=0'):
+        html = client.get('/studs/3d' + ctx).get_data(as_text=True)
+        assert '<h1 id="ttl" class="vh">' in html and 'id="stats"' not in html   # название — только для диктора
+        assert '.chip{height:30px;' in html and '@media(pointer:coarse){.chip,.stn .chip{height:34px;min-width:34px}' in html
+    with open(os.path.join(app.static_folder, 'studmap3d.js'), encoding='utf-8') as f:
+        js = f.read()
+    with open(os.path.join(app.static_folder, 'studs.js'), encoding='utf-8') as f:
+        page = f.read()
+    assert "$('#stats')" not in js and 'Арки' not in js and 'Арки' not in page
+
+
+def test_analytics_labels_button(app, client):
+    """«Аналитика»: короткая кнопка «№» — номера шпилек на 3D скрыть / показать, выбор запоминается."""
+    _model(app, 'A13T')
+    html = client.get('/studs/3d?ctx=analytics&weeks=0').get_data(as_text=True)
+    assert 'id="lbBtn"' in html and '>№</button>' in html
+    assert '.lbb{display:none;' in html and 'html.ctx-analytics .lbb{display:block}' in html   # только в «Аналитике»
+    with open(os.path.join(app.static_folder, 'studmap3d.js'), encoding='utf-8') as f:
+        js = f.read()
+    assert "const LBK='studmap-labels';" in js and "if(CTX==='analytics'){try{if(localStorage.getItem(LBK)==='0')setLabels(false)}" in js
+    assert "if((!on&&!hi(m))||!visible(m)||(m.occ&&!hi(m)))" in js        # номера скрыты — выбранная видна
+
+
+def test_record_picks_several_studs(app, client):
+    """«Записать»: шпильки на 3D выбираются по одной, по две, по три… (нажали ещё раз — снята); внизу карты
+    «Записать (N)»; одно фото и один вид дефекта — запись по каждой выбранной."""
+    _model(app, 'A13T')
+    html = client.get('/studs/3d?ctx=record').get_data(as_text=True)
+    assert 'id="pick"' in html and 'id="pickGo"' in html and 'html.fs .pick:not([hidden]){display:flex}' in html
+    with open(os.path.join(app.static_folder, 'studmap3d.js'), encoding='utf-8') as f:
+        js = f.read()
+    # нажатая шпилька уходит странице, карта остаётся во весь экран; выбор страница возвращает через setPicked
+    assert "if(REC&&m&&m.kind==='reg'){if(!quiet&&typeof window.__smRecordStud==='function')window.__smRecordStud({no:m.id});return}" in js
+    assert 'setPicked:nums=>{PICK=new Set(' in js and "window.__smRecordGo()" in js and 'fullscreen(false);window.__smRecordStud' not in js
+    with open(os.path.join(app.static_folder, 'studs.js'), encoding='utf-8') as f:
+        page = f.read()
+    assert 'function toggleStud(no)' in page and 'w.__smRecordGo = ' in page and 'w.__smRecordClear = clearPicks' in page
+    assert "for (const no of S.sels.slice())" in page and "fd.append('stud_no', String(no))" in page
+    assert 'S.sel ' not in page.replace('S.sel ?', '')                                # одна шпилька — только при чтении старого
 
 
 def test_read_only_department_sees_analytics(app, register_client):

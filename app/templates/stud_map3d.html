@@ -11,7 +11,7 @@
 <script>window.STUDMAP_ROOT='/studs/3d/data/';window.STUDMAP_INDEX={{ index|tojson }};window.STUDMAP_CTX={{ ctx|tojson }};window.STUDMAP_DEFQ={{ defq|tojson }};</script>
 <script src="/static/studmap3d-loader.js?v=4"></script>
 <script type="importmap">{"imports":{"three":"/studs/3d/js/vendor/three-r180/three.module.min.js","three/addons/":"/studs/3d/js/vendor/three-r180/addons/"}}</script>
-<script type="module" src="/studs/3d/js/studmap3d.js?v=11"></script>
+<script type="module" src="/studs/3d/js/studmap3d.js?v=16"></script>
 {% endif %}
 <style>
 /* VOICE: precise, calm workshop instrument — every mark on screen is data
@@ -24,8 +24,8 @@
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip;display:flex;flex-direction:column}
 .top{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 18px;padding:14px max(2vw,16px);border-bottom:1px solid var(--line)}
-h1{margin:0;font:800 32px/1.05 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;text-wrap:balance}
-#stats{color:var(--mute);font-size:14px}
+/* название модели — только для экранного диктора: над картой — кнопки моделей и участков, без заголовка и счётчика */
+.vh{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .app{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 340px}
 .stage{position:relative;overflow:hidden;background:radial-gradient(120% 90% at 50% 40%,#ffffff 0%,#e6e8eb 75%);touch-action:none}
 .stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
@@ -33,7 +33,7 @@ h1{margin:0;font:800 32px/1.05 system-ui,-apple-system,"Segoe UI",Roboto,sans-se
 .views{position:absolute;top:12px;left:12px;right:12px;display:flex;flex-wrap:wrap;gap:6px;pointer-events:none}
 .views button{pointer-events:auto}.views .sidech{border-color:var(--stud);font-weight:600}.views .sidech[aria-pressed=true]{background:var(--stud);color:#1a1206}
 button{font:inherit;color:inherit;cursor:pointer}
-.chip{height:40px;padding:0 12px;border-radius:8px;border:1px solid var(--line);background:var(--ov);font-size:14px;font-weight:600}
+.chip{height:30px;padding:0 10px;border-radius:7px;border:1px solid var(--line);background:var(--ov);font-size:13px;font-weight:600}
 .chip:hover{border-color:#a9aeb4}
 :focus-visible{outline:2px solid var(--stud);outline-offset:2px}
 .legend{position:absolute;left:12px;bottom:12px;display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--mute);background:var(--ov);padding:8px 12px;border-radius:8px;pointer-events:none;max-width:calc(100% - 24px)}
@@ -42,7 +42,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 .readout:empty{display:none}
 .stn{display:flex;flex-wrap:wrap;gap:6px;width:100%;margin-top:6px}
 .stn[hidden]{display:none}
-.stn .chip{height:40px}.mdl{margin:0 0 4px}.mdl .chip[aria-pressed=true]{background:var(--ink);color:var(--bg2);border-color:var(--ink)}.stn .chip[aria-pressed=true]{background:var(--stud);color:#1a1206;border-color:var(--stud)}
+.stn .chip{height:30px}.mdl{margin:0 0 4px}.mdl .chip[aria-pressed=true]{background:var(--ink);color:var(--bg2);border-color:var(--ink)}.stn .chip[aria-pressed=true]{background:var(--stud);color:#1a1206;border-color:var(--stud)}
 .labels{position:absolute;inset:0;pointer-events:none;overflow:hidden}
 .lb{pointer-events:auto;cursor:pointer;font-family:inherit;line-height:1.3;touch-action:none}
 .lb::after{content:'';position:absolute;inset:-9px -6px}   /* bigger finger target than the visible number */
@@ -91,10 +91,10 @@ textarea{width:100%;height:140px;font:12px/1.4 ui-monospace,monospace;background
 .eng{border-top:1px solid var(--line);padding-top:6px}.eng summary{min-height:44px;display:flex;align-items:center;font-weight:700;color:var(--mute);cursor:pointer;list-style-position:inside}
 .engin{display:flex;flex-direction:column;gap:22px;padding-top:12px}
 @media(max-width:900px){body{height:auto;display:block}.app{grid-template-columns:minmax(0,1fr)}.stage{height:64vh;min-height:360px}.side{border-left:0;border-top:1px solid var(--line);overflow:visible}}
-@media(pointer:coarse){.chip,.stn .chip{height:44px;min-width:44px}.opt{min-height:44px}.opt input{width:24px;height:24px}.seg button,.btn{height:46px}}
-@media(max-width:600px){h1{font-size:22px}.top{padding:10px 12px}#stats{font-size:13px}
+@media(pointer:coarse){.chip,.stn .chip{height:34px;min-width:34px}.opt{min-height:44px}.opt input{width:24px;height:24px}.seg button,.btn{height:46px}}
+@media(max-width:600px){.top{padding:10px 12px}
   .stn,.views{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.stn::-webkit-scrollbar,.views::-webkit-scrollbar{display:none}
-  .stn .chip,.views .chip{flex:none}.views{pointer-events:auto;left:8px;right:8px;top:8px}.chip{padding:0 12px}
+  .stn .chip,.views .chip{flex:none}.views{pointer-events:auto;left:8px;right:8px;top:8px}.chip{padding:0 10px}
   .legend{display:none}.readout{top:auto;bottom:10px;left:8px;right:8px;white-space:normal;font-size:13px}.prog{top:60px}
   .stage{height:70vh}}
 .back{display:inline-flex;align-items:center;min-height:44px;margin:-8px 4px -8px 0;color:var(--mute);font-weight:600;font-size:15px;text-decoration:none;flex:none}
@@ -102,10 +102,10 @@ textarea{width:100%;height:140px;font:12px/1.4 ui-monospace,monospace;background
 html.embed .back{display:none}
 #eng{display:none}   /* «Для инженера» (узлы, слои CAD, разметка) — не показываем */
 .card[hidden]{display:none}
-html.embed h1{font-size:20px}html.embed .top{padding:8px 12px}
+html.embed .top{padding:8px 12px}
 html.lock #mdl{display:none !important}
 /* «Аналитика»: под картой своя панель — у карты только 3D (без подсказки, списка, поиска, цвета, заголовка) */
-html.ctx-analytics .side,html.ctx-analytics #ttl,html.ctx-analytics #stats{display:none}
+html.ctx-analytics .side{display:none}
 html.ctx-analytics .app{grid-template-columns:minmax(0,1fr)}
 html.ctx-analytics body{height:100%;display:flex}html.ctx-analytics .stage{height:auto;min-height:300px}
 html.ctx-record .side{display:none}html.ctx-record .app{grid-template-columns:minmax(0,1fr)}
@@ -114,16 +114,26 @@ html.ctx-record body{height:100%;display:flex}html.ctx-record .stage{height:auto
    виды «Изо / Спереди …» не показываем совсем — кузов крутят пальцем; участки и модели — в одну строку */
 @media(max-width:700px){
   .views [data-v]{display:none}
-  html.embed:not(.fs) #ttl,html.embed:not(.fs) #stats,html.embed:not(.fs) #stn,html.embed:not(.fs) .views{display:none}
+  html.embed:not(.fs) #stn,html.embed:not(.fs) .views{display:none}
   html.embed:not(.fs) .mdl{margin:0}
-  .stn{flex-wrap:nowrap}.stn .chip{flex:1 1 auto;min-width:44px;padding:0 6px;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .stn{flex-wrap:nowrap}.stn .chip{flex:1 1 auto;min-width:34px;padding:0 6px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 }
 .fpsm{position:absolute;left:8px;bottom:8px;z-index:4;max-width:calc(100% - 16px);padding:4px 8px;border-radius:6px;background:rgba(0,0,0,.72);color:#fff;font:12px/1.35 ui-monospace,monospace;pointer-events:none}   /* ?fps=1 */
+/* «Аналитика»: кнопка «№» — номера шпилек на 3D показать / скрыть (выбор запоминается) */
+.lbb{display:none;top:64px;font:700 18px/1 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+html.ctx-analytics .lbb{display:block}.lbb.off{color:var(--mute);text-decoration:line-through}
+html.ctx-analytics .prog{top:116px}
+/* «Записать»: выбрано несколько шпилек — внизу карты «Записать (N)» (во весь экран; без него — карточка записи на странице) */
+.pick{position:absolute;left:8px;right:8px;bottom:8px;z-index:4;display:none;align-items:center;gap:8px;padding:6px;border-radius:10px;border:1px solid var(--stud);background:var(--ov);box-shadow:0 2px 10px rgba(0,0,0,.18)}
+html.fs .pick:not([hidden]){display:flex}
+.pick span{flex:1;min-width:0;padding-left:6px;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pick .btn{flex:none;height:44px}.pick .x{width:44px;padding:0;font-size:18px}
+html.ctx-record .readout{display:none}
 .nodata{max-width:640px;margin:40px auto;padding:20px;border:1px solid var(--line);border-radius:10px;background:var(--bg2);font-size:15px;line-height:1.5}
 </style>
 </head>
 <body>
-<header class="top"><a class="back" href="/studs">← Шпильки</a><nav class="stn mdl" id="mdl" aria-label="Модель" hidden></nav><h1 id="ttl">Карта шпилек</h1><span id="stats">Кузов собран из 5 CAD-узлов в системе координат автомобиля</span><nav class="stn" id="stn" aria-label="Участок"></nav></header>
+<header class="top"><a class="back" href="/studs">← Шпильки</a><nav class="stn mdl" id="mdl" aria-label="Модель" hidden></nav><h1 id="ttl" class="vh">Карта шпилек</h1><nav class="stn" id="stn" aria-label="Участок"></nav></header>
 {% if not index.order %}<div class="nodata"><b>Модели 3D-карты не установлены.</b><br>Положите папку <code>studmap3d</code> (по папке на модель: <code>studs.json</code>, <code>catalog.json</code>, <code>models\*.glb</code>) в папку данных сервера рядом с базой и обновите страницу.</div>{% else %}
 <main class="app">
   <section class="stage" id="stage" aria-label="3D-модель кузова">
@@ -131,6 +141,8 @@ html.ctx-record body{height:100%;display:flex}html.ctx-record .stage{height:auto
       <button class="chip" data-v="iso">Изо</button><button class="chip" data-v="front">Спереди</button><button class="chip" data-v="back">Сзади</button><button class="chip" data-v="left">Слева</button><button class="chip" data-v="right">Справа</button><button class="chip" data-v="top">Сверху</button><button class="chip" data-v="bottom">Снизу</button>
     </div>
     <button class="fsb" id="fsBtn" type="button" aria-label="Во весь экран">⛶</button>
+    <button class="fsb lbb" id="lbBtn" type="button" aria-pressed="true" aria-label="Скрыть номера шпилек" title="Скрыть номера шпилек">№</button>
+    <div class="pick" id="pick" hidden><span id="pickTxt"></span><button class="btn pri" id="pickGo" type="button">Записать</button><button class="btn x" id="pickClr" type="button" aria-label="Снять выбор" title="Снять выбор">✕</button></div>
     <div class="legend"><span><i class="dot" style="background:var(--stud)"></i>Шпилька с номером</span><span>Шпильки с другой стороны листа — в виде «Снизу» / «Сверху»</span></div>
     <div class="readout" id="ro"></div>
     <div class="labels" id="labels"></div>
