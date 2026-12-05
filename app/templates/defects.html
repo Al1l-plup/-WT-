@@ -172,13 +172,30 @@
     .pm-note h3{margin:0 0 .5rem;font-size:16px}
     .pm-note p{margin:0 0 .75rem;font-size:14px;line-height:1.45}
     .pm-note .btn{width:100%;min-height:44px;justify-content:center}
-    .pm-edit{width:100%;height:100vh;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:none;background:#000;color:#fff}
+    /* пока окно открыто, страница под ним не листается и не обновляется жестом вниз: иначе палец у края
+       фото тянул страницу, у Chrome прыгала адресная строка, и фото дёргалось вверх-вниз */
+    html.pm-lock,html.pm-lock body{overflow:hidden;overscroll-behavior:none}
+    .pm-edit{width:100%;height:100vh;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:none;background:#000;color:#fff;
+      overflow:hidden;overscroll-behavior:none}
+    /* жесты внутри окна — не прокрутка (ряд кодов листается сам: pan-x ниже) */
+    .pm-head,.pm-foot{touch-action:none}
     .pm-edit[open]{display:flex;flex-direction:column}
     .pm-head{flex:none;display:flex;align-items:center;gap:.25rem;min-height:48px;padding:env(safe-area-inset-top) .5rem 0 .25rem}
     .pm-x{flex:none;min-width:44px;min-height:44px;background:none;border:none;color:inherit;font-size:20px;cursor:pointer}
-    .pm-title{min-width:0;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .pm-stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden}
+    /* подсказка — до двух строк: код и его название видны целиком */
+    .pm-title{min-width:0;font-size:14px;line-height:1.25;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+    .pm-stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden;touch-action:none}
     .pm-stage canvas{display:block;touch-action:none}   /* палец рисует, а не листает страницу */
+    /* коды дефектов — штампы: один ряд, листается вбок; коды этого дефекта первыми (красная рамка) */
+    .pm-codes{flex:none;display:flex;gap:6px;overflow-x:auto;padding:.4rem max(.75rem,env(safe-area-inset-right)) .1rem max(.75rem,env(safe-area-inset-left));
+      touch-action:pan-x;overscroll-behavior:contain;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+    .pm-codes[hidden]{display:none}
+    .pm-codes::-webkit-scrollbar{display:none}
+    .pm-codes button{flex:none;min-width:48px;min-height:44px;padding:0 10px;border:1px solid #555;border-radius:8px;background:#1b1b1b;color:#fff;
+      font:700 15px ui-monospace,Consolas,monospace;cursor:pointer}
+    .pm-codes button.pref{border-color:#ff1744}
+    .pm-codes button.pm-pen{font:600 14px system-ui,sans-serif}
+    .pm-codes button[aria-pressed=true]{background:#ff1744;border-color:#ff1744}
     .pm-foot{flex:none;display:flex;gap:8px;padding:.5rem max(.75rem,env(safe-area-inset-right)) calc(.5rem + env(safe-area-inset-bottom)) max(.75rem,env(safe-area-inset-left))}
     .pm-foot .btn{flex:1;min-height:44px;justify-content:center}
 
@@ -485,7 +502,7 @@
 <button type="button" id="regFab" class="fab" aria-label="Зафиксировать дефект" title="Зафиксировать дефект" hidden>＋</button>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="/static/photo-mark.js?v=3"></script>
+<script src="/static/photo-mark.js?v=4"></script>
 <script>
 const $ = id => document.getElementById(id);
 let ME = {}, BOARD = {open:[], unresolved:[], closed:[]}, TAB = 'mine', openId = null;
@@ -1259,7 +1276,7 @@ function renderDetail(res){
   const addAtStage = s => !!tgt && tgt.stage_id != null && tgt.stage_id === s.stage_id;
   const addAtOcc = o => !!tgt && tgt.stage_id == null && tgt.occurrence_id === o.id;
   const addOrphan = !!tgt && !res.stages.some(addAtStage) && !occList.some(addAtOcc);
-  const uploadCtl = `<label class="btn btn-ghost btn-sm" style="align-self:center">📷 Добавить фото<input type="file" accept="image/*" multiple hidden onchange="uploadPhoto(${d.UniqueID}, this)"></label>`;
+  const uploadCtl = `<label class="btn btn-ghost btn-sm" style="align-self:center">📷 Добавить фото<input type="file" accept="image/*" multiple hidden data-pm-code="${esc(d.problem_code || '')}" onchange="uploadPhoto(${d.UniqueID}, this)"></label>`;
   const photosRow = (list, canAdd) => (list.length || canAdd)
     ? `<div class="photos" style="margin-top:.4rem">${list.map(photoChip).join('')}${canAdd ? uploadCtl : ''}</div>` : '';
 
@@ -1363,7 +1380,7 @@ function renderDetail(res){
       </div>
       <div class="act-form" id="otkrej-${d.UniqueID}" hidden>
         <div class="fgroup"><label class="lbl">Почему не согласовано (обязательно)</label><textarea id="otkr-${d.UniqueID}" placeholder="что не так с точкой…"></textarea></div>
-        <div class="fgroup"><label class="lbl">Фото (обязательно) — подтвердите, что точка не закрыта</label><input type="file" accept="image/*" multiple id="otkrejph-${d.UniqueID}"></div>
+        <div class="fgroup"><label class="lbl">Фото (обязательно) — подтвердите, что точка не закрыта</label><input type="file" accept="image/*" multiple id="otkrejph-${d.UniqueID}" data-pm-code="${esc(d.problem_code || '')}"></div>
         <button class="btn btn-warn btn-sm" onclick="rejectOtk(${d.UniqueID})">Вернуть закрывшему отделу</button>
       </div>`;
   }
@@ -1524,6 +1541,13 @@ function flash(id, type, msg){
   if (el) showAlert(el, type, msg);
   else toast(msg);   // окно уже закрыли — сообщение всё равно должны увидеть
 }
+
+// Редактор фото (photo-mark.js): какие коды показать первыми — выбранные в форме фиксации
+window.photoMarkCodesFor = input => {
+  if (input.id === 'regPhoto') return [...document.querySelectorAll('#regPoints .rp-code')].map(s => s.value).filter(Boolean);
+  if (input.id === 'manPhoto') return [$('manCodeInput').value].filter(Boolean);
+  return [];                                  // карточка: data-pm-code у поля
+};
 
 // ── Регистрация (ОТК) ──
 function initRegistration(){

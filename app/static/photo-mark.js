@@ -7,7 +7,12 @@
    - Встроенный редактор телефона браузер открыть не может, поэтому редактор свой.
    - На Android окно выбора файла может не предлагать камеру (Android 14+ открывает галерею),
      поэтому выбор источника свой. На iPhone такой выбор уже встроен в браузер, второй не нужен.
-   - Сайт работает по HTTP, поэтому камера открывается через capture: это не требует HTTPS. */
+   - Сайт работает по HTTP, поэтому камера открывается через capture: это не требует HTTPS.
+   - Коды дефектов — кнопки-штампы (/api/defect_codes): выбрал код, нажал на фото — кольцо и код.
+     Коды этого дефекта первыми: страница может задать window.photoMarkCodesFor(input) → ['LP', …]
+     или атрибут поля data-pm-code="LP,CR".
+   - Пока окно открыто, страница под ним не листается: иначе палец у края фото тянул страницу,
+     у Chrome прыгала адресная строка, и фото дёргалось вверх-вниз. */
 (function () {
   'use strict';
 
@@ -31,8 +36,11 @@
   let shown = null;        // {el, onDismiss}
   let skipPop = false;     // свой history.back() при закрытии кнопкой: странице о нём знать незачем
 
+  // страница под окном не листается (и не обновляется жестом вниз), пока окно открыто
+  const lock = on => document.documentElement.classList.toggle('pm-lock', on);
   function show(el, onDismiss) {
     shown = {el, onDismiss};
+    lock(true);
     el.showModal();
     history.pushState({photoDialog: true}, '', location.href);
   }
@@ -40,6 +48,7 @@
     if (!shown) return;
     const {el} = shown;
     shown = null;
+    lock(false);
     if (el.open) el.close();
     skipPop = true;
     history.back();
@@ -53,6 +62,7 @@
     if (!shown) return;
     const d = shown;
     shown = null;
+    lock(false);
     if (d.el.open) d.el.close();
     e.stopImmediatePropagation();
     d.onDismiss();
@@ -168,7 +178,23 @@
     openChooser(e.target);
   }, true);
 
-  // ── Редактор: рисование пальцем, отмена последней линии, готово ──
+  // ── Коды дефектов для штампов: один запрос на страницу; нет связи — редактор без штампов ──
+  let codesP = null;
+  const loadCodes = () => (codesP = codesP || fetch('/api/defect_codes', {credentials: 'same-origin'})
+    .then(r => (r.ok ? r.json() : []))
+    .then(list => (Array.isArray(list) ? list.filter(c => c && c.code) : []))
+    .catch(() => { codesP = null; return []; }));
+  // «LP — Lack of Penetration / Непровар» → русская часть, если есть
+  const shortName = n => { const t = String(n || ''); const i = t.lastIndexOf(' / '); return i >= 0 ? t.slice(i + 3) : t; };
+  function preferredCodes(input) {
+    let list = [];
+    try { if (typeof window.photoMarkCodesFor === 'function') list = window.photoMarkCodesFor(input) || []; } catch { list = []; }
+    if (!list.length && input && input.dataset.pmCode) list = input.dataset.pmCode.split(',');
+    return [...new Set(list.map(c => String(c).trim()).filter(Boolean))];
+  }
+  const escHtml = t => String(t).replace(/[&<>"']/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]));
+
+  // ── Редактор: линия пальцем или штамп кода дефекта, отмена последнего, готово ──
   function buildEditor() {
     const el = makeDialog('pm-edit', 'Пометки на фото', `
       <div class="pm-head">
@@ -176,13 +202,16 @@
         <span class="pm-title" aria-live="polite"></span>
       </div>
       <div class="pm-stage"><canvas aria-label="Фото: проведите пальцем, чтобы отметить место"></canvas></div>
+      <div class="pm-codes" role="group" aria-label="Чем отмечать: линия или код дефекта" hidden></div>
       <div class="pm-foot">
         <button type="button" class="btn btn-ghost pm-undo">↶ Отменить</button>
         <button type="button" class="btn btn-primary pm-done">Готово</button>
       </div>`);
     const stage = el.querySelector('.pm-stage'), cv = el.querySelector('canvas'), ctx = cv.getContext('2d');
     const title = el.querySelector('.pm-title'), undo = el.querySelector('.pm-undo'), done = el.querySelector('.pm-done');
-    let img = null, strokes = [], current = null, finish = null, source = null;
+    const bar = el.querySelector('.pm-codes');
+    // actions: {t:'line', pts:[…]} | {t:'stamp', p, code}; tool: '' — линия, иначе код штампа
+    let img = null, actions = [], current = null, finish = null, source = null, tool = '', prefix = '', names = {};
 
     function fit() {                             // фото целиком на экране, в том числе после поворота
       if (!img) return;
@@ -191,47 +220,108 @@
       cv.style.width = Math.floor(cv.width * s) + 'px';
       cv.style.height = Math.floor(cv.height * s) + 'px';
     }
+    const k = () => cv.width / (parseFloat(cv.style.width) || cv.width);   // пикселей фото в 1px экрана
     function dot(p) { ctx.beginPath(); ctx.arc(p.x, p.y, ctx.lineWidth / 2, 0, Math.PI * 2); ctx.fill(); }
     function line(a, b) { ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); }
+    // штамп: кольцо вокруг места и код в красной табличке справа сверху (не выходит за край фото)
+    function stamp(a) {
+      const u = a.u, r = 15 * u, font = Math.round(16 * u), pad = 4 * u;
+      ctx.save();
+      ctx.lineWidth = 3 * u;
+      ctx.strokeStyle = '#fff';
+      ctx.beginPath(); ctx.arc(a.p.x, a.p.y, r + 1.5 * u, 0, Math.PI * 2); ctx.stroke();   // светлая кайма: видно на тёмном металле
+      ctx.strokeStyle = INK;
+      ctx.beginPath(); ctx.arc(a.p.x, a.p.y, r, 0, Math.PI * 2); ctx.stroke();
+      ctx.font = `700 ${font}px system-ui, sans-serif`;
+      const w = ctx.measureText(a.code).width + pad * 2, h = font + pad * 2;
+      let x = a.p.x + r * 0.75, y = a.p.y - r * 0.75 - h;
+      x = Math.max(0, Math.min(x, cv.width - w));
+      y = Math.max(0, Math.min(y, cv.height - h));
+      ctx.fillStyle = INK;
+      ctx.fillRect(x, y, w, h);
+      ctx.fillStyle = '#fff';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(a.code, x + pad, y + h / 2 + u);
+      ctx.restore();
+    }
+    function draw(a) {
+      if (a.t === 'stamp') { stamp(a); return; }
+      dot(a.pts[0]);
+      a.pts.forEach((p, i) => { if (i) line(a.pts[i - 1], p); });
+    }
     function paint() {
       ctx.drawImage(img, 0, 0, cv.width, cv.height);
-      strokes.forEach(s => { dot(s[0]); s.forEach((p, i) => { if (i) line(s[i - 1], p); }); });
+      actions.forEach(draw);
     }
     function position(e) {
       const r = cv.getBoundingClientRect();
       return {x: (e.clientX - r.left) * cv.width / r.width, y: (e.clientY - r.top) * cv.height / r.height};
     }
+    const onPhoto = p => p.x >= 0 && p.y >= 0 && p.x <= cv.width && p.y <= cv.height;
+    function hint() {
+      title.textContent = prefix + (tool ? `Нажмите на место дефекта: «${tool}»${names[tool] ? ' — ' + names[tool] : ''}`
+                                         : 'Отметьте место пальцем или выберите код внизу');
+    }
+    function setTool(code) {
+      tool = code || '';
+      bar.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String((b.dataset.code || '') === tool)));
+      if (img) hint();
+    }
+    function renderBar(codes, pref) {
+      names = Object.fromEntries(codes.map(c => [c.code, shortName(c.name)]));
+      const order = [...pref.filter(c => names[c] !== undefined), ...codes.map(c => c.code).filter(c => !pref.includes(c))];
+      bar.innerHTML = '<button type="button" class="pm-pen" data-code="" aria-pressed="true">✏️ Линия</button>' +
+        order.map(c => `<button type="button" data-code="${escHtml(c)}"${pref.includes(c) ? ' class="pref"' : ''} aria-pressed="false"
+          aria-label="${escHtml(c + (names[c] ? ' — ' + names[c] : ''))}" title="${escHtml(names[c] || '')}">${escHtml(c)}</button>`).join('');
+      bar.hidden = !codes.length;
+      bar.scrollLeft = 0;
+      setTool('');
+    }
+    bar.addEventListener('click', e => {
+      const b = e.target.closest('button');
+      if (b) setTool(b.dataset.code === tool ? '' : b.dataset.code);   // ещё раз по коду — снова линия
+    });
 
-    cv.addEventListener('pointerdown', e => {
+    // рисовать можно начать и с чёрного поля вокруг фото: палец у края не тянет страницу
+    stage.addEventListener('pointerdown', e => {
       if (!e.isPrimary || !img) return;          // второй палец не рисует
       e.preventDefault();
-      cv.setPointerCapture(e.pointerId);
-      current = [position(e)];
-      strokes.push(current);
-      dot(current[0]);
+      const p = position(e);
+      if (tool) {                                 // штамп ставится касанием, только на фото
+        if (!onPhoto(p)) return;
+        const a = {t: 'stamp', p, code: tool, u: k()};
+        actions.push(a);
+        stamp(a);
+        undo.disabled = false;
+        return;
+      }
+      stage.setPointerCapture(e.pointerId);
+      current = {t: 'line', pts: [p]};
+      actions.push(current);
+      dot(p);
       undo.disabled = false;
     });
-    cv.addEventListener('pointermove', e => {
+    stage.addEventListener('pointermove', e => {
       if (!current || !e.isPrimary) return;
       const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [];   // быстрый штрих — без углов
       (events.length ? events : [e]).forEach(ev => {
-        const p = position(ev);
-        line(current[current.length - 1], p);
-        current.push(p);
+        const p = position(ev), pts = current.pts;
+        line(pts[pts.length - 1], p);
+        pts.push(p);
       });
     });
     const endStroke = () => { current = null; };
-    cv.addEventListener('pointerup', endStroke);
-    cv.addEventListener('pointercancel', endStroke);
+    stage.addEventListener('pointerup', endStroke);
+    stage.addEventListener('pointercancel', endStroke);
 
     undo.addEventListener('click', () => {
-      strokes.pop();
-      undo.disabled = !strokes.length;
+      actions.pop();
+      undo.disabled = !actions.length;
       paint();
     });
     done.addEventListener('click', () => {
       if (!finish) return;
-      if (!strokes.length) { finish(source); return; }       // без пометок уходит исходный файл
+      if (!actions.length) { finish(source); return; }       // без пометок уходит исходный файл
       done.disabled = true;
       const name = source.name.replace(/\.[^.]+$/, '') + '.jpg', original = source;
       cv.toBlob(blob => {
@@ -245,7 +335,7 @@
       }, 'image/jpeg', JPEG_QUALITY);
     });
     el.querySelector('.pm-x').addEventListener('click', () => {
-      if (strokes.length && !window.confirm('Выйти без сохранения пометок?')) return;
+      if (actions.length && !window.confirm('Выйти без сохранения пометок?')) return;
       dismiss();
     });
     window.addEventListener('resize', fit);
@@ -253,10 +343,11 @@
     return {
       el,
       cancel() { if (finish) finish(null); },
-      edit(file, prefix) {
+      codes(list, pref) { renderBar(list, pref); },
+      edit(file, pre) {
         return new Promise(resolve => {
           const url = URL.createObjectURL(file), image = new Image();
-          source = file; strokes = []; current = null; img = null;
+          source = file; actions = []; current = null; img = null; prefix = pre;
           undo.disabled = done.disabled = true;
           title.textContent = 'Загружаем фото…';
           finish = result => {
@@ -268,16 +359,16 @@
           image.onerror = () => { if (finish) finish(file); };   // браузер не умеет этот формат: фото уходит как есть
           image.onload = () => {
             if (!finish) return;                     // пока грузилось, окно уже закрыли
-            const k = Math.min(1, MAX_DIM / Math.max(image.width, image.height));
-            cv.width = Math.round(image.width * k);
-            cv.height = Math.round(image.height * k);
+            const kk = Math.min(1, MAX_DIM / Math.max(image.width, image.height));
+            cv.width = Math.round(image.width * kk);
+            cv.height = Math.round(image.height * kk);
             img = image;
             fit();
             ctx.strokeStyle = ctx.fillStyle = INK;
             ctx.lineCap = ctx.lineJoin = 'round';
-            ctx.lineWidth = Math.max(2, Math.round(INK_CSS_PX * cv.width / parseFloat(cv.style.width)));
+            ctx.lineWidth = Math.max(2, Math.round(INK_CSS_PX * k()));
             paint();
-            title.textContent = prefix + 'Отметьте место пальцем';
+            hint();
             done.disabled = false;
           };
           image.src = url;
@@ -298,6 +389,9 @@
   }
   async function markAll(input, files) {
     editor = editor || buildEditor();
+    editor.codes([], []);
+    const pref = preferredCodes(input);
+    loadCodes().then(list => { if (editor) editor.codes(list, pref); });   // коды придут — появятся кнопки
     let cancelled = false;
     show(editor.el, () => { cancelled = true; editor.cancel(); });
     const out = [];
