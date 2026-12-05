@@ -43,6 +43,7 @@
   let sending = false;
   let logRows = [];
   let revRec = null;
+  let lastLogId = null;      // строка журнала, из которой открыли запись: подсвечена после закрытия окна
 
   // qr — сырой текст QR карты (уходит с записью), token — модель из него (пусто: нижний QR или VIN руками),
   // noScheme — модель знакома, но схемы шпилек для неё нет
@@ -68,6 +69,10 @@
   }
   function say(el, type, html) { el.innerHTML = html ? `<div class="alert alert-${type}">${html}</div>` : ''; }
   const fmtTime = ts => (ts || '').replace('T', ' ').slice(0, 16);
+  // в строке журнала на телефоне: «05.12 14:30» — год и так понятен, место нужно станции
+  const fmtShort = ts => { const t = fmtTime(ts); return t.length >= 16 ? `${t.slice(8, 10)}.${t.slice(5, 7)} ${t.slice(11, 16)}` : t; };
+  // телефон: журнал — плотные строки, фильтры под кнопкой; то же условие, что в CSS studs.html и у «Дефектов»
+  const compactMQ = window.matchMedia('(max-width: 768px), (max-width: 950px) and (max-height: 500px) and (pointer: coarse)');
 
   // ── чтение QR в телефоне ───────────────────────────────────────────────────
 
@@ -798,16 +803,29 @@
       body.innerHTML = `<tr class="empty-row"><td colspan="9">${$('fStatus').value === 'new' ? 'Все записи разобраны' : 'Записей нет'}</td></tr>`;
       return;
     }
-    body.innerHTML = logRows.map(r => `<tr data-id="${r.id}">
-      <td data-label="Когда">${esc(fmtTime(r.created_at))}</td>
-      <td data-label="VIN"><span style="font-family:ui-monospace,Consolas,monospace">${esc(r.vin)}</span></td>
-      <td data-label="Модель">${esc(r.scheme_title || r.scheme_code)}</td>
-      <td data-label="Шпилька"><b>${esc(r.stud_label)}</b><span class="text-muted text-sm">${esc(r.view_title || '')}</span></td>
-      <td data-label="Станция">${esc(r.station || '—')}</td>
-      <td data-label="Оператор">${esc(r.operator || '—')}</td>
-      <td data-label="Фото">${r.has_photo ? `<img class="sp-thumb" loading="lazy" src="/api/studs/records/${r.id}/photo" alt="Фото шпильки ${esc(r.stud_label)}">` : '—'}</td>
-      <td data-label="Категория">${r.category ? esc(r.category_label) : '—'}${r.reviewed_at ? '' : ' <span class="badge bw">не разобрано</span>'}</td>
-      <td data-label="Источник">${esc(r.source_label || '—')}</td></tr>`).join('');
+    // .lng — на компьютере, .sht — в строке телефона (studs.html); фото на телефоне — только в окне записи
+    const compact = compactMQ.matches;
+    body.innerHTML = logRows.map(r => `<tr data-id="${r.id}" tabindex="0" aria-haspopup="dialog"${r.id === lastLogId ? ' class="board-row-active"' : ''}>
+      <td data-col="when"><span class="lng">${esc(fmtTime(r.created_at))}</span><span class="sht">${esc(fmtShort(r.created_at))}</span></td>
+      <td data-col="vin" title="${esc(r.vin)}"><span style="font-family:ui-monospace,Consolas,monospace">${esc(r.vin)}</span></td>
+      <td data-col="model"><span class="lng">${esc(r.scheme_title || r.scheme_code)}</span><span class="sht">${esc(r.scheme_code || r.scheme_title)}</span></td>
+      <td data-col="stud"><b>${esc(r.stud_label)}</b><span class="lng text-muted text-sm"> ${esc(r.view_title || '')}</span></td>
+      <td data-col="station" title="${esc(r.station || '')}">${esc(r.station || '—')}</td>
+      <td data-col="op">${esc(r.operator || '—')}</td>
+      <td data-col="photo">${r.has_photo && !compact ? `<img class="sp-thumb" loading="lazy" src="/api/studs/records/${r.id}/photo" alt="Фото шпильки ${esc(r.stud_label)}">` : (r.has_photo ? '📷' : '—')}</td>
+      <td data-col="cat"${r.reviewed_at ? '' : ' title="не разобрано"'}>${r.reviewed_at ? '' : '<i class="sp-new"></i>'}${r.category ? esc(r.category_label) : '—'}${r.reviewed_at ? '' : ' <span class="lng badge bw">не разобрано</span>'}</td>
+      <td data-col="src">${esc(r.source_label || '—')}</td></tr>`).join('');
+  }
+
+  // «Фильтры · N» на телефоне: сколько условий сужают список (поиск виден и так)
+  function updateFilterCount() {
+    const n = ['fStatus', 'fScheme', 'fFrom', 'fTo'].filter(id => $(id).value && !(id === 'fStatus' && $(id).value === 'all')).length;
+    $('fCount').textContent = n ? '· ' + n : '';
+  }
+
+  function setFiltersOpen(open) {
+    $('logFilters').classList.toggle('open', open);
+    $('fToggle').setAttribute('aria-expanded', String(open));
   }
 
   function setNewCount(n) {
@@ -827,6 +845,7 @@
   // Диалог разбора: «назад» на Android закрывает диалог, а не уводит со страницы.
   function openReview(rec) {
     revRec = rec;
+    lastLogId = rec.id;
     const dlg = $('revDlg');
     $('revTitle').textContent = `Шпилька ${rec.stud_label} ·${rec.scheme_title || rec.scheme_code}`;
     $('revPhoto').src = rec.has_photo ? `/api/studs/records/${rec.id}/photo` : '';
@@ -1057,7 +1076,10 @@
       if (b) deleteRecord(+b.dataset.del, () => { renderCarRecords(); refreshMarks(); });
     });
 
-    ['fStatus', 'fScheme', 'fFrom', 'fTo'].forEach(id => $(id).addEventListener('change', loadLog));
+    ['fStatus', 'fScheme', 'fFrom', 'fTo'].forEach(id => $(id).addEventListener('change', () => { updateFilterCount(); loadLog(); }));
+    $('fToggle').addEventListener('click', () => setFiltersOpen(!$('logFilters').classList.contains('open')));
+    $('colReset').addEventListener('click', () => { if (window.ColResize) ColResize.reset('studs-log'); toast('Ширина колонок — по умолчанию'); });
+    compactMQ.addEventListener('change', () => { if (logRows.length) renderLog(); });   // фото-миниатюры — только на компьютере
     let qTimer = 0;
     $('fQ').addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTimeout(loadLog, 350); });
     $('logBody').addEventListener('click', e => {
@@ -1067,10 +1089,20 @@
       const rec = logRows.find(r => r.id === +tr.dataset.id);
       if (rec) openReview(rec);
     });
+    $('logBody').addEventListener('keydown', e => {          // строка — как кнопка: Enter / пробел
+      if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('tr[data-id]')) { e.preventDefault(); e.target.click(); }
+    });
     $('revClose').addEventListener('click', closeReview);
     $('revDlg').addEventListener('cancel', e => { e.preventDefault(); closeReview(); });
     window.addEventListener('popstate', () => { if ($('revDlg').open) $('revDlg').close(); });
     $('revSave').addEventListener('click', saveReview);
+    // окно записи закрыто: в журнале подсвечена строка, откуда пришли (на телефоне — среди десятков похожих)
+    $('revDlg').addEventListener('close', () => {
+      if ($('tabLog').hidden || !logRows.length) return;
+      renderLog();
+      const tr = document.querySelector(`#logBody tr[data-id="${lastLogId}"]`);
+      if (tr) { tr.focus({ preventScroll: true }); tr.scrollIntoView({ block: 'nearest' }); }
+    });
     $('revDelete').addEventListener('click', async () => {
       if (revRec && await deleteRecord(revRec.id)) { closeReview(); renderLog(); }
     });
@@ -1101,6 +1133,9 @@
       PageState.restoreFields('studs-log', LOG_FILTERS);
       PageState.trackFields('studs-log', LOG_FILTERS);
     }
+    updateFilterCount();
+    // ширина колонок журнала на телефоне — своя у каждого (static/col-resize.js)
+    if (window.ColResize) ColResize.attach(document.querySelector('table.sp-log'), { key: 'studs-log', enabled: compactMQ });
     renderImgList();
     renderTokenList();
     initMap();

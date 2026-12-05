@@ -102,6 +102,7 @@
     .sp-filters input,.sp-filters select{width:100%}
     .sp-thumb{width:56px;height:42px;object-fit:cover;border-radius:4px;background:var(--card2);display:block}
     .sp-log tr{cursor:pointer}
+    .sp-log .sht,.sp-log .sp-new,.sp-ftoggle,.sp-colw{display:none}
     #revDlg{max-width:min(720px,96vw);width:100%;border:1px solid var(--border);border-radius:var(--r);background:var(--card);color:var(--text);padding:0}
     #revDlg::backdrop{background:rgba(0,0,0,.6)}
     #revDlg .dh{display:flex;justify-content:space-between;align-items:center;padding:12px 14px;border-bottom:1px solid var(--border)}
@@ -130,11 +131,60 @@
     @media (pointer:coarse){
       .sp-tabs button,.linkish,.sp-numgrid button,.sp-chips button{min-height:44px}
     }
+    /* ── Журнал на телефоне: строки, как в «Дефектах» (≥ 15 записей на экран), запись — окном по нажатию.
+       Условие то же, что у «Дефектов» (compactMQ в studs.js). Раскладка fixed: длинное обрезается «…»,
+       а не расширяет страницу; ширину колонок человек меняет сам — тянет границу в шапке (col-resize.js). */
+    @media (max-width: 768px), (max-width: 950px) and (max-height: 500px) and (pointer: coarse){
+      .nav{position:static}                       /* шапка сайта не отнимает экран у списка */
+      #tabLog > .card:first-child{padding:0;border-radius:var(--r-sm);overflow:visible}
+      .sp-filters{padding:8px 8px 0;margin-bottom:8px;flex-wrap:wrap;align-items:end}
+      .sp-filters .fq{flex:1 1 0;min-width:0}
+      .sp-filters .fq .lbl{display:none}
+      .sp-ftoggle{display:inline-flex;flex:none;min-height:44px}
+      .sp-filters:not(.open) .ff{display:none}
+      .sp-filters.open .ff{flex:1 1 45%}
+      .sp-colw{display:block;flex-basis:100% !important}
+      .sp-colw p{margin:0 0 6px;font-size:13px;color:var(--muted);line-height:1.35}
+      .sp-colw .btn{width:100%;min-height:44px}
+      .sp .tbl-wrap{overflow:visible}
+      .sp-log{table-layout:fixed}
+      .sp-log .lng{display:none}
+      .sp-log .sht{display:inline}
+      .sp-log [data-col=photo],.sp-log [data-col=src]{display:none}
+      /* сумма ширин — 100%: колонки ниже по умолчанию, человек может перетянуть */
+      .sp-log th[data-col=when]{width:13%}
+      .sp-log th[data-col=vin]{width:15%}
+      .sp-log th[data-col=model]{width:8%}
+      .sp-log th[data-col=stud]{width:8%}
+      .sp-log th[data-col=station]{width:19%}
+      .sp-log th[data-col=op]{width:19%}
+      .sp-log th[data-col=cat]{width:18%}
+      .sp-log th,.sp-log td{padding:0 3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-bottom:0}
+      .sp-log thead th{position:sticky;top:0;z-index:10;height:28px;background:var(--card);font-size:10px;letter-spacing:.02em;text-transform:none;border-bottom:1px solid var(--border)}
+      .sp-log td{height:32px;font-size:13px}
+      .sp-log tbody tr:nth-child(even){background:color-mix(in srgb,var(--text) 4%,transparent)}
+      .sp-log tbody tr:active,.sp-log tbody tr.board-row-active{background:color-mix(in srgb,var(--accent) 22%,transparent) !important}
+      /* VIN различается концом: при нехватке места «…» — слева, видны последние знаки */
+      .sp-log td[data-col=vin]{direction:rtl;text-align:left;font:12px ui-monospace,Consolas,monospace}
+      .sp-log td[data-col=when]{color:var(--muted);font-size:12px}
+      /* «не разобрано» — точка перед категорией: бейдж занимал полколонки */
+      .sp-log .sp-new{display:inline-block;width:7px;height:7px;margin-right:4px;border-radius:50%;background:var(--warn,#d29922);vertical-align:middle}
+      .sp-log .empty-row td{white-space:normal;height:auto}
+    }
+    /* узкий телефон: оператор и источник — в окне записи */
+    @media (max-width: 640px){
+      .sp-log [data-col=op]{display:none}
+      .sp-log th[data-col=when]{width:20%}
+      .sp-log th[data-col=vin]{width:15%}
+      .sp-log th[data-col=model]{width:11%}
+      .sp-log th[data-col=stud]{width:12%}
+      .sp-log th[data-col=station]{width:25%}
+      .sp-log th[data-col=cat]{width:17%}
+    }
     @media (max-width:640px){
       .sp-tabs button{flex:1}
       .sp-seg button{min-height:44px}
       .sm-frame{height:max(380px,64vh)}
-      .sp-filters .fgroup{flex:1 1 45%}
       .sp-mapwrap{max-height:62vh}
     }
   </style>
@@ -265,17 +315,22 @@
   <!-- ── Журнал (разбор ИТО/УЗК) ── -->
   <section id="tabLog" role="tabpanel" aria-labelledby="tabLogBtn" hidden>
     <div class="card">
-      <div class="sp-filters">
-        <div class="fgroup"><label class="lbl" for="fStatus">Показать</label>
+      <div class="sp-filters" id="logFilters">
+        <div class="fgroup fq"><label class="lbl" for="fQ">VIN или № шпильки</label><input type="search" id="fQ" placeholder="например 7086" autocomplete="off"></div>
+        <button class="btn btn-ghost sp-ftoggle" type="button" id="fToggle" aria-expanded="false" aria-controls="logFilters">Фильтры <span id="fCount"></span></button>
+        <div class="fgroup ff"><label class="lbl" for="fStatus">Показать</label>
           <select id="fStatus"><option value="new">Не разобрано</option><option value="all">Все</option></select></div>
-        <div class="fgroup"><label class="lbl" for="fScheme">Модель</label><select id="fScheme"><option value="">Все модели</option></select></div>
-        <div class="fgroup"><label class="lbl" for="fQ">VIN или № шпильки</label><input type="search" id="fQ" placeholder="например 7086" autocomplete="off"></div>
-        <div class="fgroup"><label class="lbl" for="fFrom">С даты</label><input type="date" id="fFrom"></div>
-        <div class="fgroup"><label class="lbl" for="fTo">По дату</label><input type="date" id="fTo"></div>
+        <div class="fgroup ff"><label class="lbl" for="fScheme">Модель</label><select id="fScheme"><option value="">Все модели</option></select></div>
+        <div class="fgroup ff"><label class="lbl" for="fFrom">С даты</label><input type="date" id="fFrom"></div>
+        <div class="fgroup ff"><label class="lbl" for="fTo">По дату</label><input type="date" id="fTo"></div>
+        <div class="sp-colw ff">
+          <p>Ширина колонок: потяните пальцем границу между заголовками — например, чтобы станция была видна целиком. Запоминается на этом телефоне.</p>
+          <button class="btn btn-ghost btn-sm" type="button" id="colReset">↔ Ширина по умолчанию</button>
+        </div>
       </div>
       <div class="tbl-wrap">
-        <table class="tbl tbl-mobile sp-log">
-          <thead><tr><th>Когда</th><th>VIN</th><th>Модель</th><th>Шпилька</th><th>Станция</th><th>Оператор</th><th>Фото</th><th>Категория</th><th>Источник</th></tr></thead>
+        <table class="tbl sp-log">
+          <thead><tr><th data-col="when">Когда</th><th data-col="vin">VIN</th><th data-col="model">Модель</th><th data-col="stud">Шпилька</th><th data-col="station">Станция</th><th data-col="op">Оператор</th><th data-col="photo">Фото</th><th data-col="cat">Категория</th><th data-col="src">Источник</th></tr></thead>
           <tbody id="logBody"><tr class="empty-row"><td colspan="9">Загрузка…</td></tr></tbody>
         </table>
       </div>
@@ -324,6 +379,7 @@
 
 <script src="/static/vendor/jsQR.js"></script>
 <script src="/static/page-state.js?v=1"></script>
-<script src="/static/studs.js?v=31"></script>
+<script src="/static/col-resize.js?v=1"></script>
+<script src="/static/studs.js?v=32"></script>
 </body>
 </html>

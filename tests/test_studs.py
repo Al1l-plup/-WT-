@@ -456,7 +456,7 @@ def test_old_review_sources_are_not_shown(app, client):
 
 def test_journal_review_form_has_no_source_choice(app, client):
     page = client.get('/studs').get_data(as_text=True)
-    assert 'id="revSrc"' not in page and '<th>Источник</th>' in page
+    assert 'id="revSrc"' not in page and '<th data-col="src">Источник</th>' in page
     with open(os.path.join(app.static_folder, 'studs.js'), encoding='utf-8') as f:
         js = f.read()
     assert "['Источник', rec.source_label ||" in js and "source: $('revSrc')" not in js
