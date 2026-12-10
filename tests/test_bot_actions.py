@@ -2,12 +2,15 @@
 «Подтвердить / Отмена». Правила — те же, что на сайте (defect_flow.perform_action)."""
 import json
 import sqlite3
+from pathlib import Path
 
 import pytest
 
 from app import defect_flow as df
+from app import nameplates
 from app import tg_actions as ta
 from app.notifications import bot_reply, enqueue_stage_arrival
+from tests.conftest import NAMEPLATE_JPEG
 
 
 @pytest.fixture(autouse=True)
@@ -34,6 +37,26 @@ def _press(db, chat, data, mid=10):
 
 def _say(db, chat, text):
     return bot_reply(db, {'message': {'chat': {'id': chat}, 'text': text}})
+
+
+def _photo(db, chat, data=NAMEPLATE_JPEG, as_file=False):
+    """Человек присылает снимок: фото (Telegram даёт несколько размеров) или картинку файлом.
+    → (ответ бота, какие file_id бот скачивал)."""
+    msg = {'chat': {'id': chat}}
+    if as_file:
+        msg['document'] = {'file_id': 'doc1', 'mime_type': 'image/png'}
+    else:
+        msg['photo'] = [{'file_id': 'small', 'width': 90, 'height': 60}, {'file_id': 'big', 'width': 1280, 'height': 960}]
+    asked = []
+
+    def fetch(fid):
+        asked.append(fid)
+        return data
+    return bot_reply(db, {'message': msg}, fetch_file=fetch), asked
+
+
+def _plates(app):
+    return sorted(Path(nameplates.folder(app.config['DB_PATH'])).iterdir())
 
 
 def _state(db, did):
@@ -76,10 +99,20 @@ def test_weldteam_stage_card_has_action_buttons(env):
     assert rows['971'] is None or 'callback_data' not in rows['971']       # Производству — без действий
 
 
-def test_claim_and_close_with_confirm(env):
-    db, did = env['db'], env['defect']()
+def test_claim_and_close_with_confirm(env, app):
+    db, did = env['db'], env['defect'](g=99042)
+    # «Взять» — только с фото шильдика (миграция 0037): бот просит снимок, текст не принимает
     out = _press(db, '970', f'act:claim:{did}')
-    assert out['toast'] == 'Взято в работу' and _state(db, did)[2] == env['wt']
+    text = out['send'][0][1]
+    assert 'шильдик сварочного пистолета G.99042' in text and json.loads(out['send'][0][2])['force_reply']
+    assert _state(db, did)[2] is None
+    assert _say(db, '970', 'вот он')[1] == ta.NEED_PLATE_PHOTO
+    (chat, text, _kb), asked = _photo(db, '970')
+    assert asked == ['big']                                               # самый крупный размер
+    assert text.startswith('✅') and 'Взято в работу' in text and _state(db, did)[2] == env['wt']
+    plate = db.execute('SELECT nameplate_path, dept FROM defect_claim WHERE defect_id=?', (did,)).fetchone()
+    assert plate[1] == 'WeldTeam' and [f.name for f in _plates(app)] == [plate[0]]
+    assert (Path(nameplates.folder(app.config['DB_PATH'])) / plate[0]).read_bytes() == NAMEPLATE_JPEG
 
     out = _press(db, '970', f'act:close:{did}')
     assert 'контрмеру' in out['send'][0][1] and json.loads(out['send'][0][2])['force_reply']
@@ -156,3 +189,75 @@ def test_defect_view_command(env):
     chat, text, markup = _say(db, '971', f'/d{did}')
     assert f'#{did}' in text and (markup is None or 'act:' not in markup)     # Производство — только посмотреть
     assert _say(db, '970', '/d999999')[1] == 'Дефект не найден'
+
+
+# ── «✋ Взять» с фото шильдика ────────────────────────────────────────────────
+def test_photo_without_claim_is_explained(env, app):
+    db, did = env['db'], env['defect']()
+    (chat, text, _kb), asked = _photo(db, '970')
+    assert '«✋ Взять»' in text and asked == [] and _plates(app) == [] and _state(db, did)[2] is None
+
+
+def test_not_an_image_or_no_download_keeps_waiting(env, app):
+    db, did = env['db'], env['defect']()
+    _press(db, '970', f'act:claim:{did}')
+    assert ta.NEED_PLATE_PHOTO in _photo(db, '970', data=b'%PDF-1.4')[0][1]       # не картинка
+    assert ta.NEED_PLATE_PHOTO in _photo(db, '970', data=None)[0][1]              # Telegram не отдал файл
+    assert _plates(app) == [] and _state(db, did)[2] is None
+    (chat, text, _kb), asked = _photo(db, '970', data=b'\x89PNG\r\n\x1a\n' + b'\x00' * 8, as_file=True)
+    assert asked == ['doc1'] and text.startswith('✅')                    # прислали ещё раз — файлом
+    assert [f.suffix for f in _plates(app)] == ['.png']
+
+
+def test_defect_moved_on_while_waiting_for_photo(env, app):
+    db, did = env['db'], env['defect']()
+    _press(db, '970', f'act:claim:{did}')
+    df.act_pass(db, did, env['wt'])                                       # пока снимали — дефект ушёл дальше
+    db.commit()
+    (chat, text, _kb), asked = _photo(db, '970')
+    assert 'действовать отсюда нельзя' in text and asked == [] and _plates(app) == []
+    assert ta._DIALOGS == {}
+
+
+def test_claim_without_photo_when_rule_is_off(env):
+    db, did = env['db'], env['defect']()
+    db.execute("UPDATE defect_config SET value='0' WHERE key='require_nameplate_photo'")
+    db.commit()
+    out = _press(db, '970', f'act:claim:{did}')
+    assert out['toast'] == 'Взято в работу' and _state(db, did)[2] == env['wt']
+
+
+def test_download_never_leaks_token(monkeypatch, caplog):
+    import urllib.error
+
+    from app import notifications as nt
+
+    def boom(*a, **k):
+        raise urllib.error.URLError('нет сети')
+    monkeypatch.setattr(nt.urllib.request, 'urlopen', boom)
+    assert nt._download_tg_file('SECRET-TOKEN', 'f1') is None
+    assert 'SECRET-TOKEN' not in caplog.text
+
+
+def test_download_takes_file_by_path(monkeypatch):
+    import io
+
+    from app import notifications as nt
+    seen = []
+
+    class Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake(url, timeout=None):
+        seen.append(url.split('/bot', 1)[1].split('/', 1)[1] if '/file/' not in url else url.rsplit('/', 2)[-2:])
+        if 'getFile' in url:
+            return Resp(json.dumps({'ok': True, 'result': {'file_path': 'photos/file_7.jpg'}}).encode())
+        return Resp(NAMEPLATE_JPEG)
+    monkeypatch.setattr(nt.urllib.request, 'urlopen', fake)
+    assert nt._download_tg_file('T', 'f1') == NAMEPLATE_JPEG
+    assert seen == ['getFile?file_id=f1', ['photos', 'file_7.jpg']]
+    assert nt._download_tg_file('T', 'f1', max_bytes=4) is None                # больше предела — не берём

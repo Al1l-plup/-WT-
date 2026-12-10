@@ -251,8 +251,10 @@ def test_photo_editor_runs_before_page_back_button_handler():
 def test_every_defect_photo_field_goes_through_photo_editor():
     """Редактор подхватывает поле по accept: поле без него останется без камеры и пометок."""
     fields = re.findall(r'<input type="file"[^>]*>', DEFECTS)
-    assert len(fields) == 4
+    assert len(fields) == 5
     assert all('accept="image/*"' in f for f in fields)
+    # шильдик при «Взять в работу»: камера/галерея есть, пометок нет — отмечать на нём нечего
+    assert sum('data-pm-mark="off"' in f for f in fields) == 1
     assert "el.accept.startsWith('image')" in PHOTO_MARK
 
 

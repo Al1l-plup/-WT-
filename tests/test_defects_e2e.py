@@ -4,6 +4,8 @@
 import io
 import sqlite3
 
+from tests.conftest import claim
+
 
 def _clients(register_client):
     mk = lambda dep, lg: register_client(department=dep, login=lg)  # noqa: E731
@@ -36,7 +38,7 @@ def _reg_spot(c, model_id, spot, code='CR'):
 def _act(c, did, action, **kw):
     # строго: действовать можно только взяв в работу — берём перед действием (идемпотентно для теста)
     if action not in ('claim', 'release', 'reopen'):
-        c.post(f'/api/defects/{did}/act', json={'action': 'claim'})
+        claim(c, did)
     return c.post(f'/api/defects/{did}/act', json={'action': action, **kw})
 
 

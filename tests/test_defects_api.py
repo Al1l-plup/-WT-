@@ -2,6 +2,8 @@
 import io
 import sqlite3
 
+from tests.conftest import claim
+
 
 def _reg(otk, g_num, code='CR'):
     return otk.post('/api/defects/register_manual', json={'g_num': g_num, 'problem_code': code}).get_json()
@@ -10,7 +12,7 @@ def _reg(otk, g_num, code='CR'):
 def _act(c, did, action, **extra):
     """Действие над дефектом с предварительным «взять в работу» (строгий режим)."""
     if action not in ('claim', 'release', 'reopen'):
-        c.post(f'/api/defects/{did}/act', json={'action': 'claim'})
+        claim(c, did)
     return c.post(f'/api/defects/{did}/act', json={'action': action, **extra})
 
 
@@ -72,9 +74,9 @@ def test_claim_required_and_locks_others(register_client):
     # без взятия — нельзя
     assert a.post(f'/api/defects/{did}/act', json={'action': 'pass', 'note': 'x'}).status_code == 400
     # A берёт в работу
-    assert a.post(f'/api/defects/{did}/act', json={'action': 'claim'}).get_json()['status'] == 'success'
+    assert claim(a, did).get_json()['status'] == 'success'
     # B (тот же отдел) уже не возьмёт и не подействует
-    assert b.post(f'/api/defects/{did}/act', json={'action': 'claim'}).status_code == 400
+    assert claim(b, did).status_code == 400
     assert b.post(f'/api/defects/{did}/act', json={'action': 'pass', 'note': 'x'}).status_code == 403
     row = next(d for d in otk.get('/api/defects/all').get_json()['open'] if d['UniqueID'] == did)
     assert row['assigned_worker_id'] and row['assignee_name']             # видно, у кого в работе
@@ -90,7 +92,7 @@ def test_claim_release_and_admin_bypass(register_client):
     did = _reg(otk, 70201)['defect_id']
     prod = register_client(department='Производство', login='rel_prod@x.kz')
     admin = register_client(department='WeldTeam', login='al.galimov@astana-motors.kz')
-    prod.post(f'/api/defects/{did}/act', json={'action': 'claim'})
+    claim(prod, did)
     assert prod.post(f'/api/defects/{did}/act', json={'action': 'release'}).get_json()['status'] == 'success'
     # админ/WeldTeam — клапан: действует без взятия
     assert admin.post(f'/api/defects/{did}/act', json={'action': 'pass', 'note': 'админ'}).get_json()['status'] == 'success'

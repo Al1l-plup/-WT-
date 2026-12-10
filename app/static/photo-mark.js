@@ -11,6 +11,7 @@
    - Коды дефектов — кнопки-штампы (/api/defect_codes): выбрал код, нажал на фото — кольцо и код.
      Коды этого дефекта первыми: страница может задать window.photoMarkCodesFor(input) → ['LP', …]
      или атрибут поля data-pm-code="LP,CR".
+   - Поле с data-pm-mark="off" — без редактора (фото шильдика пистолета: отмечать на нём нечего).
    - Пока окно открыто, страница под ним не листается: иначе палец у края фото тянул страницу,
      у Chrome прыгала адресная строка, и фото дёргалось вверх-вниз. */
 (function () {
@@ -407,6 +408,7 @@
     const input = e.target;
     if (isPhotoInput(input) && input.files.length) cameraDone();   // снимок дошёл до страницы
     if (passChange || !canReplaceFiles || !hasDialog || !coarse.matches || !isPhotoInput(input) || !input.files.length) return;
+    if (input.dataset.pmMark === 'off') return;  // снимок без пометок — сразу странице
     e.stopImmediatePropagation();                // страница получит событие после редактора
     markAll(input, [...input.files]);
   }, true);

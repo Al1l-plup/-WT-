@@ -58,4 +58,4 @@ def test_defect_codes_are_stamps_with_this_defect_first():
 
 
 def test_editor_script_version_bumped():
-    assert '/static/photo-mark.js?v=4' in DEFECTS
+    assert '/static/photo-mark.js?v=5' in DEFECTS

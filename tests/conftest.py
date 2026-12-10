@@ -4,6 +4,7 @@
 (как в scripts/init_db.py) один раз за сессию, а каждый тест получает её свежую копию.
 Закоммиченная бинарная БД для тестов НЕ требуется — прогон воспроизводим в CI.
 """
+import io
 import shutil
 import sqlite3
 
@@ -78,3 +79,14 @@ def register_client(app):
         return c
 
     return _make
+
+
+# «Взять в работу» на сайте — только с фото шильдика сварочного пистолета (правило
+# require_nameplate_photo, миграция 0037). Сервер содержимое не разбирает — хватит заглушки JPEG.
+NAMEPLATE_JPEG = b'\xff\xd8\xff\xe0' + b'\x00' * 16 + b'\xff\xd9'
+
+
+def claim(c, did):
+    """Взять дефект в работу, как на сайте: снимок шильдика + взятие одним запросом."""
+    return c.post(f'/api/defects/{did}/claim', data={'photo': (io.BytesIO(NAMEPLATE_JPEG), 'nameplate.jpg')},
+                  content_type='multipart/form-data')

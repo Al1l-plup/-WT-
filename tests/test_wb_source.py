@@ -7,6 +7,7 @@ import sqlite3
 from app.audit import drop_audit_triggers
 from app.normalize import code_key, station_key
 from app.wb_source import StationMatcher, rebuild_issues, sync_wb_on_start
+from tests.conftest import claim
 from tests.test_admin_docs import wb_doc
 
 
@@ -83,7 +84,7 @@ def test_defect_station_from_wb_and_frozen_after_actions(register_client, client
         {'op': 'update', 'field': 'wb_station', 'value': code2, 'row_pks': {'weld_point': wp}}]})
     stage = _db(app).execute('SELECT current_stage_dept FROM defects WHERE UniqueID=?', (did,)).fetchone()[0]
     actor = register_client(department=stage, login='wbs_actor@weldteam.kz')
-    assert actor.post(f'/api/defects/{did}/act', json={'action': 'claim'}).get_json()['status'] == 'success'
+    assert claim(actor, did).get_json()['status'] == 'success'
     assert actor.post(f'/api/defects/{did}/act', json={'action': 'pass', 'note': 'проверили'}).status_code == 200
     assert _db(app).execute('SELECT snap_station_id FROM defects WHERE UniqueID=?', (did,)).fetchone()[0] == sid
 

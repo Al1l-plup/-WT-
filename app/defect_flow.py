@@ -18,7 +18,7 @@
 BT→MN = не серия. Достаточно 2-й фиксации.
 """
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from app.normalize import code_key, station_key
 from app.snapshots import SNAP_REGISTRATION, snapshot_defect
@@ -551,6 +551,7 @@ def reopen_as_serial(conn, parent_id, when, registered_by, comment=None):
     conn.execute("""UPDATE defects SET status='in_review', is_serial=1, current_stage_dept=?,
                       return_count=return_count+1, stage_entered_at=?, assigned_worker_id=NULL
                     WHERE UniqueID=?""", (back, _now(), parent_id))
+    _end_claims(conn, parent_id)
     _open_stage(conn, parent_id, back, None)
     return add_occurrence(conn, parent_id, when, registered_by, comment)
 
@@ -622,16 +623,61 @@ def open_stage_id(conn, defect_id, dept=None):
     return r[0] if r else None
 
 
+# ── «Взять в работу»: фото шильдика сварочного пистолета ─────────────────────
+# Шильдик подтверждает, что человек был у пистолета. Файл — в uploads/nameplates (кладёт
+# вызывающий: сайт, позже бот); здесь — правило и запись defect_claim.
+NAMEPLATE_MISSING = 'Сфотографируйте шильдик сварочного пистолета — без фото взять в работу нельзя'
+
+
+def nameplate_required(conn, dept):
+    """Нужно ли фото шильдика при «Взять в работу»: флаг require_nameplate_photo (Редактор),
+    кроме УЗК — УЗК проверяет точку на кузове, к пистолету не ходит."""
+    return dept != OTK and config_flag(conn, 'require_nameplate_photo', True)
+
+
+def _end_claims(conn, defect_id):
+    """Дефект отпустили или этап сменился — взятие в работу закончилось."""
+    conn.execute('UPDATE defect_claim SET released_at=? WHERE defect_id=? AND released_at IS NULL',
+                 (_now(), defect_id))
+
+
+def nameplates_to_purge(conn, now=None):
+    """[(claim_id, файл)] — шильдики, которые пора удалить: дефект закрыт, и после закрытия
+    прошло окно серийности (повтор на точке переоткрыл бы его — тогда фото ещё нужно).
+    Отметка «шильдик подтверждён» остаётся (mark_nameplate_purged)."""
+    now = now or datetime.now()
+    cutoff = (now - timedelta(days=serial_window_days(conn))).isoformat(timespec='seconds')
+    return [tuple(r) for r in conn.execute("""
+        SELECT c.UniqueID, c.nameplate_path FROM defect_claim c JOIN defects d ON d.UniqueID = c.defect_id
+        WHERE c.nameplate_path IS NOT NULL AND d.status = 'closed'
+          AND (SELECT MAX(s.left_at) FROM defect_stage s WHERE s.defect_id = d.UniqueID) <= ?""",
+                                         (cutoff,)).fetchall()]
+
+
+def mark_nameplate_purged(conn, claim_id):
+    conn.execute('UPDATE defect_claim SET nameplate_path=NULL, nameplate_purged_at=? WHERE UniqueID=?',
+                 (_now(), claim_id))
+
+
+def _taken_message(conn, defect_id):
+    who = conn.execute("""SELECT TRIM(w.surname || ' ' || substr(w.name, 1, 1) || '.') FROM defects dd
+                          JOIN worker w ON w.UniqueID = dd.assigned_worker_id WHERE dd.UniqueID=?""",
+                       (defect_id,)).fetchone()
+    return f'Уже в работе у «{who[0]}»' if who and who[0] else 'Дефект уже в работе'
+
+
 # ── действия на этапе: одна точка для сайта и бота ───────────────────────────
 DENIED = 'Нет прав: дефект сейчас не на вашем этапе'
 
 
-def perform_action(conn, defect_id, uid, dept, is_admin, priv, action, data):
+def perform_action(conn, defect_id, uid, dept, is_admin, priv, action, data, nameplate=None):
     """Действие сотрудника с дефектом → (HTTP-код, сообщение): claim | release | close | otk_approve |
     otk_reject | pass | bounce | delegate_oto | oto | reopen. Одни и те же проверки для сайта
     (POST /api/defects/<id>/act) и Telegram-бота, чтобы правила не разошлись. Успех — код 200 и
     commit; не прошла проверка — 4xx, база не тронута. Исключение — пробрасывается (откат — у
-    вызывающего). priv — админ или WeldTeam (аварийный клапан: действует на любом этапе)."""
+    вызывающего). priv — админ или WeldTeam (аварийный клапан: действует на любом этапе).
+    nameplate — имя уже сохранённого файла фото шильдика для claim. Отдельным параметром, а не
+    в data: data приходит от клиента, и имя чужого файла не должно засчитаться за снимок."""
     data = data or {}
     from app.constants import dept_label
     d = conn.execute('SELECT status, current_stage_dept, assigned_worker_id FROM defects WHERE UniqueID=?',
@@ -644,19 +690,23 @@ def perform_action(conn, defect_id, uid, dept, is_admin, priv, action, data):
     if action == 'claim':
         if not can_act_stage(cur_dept, dept, priv):
             return 403, DENIED
+        if assignee is not None:
+            return 400, _taken_message(conn, defect_id)
+        if not nameplate and nameplate_required(conn, dept):
+            return 400, NAMEPLATE_MISSING
         taken = conn.execute('UPDATE defects SET assigned_worker_id=? WHERE UniqueID=? AND assigned_worker_id IS NULL',
                              (uid, defect_id)).rowcount
-        if not taken:
-            who = conn.execute("""SELECT TRIM(w.surname || ' ' || substr(w.name, 1, 1) || '.') FROM defects dd
-                                  JOIN worker w ON w.UniqueID = dd.assigned_worker_id WHERE dd.UniqueID=?""",
-                               (defect_id,)).fetchone()
-            return 400, f'Уже в работе у «{who[0]}»' if who and who[0] else 'Дефект уже в работе'
+        if not taken:                                   # успели взять между чтением и записью
+            return 400, _taken_message(conn, defect_id)
+        conn.execute("""INSERT INTO defect_claim (defect_id, stage_id, dept, worker_id, claimed_at, nameplate_path)
+                        VALUES (?,?,?,?,?,?)""", (defect_id, open_stage_id(conn, defect_id), acting, uid, _now(), nameplate))
         conn.commit()
         return 200, 'Взято в работу'
     if action == 'release':
         if not (is_admin or assignee == uid):
             return 403, 'Отпустить может только тот, кто взял (или админ)'
         conn.execute('UPDATE defects SET assigned_worker_id=NULL WHERE UniqueID=?', (defect_id,))
+        _end_claims(conn, defect_id)
         conn.commit()
         return 200, 'Отпущено'
 
@@ -743,6 +793,7 @@ def perform_action(conn, defect_id, uid, dept, is_admin, priv, action, data):
     # Снимок (станция и пр.) здесь НЕ переснимаем: он фиксируется при регистрации и при
     # исправлении ОТК — иначе станция на дефекте «плыла» вслед за справочниками.
     conn.execute('UPDATE defects SET assigned_worker_id=NULL WHERE UniqueID=?', (defect_id,))
+    _end_claims(conn, defect_id)
     conn.commit()
     return 200, msg
 

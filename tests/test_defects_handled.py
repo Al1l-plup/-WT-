@@ -8,13 +8,15 @@
 import datetime
 import sqlite3
 
+from tests.conftest import claim
+
 
 def _reg(otk, g_num, code='CR'):
     return otk.post('/api/defects/register_manual', json={'g_num': g_num, 'problem_code': code}).get_json()
 
 
 def _act(c, did, action, **extra):
-    c.post(f'/api/defects/{did}/act', json={'action': 'claim'})
+    claim(c, did)
     return c.post(f'/api/defects/{did}/act', json={'action': action, **extra}).get_json()
 
 
@@ -81,7 +83,7 @@ def test_system_closure_and_claim_are_not_actions(register_client, app):
     otk = register_client(department='ОТК')
     prod = register_client(department='Производство', login='h3_prod@x.kz')
     did = _reg(otk, 92020)['defect_id']
-    prod.post(f'/api/defects/{did}/act', json={'action': 'claim'})
+    claim(prod, did)
     assert _whats(_board(prod), did) == []
     uid = prod.get('/api/me').get_json()['uid']
     db = sqlite3.connect(app.config['DB_PATH'])

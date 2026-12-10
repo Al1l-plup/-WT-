@@ -10,6 +10,8 @@
 import io
 import sqlite3
 
+from tests.conftest import claim
+
 
 def _png(name='p.png'):
     return (io.BytesIO(b'\x89PNG\r\n\x1a\nx'), name)
@@ -20,7 +22,7 @@ def _upload(c, did):
 
 
 def _act(c, did, action, **extra):
-    c.post(f'/api/defects/{did}/act', json={'action': 'claim'})
+    claim(c, did)
     return c.post(f'/api/defects/{did}/act', json={'action': action, **extra})
 
 

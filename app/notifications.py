@@ -982,14 +982,20 @@ _NEED_LINK = ('Нужна ссылка с кодом: на сайте «Дефе
               'или приглашение от администратора.')
 
 
-def bot_reply(conn, update):
+def bot_reply(conn, update, fetch_file=None):
     """Ответ бота на одно обновление Telegram → (chat_id, текст HTML, reply_markup) или None.
     `/start <код>` — привязать чат к сотруднику по tg_link_code (код даёт сайт: «Подключить
     Telegram» или приглашение администратора; вход на сайт не нужен); `/actual` и кнопка
-    «📋 Актуальные» — список открытых дефектов по зонам; `/stop` — отключить."""
+    «📋 Актуальные» — список открытых дефектов по зонам; `/stop` — отключить. Фото — шильдик
+    для «✋ Взять» (tg_actions.answer_photo); fetch_file(file_id) → байты файла из Telegram."""
     msg = (update or {}).get('message') or {}
     chat = (msg.get('chat') or {}).get('id')
     text = (msg.get('text') or '').strip()
+    if chat and not text and (msg.get('photo') or msg.get('document')):
+        if not _linked_worker(conn, chat):
+            return (chat, _NEED_LINK, None)
+        from app import tg_actions
+        return tg_actions.answer_photo(conn, chat, msg, fetch_file)
     if not chat or not text:
         return None
     cmd = text.split(maxsplit=1)[0].split('@', 1)[0].lower()
@@ -1057,6 +1063,27 @@ def _get_updates(token, offset, timeout):
     return body.get('result', []) if body.get('ok') else []
 
 
+TG_FILE_MAX = 10 * 1024 * 1024     # фото из чата Telegram сжимает до ~0,3 МБ; файлом — до 10 МБ
+
+
+def _download_tg_file(token, file_id, max_bytes=TG_FILE_MAX):
+    """Файл из Telegram (фото шильдика) → байты или None: getFile → адрес файла → скачать.
+    Ошибку пишем без адреса: в нём токен бота."""
+    try:
+        q = urllib.parse.urlencode({'file_id': file_id})
+        with urllib.request.urlopen(f'https://api.telegram.org/bot{token}/getFile?{q}', timeout=20) as resp:
+            body = json.loads(resp.read().decode())
+        path = (body.get('result') or {}).get('file_path') if body.get('ok') else None
+        if not path:
+            return None
+        with urllib.request.urlopen(f'https://api.telegram.org/file/bot{token}/{path}', timeout=30) as resp:
+            data = resp.read(max_bytes + 1)
+        return data if 0 < len(data) <= max_bytes else None
+    except Exception as e:                                        # noqa: BLE001 — сеть не должна ронять бота
+        log.warning('Фото из Telegram не скачалось: %s', type(e).__name__)
+        return None
+
+
 def _run_ops(token, callback_id, ops):
     """Выполнить ответ на нажатие кнопки действий (tg_actions.handle_callback): всплывашка, правка
     кнопок у сообщений, новые сообщения."""
@@ -1102,7 +1129,8 @@ def start_poller(app, timeout=25):
                         if cq and not cb:
                             from app.tg_actions import handle_callback
                             ops = handle_callback(conn, cq)             # кнопки действий с дефектом
-                        reply = None if cq else bot_reply(conn, upd)
+                        reply = None if cq else bot_reply(conn, upd,
+                                                          fetch_file=lambda fid: _download_tg_file(token, fid))
                     finally:
                         conn.close()
                     if ops is not None:
