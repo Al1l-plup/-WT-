@@ -1201,8 +1201,10 @@ window.toggleCard = function(id){
 };
 
 // ── Окно дефекта (телефон): открывается сразу, с уведомлением о загрузке; данные приходят следом ──
+// пистолет как в «Обзоре»: номер G и тип клещей (тип — на день дефекта, есть в карточке)
+const gunLabel = d => d.g_num ? 'G.' + d.g_num + (d.gun_type ? ' · ' + d.gun_type : '') : '';
 function defectTitle(d){
-  const where = (d.spot_number && d.spot_number !== '—') ? 'точка ' + d.spot_number : (d.g_num ? 'G.' + d.g_num : '');
+  const where = (d.spot_number && d.spot_number !== '—') ? 'точка ' + d.spot_number : gunLabel(d);
   // номер точки — внутри модели: без модели «точка 123» у бренда с двумя моделями неоднозначна
   return [d.problem_code || 'Дефект', where, d.model, '#' + d.UniqueID].filter(Boolean).join(' · ');
 }
@@ -1252,7 +1254,7 @@ function renderDetail(res){
   const canAct = priv() || (ME.dept && ME.dept === d.current_stage_dept);     // на своём этапе (или клапан)
   const claimed = !!d.assigned_worker_id;
   const mineClaim = claimed && d.assigned_worker_id === ME.uid;
-  const canWork = canAct && (priv() || mineClaim);   // СТРОГО: действовать может только взявший в работу (WeldTeam/админ — клапан)
+  const canWork = canAct && (!!ME.is_admin || mineClaim);   // СТРОГО: действует только взявший в работу; без взятия — только админ
   const canOto = canWork && d.status === 'at_oto' && (ME.dept === 'ОТО' || priv());
   const vinReq = !!res.vin_required;   // VIN нужен только для станций MB/UB
 
@@ -1294,7 +1296,9 @@ function renderDetail(res){
   // станция — как была в день дефекта (снимок); не зафиксирована — сегодняшний WB только подсказкой
   const stTxt = res.station_name ? ' · станция ' + esc(res.station_name)
     : (res.station_now ? ` · станция не зафиксирована <span title="Станция по сегодняшнему Weld Balance — не обязательно та, что была в день дефекта">(сейчас по WB: ${esc(res.station_now)})</span>` : '');
-  const reg = `<div class="muted" style="margin:.2rem 0">Поступил: ${esc((d.created_at||'').replace('T',' ')) || '—'}${stTxt}${res.snap_note ? ' · ' + esc(res.snap_note) : ''}</div>`;
+  // на телефоне пистолет — в строке «Пистолет» выше; на компьютере — здесь
+  const gunTxt = !compact && d.g_num ? ' · пистолет ' + esc(gunLabel(d)) : '';
+  const reg = `<div class="muted" style="margin:.2rem 0">Поступил: ${esc((d.created_at||'').replace('T',' ')) || '—'}${gunTxt}${stTxt}${res.snap_note ? ' · ' + esc(res.snap_note) : ''}</div>`;
 
   // кто брал дефект в работу на этапе и фото шильдика (после закрытия файл удаляется — остаётся отметка)
   const claimsAt = {};
@@ -1333,16 +1337,17 @@ function renderDetail(res){
     ? `<div class="muted" style="margin-top:.5rem">${orphan.length ? 'Фото без этапа:' : 'Фото'}</div>${photosRow(orphan, addOrphan)}` : '';
 
   let actions = '';
-  // «Взять в работу» / «в работе у X» — строго: действовать может только взявший
+  // «Взять в работу» / «в работе у X» — строго: действовать может только взявший. Берут все, и WeldTeam
+  // (на любом этапе — клапан); без взятия действует только админ
   const activeForClaim = ['in_review', 'registered', 'unresolved', 'at_oto', 'pending_otk'].includes(d.status);
   if (claimed){
     actions += `<div class="muted" style="margin:.4rem 0">🔒 В работе у <b>${esc(d.assignee_name || ('#' + d.assigned_worker_id))}</b>${mineClaim ? ' (вы)' : ''}`
       + `${(mineClaim || admin) ? ` · <button class="btn btn-ghost btn-sm" onclick="act(${d.UniqueID},'release',{})">Отпустить</button>` : ''}</div>`;
-  } else if (canAct && !priv() && activeForClaim){
+  } else if (canAct && !admin && activeForClaim){
     // шильдик подтверждает, что человек был у пистолета: кнопка сразу открывает камеру, снимок — и дефект взят
     actions += res.nameplate_required
       ? `<div class="act-bar"><label class="btn btn-success btn-sm claim-np">🙋 Взять в работу · 📷 шильдик<input type="file" accept="image/*" hidden data-pm-mark="off" onchange="claimWithNameplate(${d.UniqueID}, this)"></label></div>
-         <div class="muted claim-hint">Сфотографируйте шильдик сварочного пистолета${d.g_num ? ' G.' + esc(String(d.g_num)) : ''} — без фото взять в работу нельзя</div>`
+         <div class="muted claim-hint">Сфотографируйте шильдик сварочного пистолета${d.g_num ? ' G.' + esc(String(d.g_num)) + (d.gun_type ? ' (' + esc(d.gun_type) + ')' : '') : ''} — без фото взять в работу нельзя</div>`
       : `<div class="act-bar"><button class="btn btn-success btn-sm" onclick="act(${d.UniqueID},'claim',{})">🙋 Взять в работу</button></div>`;
   }
   const otkFix = canWork && d.current_stage_dept === 'ОТК' && d.status !== 'pending_otk';   // возвращён в ОТК на исправление данных
@@ -1427,7 +1432,7 @@ function renderDetail(res){
   if (compact){
     // телефон: то, чего нет в строке списка, сверху; действия — раньше истории, под рукой
     const facts = [['Статус', stageText(d) || '—'], ['Модель', d.model_full || d.model_name], ['Бренд', d.brand], ['Участок', res.segment],
-                   ['Пистолет', d.g_num ? 'G.' + d.g_num : ''], ['В работе', d.assignee_name],
+                   ['Пистолет', gunLabel(d)], ['В работе', d.assignee_name],
                    ['Выявлен', [d.df_date, d.register_name].filter(Boolean).join(' · ')]]   // первое выявление; повторы — списком ниже
       .filter(f => f[1] && f[1] !== '—')
       .map(f => `<dt>${f[0]}</dt><dd>${esc(f[1])}</dd>`).join('');

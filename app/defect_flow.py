@@ -609,7 +609,8 @@ def reopen(conn, defect_id, actor_id=None, note=None):
 
 # ── права на действие (владение этапом) ──────────────────────────────────────
 def can_act_stage(current_stage_dept, dept, is_admin=False):
-    """Действовать на этапе может отдел текущего этапа; админ (WeldTeam) — аварийный клапан."""
+    """Действовать на этапе может отдел текущего этапа; админ и WeldTeam — на любом (аварийный
+    клапан). Взять в работу всё равно нужно всем, кроме админа (perform_action)."""
     if is_admin:
         return True
     return bool(current_stage_dept) and dept == current_stage_dept
@@ -675,7 +676,9 @@ def perform_action(conn, defect_id, uid, dept, is_admin, priv, action, data, nam
     otk_reject | pass | bounce | delegate_oto | oto | reopen. Одни и те же проверки для сайта
     (POST /api/defects/<id>/act) и Telegram-бота, чтобы правила не разошлись. Успех — код 200 и
     commit; не прошла проверка — 4xx, база не тронута. Исключение — пробрасывается (откат — у
-    вызывающего). priv — админ или WeldTeam (аварийный клапан: действует на любом этапе).
+    вызывающего). priv — админ или WeldTeam: действуют на любом этапе (аварийный клапан).
+    Без «Взять в работу» действует только админ (is_admin); WeldTeam, как и все, сначала берёт
+    дефект в работу — с фото шильдика (решение Алибека 2026-12-10).
     nameplate — имя уже сохранённого файла фото шильдика для claim. Отдельным параметром, а не
     в data: data приходит от клиента, и имя чужого файла не должно засчитаться за снимок."""
     data = data or {}
@@ -710,11 +713,11 @@ def perform_action(conn, defect_id, uid, dept, is_admin, priv, action, data, nam
         conn.commit()
         return 200, 'Отпущено'
 
-    # ── СТРОГО: действовать может только тот, кто ВЗЯЛ дефект в работу (WeldTeam/админ — клапан) ──
+    # ── СТРОГО: действовать может только тот, кто ВЗЯЛ дефект в работу; без взятия — только админ ──
     if action != 'reopen':
         if not can_act_stage(cur_dept, dept, priv):
             return 403, DENIED
-        if not priv and assignee != uid:
+        if not is_admin and assignee != uid:
             if assignee is None:
                 return 400, 'Сначала возьмите дефект в работу («Взять в работу»)'
             return 403, 'Дефект в работе у другого сотрудника'

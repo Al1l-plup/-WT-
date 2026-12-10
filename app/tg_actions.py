@@ -10,8 +10,9 @@ WeldTeam, дефект открыт и СЕЙЧАС на этапе WeldTeam (к
 
 «✋ Взять» — только с фото шильдика сварочного пистолета (как на сайте, правило
 defect_flow.nameplate_required): бот просит снимок, человек присылает фото в чат, бот скачивает
-его у Telegram, кладёт к снимкам сайта (app/nameplates.py) и берёт дефект в работу. Остальные
-фото — по-прежнему на сайте.
+его у Telegram, кладёт к снимкам сайта (app/nameplates.py) и берёт дефект в работу. Закрыть,
+передать, вернуть, в ОТО — только взявшему (как на сайте; админов бот не различает — у них полный
+доступ на сайте). Остальные фото — по-прежнему на сайте.
 
 Диалог живёт в памяти процесса (бот — один поток сервера), 15 минут; команда или кнопка внизу
 чата его отменяет. Перезапуск сервера тоже отменяет — человек просто нажимает кнопку заново.
@@ -134,9 +135,10 @@ def _next_prompt(conn, chat):
 
 
 def _plate_question(conn, defect_id):
-    g = conn.execute("""SELECT COALESCE(NULLIF(d.snap_g_num, 0), g.g_num) FROM defects d
-                        LEFT JOIN gun g ON g.UniqueID = d.gun_id WHERE d.UniqueID=?""", (defect_id,)).fetchone()
-    gun = f' G.{g[0]}' if g and g[0] else ''
+    g = conn.execute("""SELECT COALESCE(NULLIF(d.snap_g_num, 0), g.g_num), COALESCE(d.snap_gun_type, g.gun_type)
+                        FROM defects d LEFT JOIN gun g ON g.UniqueID = d.gun_id WHERE d.UniqueID=?""",
+                     (defect_id,)).fetchone()
+    gun = (f' G.{g[0]}' + (f' ({_e(g[1])})' if g[1] else '')) if g and g[0] else ''
     return (f'Сфотографируйте <b>шильдик сварочного пистолета{gun}</b> и пришлите фото сюда: 📎 → Камера.\n'
             'Без фото взять в работу нельзя.')
 
@@ -151,6 +153,11 @@ def _start(conn, chat, worker, action, defect_id, mid):
     if action == 'claim':
         ok, msg = _perform(conn, worker, defect_id, 'claim', {})
         return {'toast': msg, 'send': [(chat, f'✋ Дефект #{defect_id}: {_e(msg)}', _bottom(conn, worker))] if ok else []}
+    held = conn.execute('SELECT assigned_worker_id FROM defects WHERE UniqueID=?', (defect_id,)).fetchone()
+    if not held or held[0] != worker[0]:             # спросить до вопросов, а не после ответов
+        msg = (f'Сначала возьмите дефект #{defect_id} в работу: «{ACTIONS["claim"]}» и фото шильдика'
+               if not held or held[0] is None else f'Дефект #{defect_id} в работе у другого сотрудника')
+        return {'toast': msg[:190], 'send': [(chat, _e(msg), None)]}
     steps = list(_STEPS[action])
     if action == 'close' and not df.vin_required(conn, defect_id):
         steps = [s for s in steps if s[0] != 'vin']

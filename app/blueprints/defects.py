@@ -27,7 +27,8 @@ def _current_worker_id():
 
 
 def _ctx():
-    """(uid, dept, is_admin, privileged). privileged = админ или WeldTeam (аварийный клапан)."""
+    """(uid, dept, is_admin, privileged). privileged = админ или WeldTeam (аварийный клапан: любой
+    этап). Без «Взять в работу» действует только is_admin."""
     dept = session.get('dept')
     is_admin = bool(session.get('is_admin'))
     return session.get('uid'), dept, is_admin, (is_admin or dept == 'WeldTeam')
@@ -968,6 +969,7 @@ def defect_detail(defect_id):
                COALESCE(d.snap_model_type, m.type, snap_m.type, '') as model_type,
                COALESCE(snap_m.model_code, m.model_code, '') as model_code,
                COALESCE(d.snap_g_num, g.g_num, 0) as g_num,
+               COALESCE(d.snap_gun_type, g.gun_type, '') as gun_type,   -- тип пистолета, как в «Обзоре»
                d.snap_source, d.snap_dated, d.snap_at,
                CASE WHEN EXISTS(SELECT 1 FROM weld_point wp WHERE wp.spot_id=d.spot_id AND wp.important='B')
                     THEN 1 ELSE 0 END as is_b_point

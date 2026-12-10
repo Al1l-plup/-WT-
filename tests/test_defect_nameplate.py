@@ -208,10 +208,48 @@ def test_delete_defect_removes_claims_and_files(register_client, app):
         assert con.execute('SELECT COUNT(*) FROM defect_claim WHERE defect_id=?', (did,)).fetchone()[0] == 0
 
 
+def test_weldteam_must_claim_admin_acts_without(register_client, app):
+    """Решение Алибека 2026-12-10: «Взять в работу» — все, и WeldTeam; полный доступ без взятия — у админа.
+    WeldTeam по-прежнему берёт дефект на любом этапе (аварийный клапан)."""
+    otk = register_client(department='ОТК')
+    wt = register_client(department='WeldTeam', login='np_wt_must@x.kz')
+    boss = register_client(department='Производство', login='np_admin@x.kz')
+    with _db(app) as con:
+        con.execute("UPDATE worker SET role='admin' WHERE login='np_admin@x.kz'")
+    did = _reg(otk, 71020)                                                # на этапе Производства
+    r = wt.post(f'/api/defects/{did}/act', json={'action': 'pass', 'note': 'x'})
+    assert r.status_code == 400 and 'возьмите' in r.get_json()['message']
+    assert wt.post(f'/api/defects/{did}/act', json={'action': 'claim'}).get_json()['message'] == df.NAMEPLATE_MISSING
+    assert claim(wt, did).status_code == 200                              # чужой этап — можно, но со снимком
+    assert wt.post(f'/api/defects/{did}/act', json={'action': 'pass', 'note': 'параметры в норме'}).status_code == 200
+    did2 = _reg(otk, 71021)
+    assert boss.post(f'/api/defects/{did2}/act', json={'action': 'pass', 'note': 'админ'}).status_code == 200
+    with _db(app) as con:
+        assert con.execute('SELECT COUNT(*) FROM defect_claim WHERE defect_id=?', (did2,)).fetchone()[0] == 0
+
+
+def test_card_shows_gun_type_next_to_g(register_client, app):
+    """Алибек 2026-12-10: в карточке рядом с G-номером — тип клещей, как в «Обзоре» (на день дефекта)."""
+    with _db(app) as con:
+        g_num, gtype = con.execute("SELECT g_num, gun_type FROM gun WHERE COALESCE(gun_type, '') NOT IN ('', 'Ручной ввод') "
+                                   'ORDER BY g_num LIMIT 1').fetchone()
+    otk = register_client(department='ОТК')
+    did = _reg(otk, g_num)
+    d = otk.get(f'/api/defects/{did}').get_json()['defect']
+    assert d['g_num'] == g_num and d['gun_type'] == gtype
+    html = (ROOT / 'app' / 'templates' / 'defects.html').read_text(encoding='utf-8')
+    assert "const gunLabel = d => d.g_num ? 'G.' + d.g_num + (d.gun_type ? ' · ' + d.gun_type : '') : '';" in html
+    assert "['Пистолет', gunLabel(d)]" in html                            # телефон: строка «Пистолет»
+    assert "' · пистолет ' + esc(gunLabel(d))" in html                      # компьютер: строка «Поступил…»
+
+
 def test_page_claims_with_camera_and_no_markup_editor():
     html = (ROOT / 'app' / 'templates' / 'defects.html').read_text(encoding='utf-8')
     pm = (ROOT / 'app' / 'static' / 'photo-mark.js').read_text(encoding='utf-8')
     assert 'data-pm-mark="off" onchange="claimWithNameplate(' in html
+    # без взятия действует только админ; кнопку «Взять» видят все, кто может действовать, кроме админа
+    assert 'const canWork = canAct && (!!ME.is_admin || mineClaim);' in html
+    assert '} else if (canAct && !admin && activeForClaim){' in html
     assert "fetch(`/api/defects/${id}/claim`, {method: 'POST', body: fd})" in html
     assert 'res.nameplate_required' in html and '/api/defects/claim/${c.id}/nameplate' in html
     assert "if (input.dataset.pmMark === 'off') return;" in pm             # шильдик — без редактора пометок

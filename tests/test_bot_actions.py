@@ -55,6 +55,13 @@ def _photo(db, chat, data=NAMEPLATE_JPEG, as_file=False):
     return bot_reply(db, {'message': msg}, fetch_file=fetch), asked
 
 
+def _take(db, did, chat='970'):
+    """«✋ Взять» + фото шильдика: без взятия действовать нельзя никому, кроме админа (2026-12-10)."""
+    _press(db, chat, f'act:claim:{did}')
+    reply, _asked = _photo(db, chat)
+    assert reply[1].startswith('✅'), reply[1]
+
+
 def _plates(app):
     return sorted(Path(nameplates.folder(app.config['DB_PATH'])).iterdir())
 
@@ -131,6 +138,7 @@ def test_claim_and_close_with_confirm(env, app):
 
 def test_close_on_mb_station_asks_vin(env):
     db, did = env['db'], env['defect'](station='GW-MB-190', g=99001)
+    _take(db, did)
     _press(db, '970', f'act:close:{did}')
     _say(db, '970', 'отрегулировали ток')
     assert 'VIN' in _say(db, '970', 'износ колпачка')[1]
@@ -143,11 +151,13 @@ def test_close_on_mb_station_asks_vin(env):
 def test_pass_bounce_and_oto(env):
     db, defect = env['db'], env['defect']
     did = defect(g=99002)
+    _take(db, did)
     _press(db, '970', f'act:pass:{did}')
     _say(db, '970', 'проверили клещи — в норме')
     assert 'Передано отделу «ИТО»' in _confirm(db, '970', did)[1] and _state(db, did)[1] == 'ИТО'
 
     did = defect(g=99003)
+    _take(db, did)
     out = _press(db, '970', f'act:bounce:{did}')
     depts = [row[0]['text'] for row in json.loads(out['send'][0][2])['inline_keyboard']]
     assert depts[0] == 'Производство' and depts[-1] == '✖ Отмена'
@@ -157,6 +167,7 @@ def test_pass_bounce_and_oto(env):
     assert _state(db, did)[1] == 'Производство' and _state(db, did)[3] == 1
 
     did = defect(g=99004)
+    _take(db, did)
     _press(db, '970', f'act:delegate_oto:{did}')
     _say(db, '970', 'искрят клещи G-167')
     assert 'передана в ОТО' in _confirm(db, '970', did)[1] and _state(db, did)[:2] == ('at_oto', 'ОТО')
@@ -164,6 +175,7 @@ def test_pass_bounce_and_oto(env):
 
 def test_cancel_stale_and_not_weldteam(env):
     db, did = env['db'], env['defect'](g=99005)
+    _take(db, did)
     _press(db, '970', f'act:pass:{did}')
     assert _press(db, '970', f'no:{did}')['toast'] == 'Отменено'
     assert 'Нажмите' in _say(db, '970', 'что-то')[1]                       # диалога больше нет — обычный ответ
@@ -261,3 +273,15 @@ def test_download_takes_file_by_path(monkeypatch):
     assert nt._download_tg_file('T', 'f1') == NAMEPLATE_JPEG
     assert seen == ['getFile?file_id=f1', ['photos', 'file_7.jpg']]
     assert nt._download_tg_file('T', 'f1', max_bytes=4) is None                # больше предела — не берём
+
+
+def test_actions_need_claim_first(env):
+    """Закрыть / Дальше / Вернуть / В ОТО — только взявшему: бот говорит об этом сразу, а не после ответов."""
+    db, did = env['db'], env['defect'](g=99050)
+    for action in ('close', 'pass', 'bounce', 'delegate_oto'):
+        out = _press(db, '970', f'act:{action}:{did}')
+        assert 'Сначала возьмите' in out['toast'] and '✋ Взять' in out['send'][0][1] and not ta._DIALOGS
+    db.execute('UPDATE defects SET assigned_worker_id=? WHERE UniqueID=?', (env['pr'], did))   # взял другой
+    db.commit()
+    assert 'в работе у другого' in _press(db, '970', f'act:close:{did}')['toast']
+    assert _state(db, did)[:2] == ('in_review', 'WeldTeam')
