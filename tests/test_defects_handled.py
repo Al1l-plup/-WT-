@@ -8,7 +8,7 @@
 import datetime
 import sqlite3
 
-from tests.conftest import claim
+from tests.conftest import act, claim
 
 
 def _reg(otk, g_num, code='CR'):
@@ -17,7 +17,7 @@ def _reg(otk, g_num, code='CR'):
 
 def _act(c, did, action, **extra):
     claim(c, did)
-    return c.post(f'/api/defects/{did}/act', json={'action': action, **extra}).get_json()
+    return act(c, did, action, **extra).get_json()
 
 
 def _board(c, qs=''):

@@ -8,7 +8,7 @@ from datetime import date
 from flask import Blueprint, current_app, jsonify, request, send_file, session
 
 from app import defect_flow as df
-from app import nameplates
+from app import nameplates, stage_photos
 from app.constants import dept_label
 from app.db import get_db
 from app.errors import api_error
@@ -39,9 +39,7 @@ def _denied():
 
 
 def _photo_dir():
-    d = os.path.join(os.path.dirname(current_app.config['DB_PATH']), 'uploads', 'defects')
-    os.makedirs(d, exist_ok=True)
-    return d
+    return stage_photos.folder(current_app.config['DB_PATH'])
 
 
 def _open_stage_of(db, defect_id, dept=None):
@@ -907,11 +905,10 @@ def defect_act(defect_id):
     return jsonify({'status': 'success' if code == 200 else 'error', 'message': msg}), code
 
 
-@bp.route('/api/defects/<int:defect_id>/claim', methods=['POST'])
-def defect_claim(defect_id):
-    """«Взять в работу» с фото шильдика сварочного пистолета (multipart, поле photo).
-    Правило одно с /act и ботом — df.perform_action; файл кладём до проверки и убираем,
-    если взять не удалось (уже взяли, чужой этап)."""
+def _act_with_nameplate(defect_id, action, data):
+    """Действие + фото шильдика сварочного пистолета одним запросом (multipart, поле photo).
+    Правило одно с /act и ботом — df.perform_action; файл кладём до проверки и убираем, если
+    действие не прошло или снимок не понадобился (не записан в defect_claim)."""
     uid, dept, is_admin, priv = _ctx()
     f = request.files.get('photo')
     if f and f.filename and not _valid_photo(f):
@@ -922,7 +919,7 @@ def defect_claim(defect_id):
         if _valid_photo(f):
             fname = nameplates.new_name(defect_id, os.path.splitext(f.filename)[1].lower())
             f.save(os.path.join(nameplates.folder(db_path), fname))
-        code, msg = df.perform_action(db, defect_id, uid, dept, is_admin, priv, 'claim', {}, nameplate=fname)
+        code, msg = df.perform_action(db, defect_id, uid, dept, is_admin, priv, action, data, nameplate=fname)
     except Exception as e:
         db.rollback()
         nameplates.remove(db_path, fname)
@@ -930,12 +927,31 @@ def defect_claim(defect_id):
     if code != 200:
         nameplates.remove(db_path, fname)
         return jsonify({'status': 'error', 'message': msg}), code
+    if fname and not db.execute('SELECT 1 FROM defect_claim WHERE nameplate_path=?', (fname,)).fetchone():
+        nameplates.remove(db_path, fname)                 # снимок не понадобился — файл не оставляем
     try:
         nameplates.purge_expired(db, db_path)          # срок хранения старых шильдиков
-    except Exception:  # noqa: BLE001 — уборка не отменяет взятие в работу
+    except Exception:  # noqa: BLE001 — уборка не отменяет действие
         db.rollback()
         current_app.logger.warning('Не удалось удалить старые фото шильдиков', exc_info=True)
     return jsonify({'status': 'success', 'message': msg})
+
+
+@bp.route('/api/defects/<int:defect_id>/plate-act', methods=['POST'])
+def defect_plate_act(defect_id):
+    """«Передать дальше» / «В ОТО» — с фото шильдика (поля формы: action, note / reason, photo)."""
+    action = (request.form.get('action') or '').strip()
+    if action not in df.PLATE_ACTIONS:
+        return jsonify({'status': 'error', 'message': 'Неизвестное действие'}), 400
+    data = {k: request.form.get(k, '') for k in ('note', 'reason')}
+    return _act_with_nameplate(defect_id, action, data)
+
+
+@bp.route('/api/defects/<int:defect_id>/claim', methods=['POST'])
+def defect_claim(defect_id):
+    """«Взять в работу» с фото шильдика — так брали до 2026-12-15; маршрут оставлен для страниц,
+    ещё открытых у людей со старой версией. Новая страница берёт через /act без фото."""
+    return _act_with_nameplate(defect_id, 'claim', {})
 
 
 @bp.route('/api/defects/claim/<int:claim_id>/nameplate')
@@ -1025,7 +1041,10 @@ def defect_detail(defect_id):
                     'claims': [{'id': c['UniqueID'], 'stage_id': c['stage_id'], 'by': c['by_name'],
                                 'at': c['claimed_at'], 'released_at': c['released_at'],
                                 'photo': bool(c['photo']), 'purged': bool(c['purged'])} for c in claims],
-                    'nameplate_required': df.nameplate_required(db, dept),   # «Взять в работу» — с фото шильдика
+                    # фото при сохранении этапа: «Передать дальше» / «В ОТО» — шильдик, «Закрыть» — точка
+                    'plate_needed': df.plate_needed(db, defect_id, dept, is_admin),
+                    'close_photo_required': not is_admin and df.close_photo_required(db, dept),
+                    'stage_has_photo': df.stage_has_photo(db, defect_id),
                     'vin_required': df.vin_required(db, defect_id),
                     'station_name': station,
                     'segment': df.defect_area(station),   # участок: на телефоне в строке его нет — показывает карточка

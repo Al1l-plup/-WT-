@@ -81,12 +81,30 @@ def register_client(app):
     return _make
 
 
-# «Взять в работу» на сайте — только с фото шильдика сварочного пистолета (правило
-# require_nameplate_photo, миграция 0037). Сервер содержимое не разбирает — хватит заглушки JPEG.
+# Фото при сохранении этапа (2026-12-15): «Взять в работу» — без фото; «Закрыть» — с фото точки
+# после контрмеры (require_close_photo), «Передать дальше» / «В ОТО» — с фото шильдика сварочного
+# пистолета (require_nameplate_photo). Сервер содержимое не разбирает — хватит заглушки JPEG.
 NAMEPLATE_JPEG = b'\xff\xd8\xff\xe0' + b'\x00' * 16 + b'\xff\xd9'
+SPOT_JPEG = NAMEPLATE_JPEG
 
 
 def claim(c, did):
-    """Взять дефект в работу, как на сайте: снимок шильдика + взятие одним запросом."""
-    return c.post(f'/api/defects/{did}/claim', data={'photo': (io.BytesIO(NAMEPLATE_JPEG), 'nameplate.jpg')},
+    """Взять дефект в работу, как на сайте (без фото)."""
+    return c.post(f'/api/defects/{did}/act', json={'action': 'claim'})
+
+
+def spot_photo(c, did):
+    """Фото точки из карточки — ложится на этап отдела (как перед «Закрыть» на сайте)."""
+    return c.post(f'/api/defects/{did}/photo', data={'photo': (io.BytesIO(SPOT_JPEG), 'spot.jpg')},
                   content_type='multipart/form-data')
+
+
+def act(c, did, action, **data):
+    """Действие, как его делает страница: «Закрыть» — сначала фото точки, «Передать дальше» /
+    «В ОТО» — одним запросом с фото шильдика; остальное — /act."""
+    if action == 'close':
+        spot_photo(c, did)
+    if action in ('pass', 'delegate_oto'):
+        form = {'action': action, **data, 'photo': (io.BytesIO(NAMEPLATE_JPEG), 'nameplate.jpg')}
+        return c.post(f'/api/defects/{did}/plate-act', data=form, content_type='multipart/form-data')
+    return c.post(f'/api/defects/{did}/act', json={'action': action, **data})

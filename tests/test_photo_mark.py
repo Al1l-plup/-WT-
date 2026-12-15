@@ -51,7 +51,8 @@ def test_defect_codes_are_stamps_with_this_defect_first():
     assert re.search(r'\.pm-codes button\{[^}]*min-height:44px', DEFECTS), 'кнопка кода — от 44px'
     # какие коды первыми: форма фиксации — коды точек; карточка — код дефекта у поля
     assert 'window.photoMarkCodesFor = input =>' in DEFECTS
-    assert DEFECTS.count('data-pm-code="${esc(d.problem_code || \'\')}"') == 2
+    # фото в карточке, фото УЗК «не согласовано», фото точки при «Закрыть»
+    assert DEFECTS.count('data-pm-code="${esc(d.problem_code || \'\')}"') == 3
     # отмена снимает последнее — и линию, и штамп
     undo = PM[PM.index("undo.addEventListener('click'"):]
     assert 'actions.pop()' in undo[:120]

@@ -8,11 +8,13 @@ WeldTeam, дефект открыт и СЕЙЧАС на этапе WeldTeam (к
 одному вопросу, потом показывает итог с «Подтвердить / Отмена». Правка — в Журнал с автором
 «Фамилия Имя (Telegram)».
 
-«✋ Взять» — только с фото шильдика сварочного пистолета (как на сайте, правило
-defect_flow.nameplate_required): бот просит снимок, человек присылает фото в чат, бот скачивает
-его у Telegram, кладёт к снимкам сайта (app/nameplates.py) и берёт дефект в работу. Закрыть,
-передать, вернуть, в ОТО — только взявшему (как на сайте; админов бот не различает — у них полный
-доступ на сайте). Остальные фото — по-прежнему на сайте.
+«✋ Взять» — сразу, без фото. Фото — при сохранении этапа, как на сайте (решение 2026-12-15):
+«✓ Закрыть» — фото точки после контрмеры (defect_flow.close_photo_required; ложится к фото этапа,
+app/stage_photos.py), «→ Дальше» и «🔧 В ОТО» — фото шильдика сварочного пистолета
+(defect_flow.plate_needed; к снимкам шильдиков, app/nameplates.py). Бот просит снимок последним
+вопросом, человек присылает фото в чат, бот скачивает его у Telegram и держит в памяти до
+«Подтвердить» — отмена не оставляет файлов. Закрыть, передать, вернуть, в ОТО — только взявшему
+(как на сайте; админов бот не различает — у них полный доступ на сайте). Остальные фото — на сайте.
 
 Диалог живёт в памяти процесса (бот — один поток сервера), 15 минут; команда или кнопка внизу
 чата его отменяет. Перезапуск сервера тоже отменяет — человек просто нажимает кнопку заново.
@@ -21,7 +23,7 @@ import json
 import time
 
 from app import defect_flow as df
-from app import nameplates
+from app import nameplates, stage_photos
 from app.constants import dept_label
 
 ACT_DEPTS = ('WeldTeam',)            # кто действует с дефектом из бота — на этапе своего отдела
@@ -39,8 +41,13 @@ _STEPS = {
     'delegate_oto': [('reason', 'Что проверить или отрегулировать <b>ОТО</b>?')],
 }
 _FIELD_NAMES = {'countermeasure': 'Контрмера', 'cause': 'Причина', 'vin': 'VIN', 'note': 'Комментарий',
-                'reason': 'Причина', 'to_dept': 'Вернуть отделу', 'nameplate': 'Фото шильдика'}
+                'reason': 'Причина', 'to_dept': 'Вернуть отделу', 'nameplate': 'Фото шильдика',
+                'spot_photo': 'Фото точки'}
 NEED_PLATE_PHOTO = 'Нужна фотография шильдика: нажмите 📎 → Камера и отправьте снимок (или /cancel).'
+NEED_SPOT_PHOTO = 'Нужна фотография точки после контрмеры: нажмите 📎 → Камера и отправьте снимок (или /cancel).'
+_NEED_PHOTO = {'nameplate': NEED_PLATE_PHOTO, 'spot_photo': NEED_SPOT_PHOTO}   # вопросы-снимки диалога
+PHOTO_NOT_EXPECTED = ('Фото принимаю, когда бот его просит: «✓ Закрыть» — фото точки, «→ Дальше» и '
+                      '«🔧 В ОТО» — фото шильдика. Остальные фото — на сайте, в карточке дефекта.')
 
 
 def _e(v):
@@ -86,22 +93,48 @@ def _check(conn, worker, defect_id):
     return None
 
 
-def _perform(conn, worker, defect_id, action, data, nameplate=None):
+def _db_path(conn):
+    return conn.execute('PRAGMA database_list').fetchone()[2]   # та же база, что у сайта → те же папки
+
+
+def _perform(conn, worker, defect_id, action, data, photos=None):
     """Выполнить через общую точку действий сайта; правка — в Журнал с автором «… (Telegram)».
-    nameplate — уже сохранённый снимок шильдика для claim."""
+    photos — присланные снимки (байты): 'spot_photo' — к фото этапа, 'nameplate' — шильдик. Файлы
+    пишем перед действием и убираем, если оно не прошло (или шильдик не понадобился)."""
     from app.audit import max_change_id, stamp_audit
+    photos, db_path = photos or {}, _db_path(conn)
     since = max_change_id(conn)
+    spot = plate = None
+
+    def cleanup():
+        stage_photos.remove_file(db_path, spot)
+        nameplates.remove(db_path, plate)
     try:
+        if photos.get('spot_photo'):
+            spot = stage_photos.save_bytes(conn, db_path, defect_id, worker[0], photos['spot_photo'])
+        if photos.get('nameplate'):
+            plate = nameplates.save_bytes(db_path, defect_id, photos['nameplate'])
         # priv: WeldTeam на сайте — «аварийный клапан» (без «Взять в работу»); этап проверен в _check
         code, msg = df.perform_action(conn, defect_id, worker[0], worker[3], False, True, action, data,
-                                      nameplate=nameplate)
+                                      nameplate=plate)
     except Exception:                                            # noqa: BLE001 — ответить человеку, не уронить бота
         conn.rollback()
+        cleanup()
         return False, 'Не получилось — попробуйте ещё раз или на сайте'
-    if code == 200:
-        stamp_audit(conn, f'{worker[1]} {worker[2]} (Telegram)', None, since)
-        conn.commit()
-    return code == 200, msg
+    if code != 200:
+        conn.rollback()                                          # снимок точки — вместе с отказом
+        cleanup()
+        return False, msg
+    stamp_audit(conn, f'{worker[1]} {worker[2]} (Telegram)', None, since)
+    conn.commit()
+    if plate:
+        if not conn.execute('SELECT 1 FROM defect_claim WHERE nameplate_path=?', (plate,)).fetchone():
+            nameplates.remove(db_path, plate)                    # не понадобился — файл не оставляем
+        try:
+            nameplates.purge_expired(conn, db_path)              # срок хранения старых шильдиков
+        except Exception:                                        # noqa: BLE001 — уборка не отменяет действие
+            conn.rollback()
+    return True, msg
 
 
 def defect_view(conn, chat, defect_id):
@@ -140,27 +173,31 @@ def _plate_question(conn, defect_id):
                      (defect_id,)).fetchone()
     gun = (f' G.{g[0]}' + (f' ({_e(g[1])})' if g[1] else '')) if g and g[0] else ''
     return (f'Сфотографируйте <b>шильдик сварочного пистолета{gun}</b> и пришлите фото сюда: 📎 → Камера.\n'
-            'Без фото взять в работу нельзя.')
+            'Без фото передать дальше нельзя.')
+
+
+SPOT_QUESTION = ('Сфотографируйте <b>точку после контрмеры</b> и пришлите фото сюда: 📎 → Камера.\n'
+                 'Без фото закрыть нельзя.')
 
 
 def _start(conn, chat, worker, action, defect_id, mid):
-    """Начать действие: claim — сразу (или сначала фото шильдика); bounce — сначала выбрать отдел;
-    остальное — вопросы."""
-    if action == 'claim' and df.nameplate_required(conn, worker[3]):
-        _DIALOGS[chat] = {'did': defect_id, 'action': 'claim', 'data': {}, 'i': 0, 'ts': time.time(), 'mid': mid,
-                          'steps': [('nameplate', _plate_question(conn, defect_id))]}
-        return {'toast': '', 'send': [(chat, *_next_prompt(conn, chat))]}
+    """Начать действие: claim — сразу; bounce — сначала выбрать отдел; остальное — вопросы
+    (последним — снимок, если правило его требует)."""
     if action == 'claim':
         ok, msg = _perform(conn, worker, defect_id, 'claim', {})
         return {'toast': msg, 'send': [(chat, f'✋ Дефект #{defect_id}: {_e(msg)}', _bottom(conn, worker))] if ok else []}
     held = conn.execute('SELECT assigned_worker_id FROM defects WHERE UniqueID=?', (defect_id,)).fetchone()
     if not held or held[0] != worker[0]:             # спросить до вопросов, а не после ответов
-        msg = (f'Сначала возьмите дефект #{defect_id} в работу: «{ACTIONS["claim"]}» и фото шильдика'
+        msg = (f'Сначала возьмите дефект #{defect_id} в работу: «{ACTIONS["claim"]}»'
                if not held or held[0] is None else f'Дефект #{defect_id} в работе у другого сотрудника')
         return {'toast': msg[:190], 'send': [(chat, _e(msg), None)]}
     steps = list(_STEPS[action])
     if action == 'close' and not df.vin_required(conn, defect_id):
         steps = [s for s in steps if s[0] != 'vin']
+    if action == 'close' and df.close_photo_required(conn, worker[3]) and not df.stage_has_photo(conn, defect_id):
+        steps.append(('spot_photo', SPOT_QUESTION))
+    if action in df.PLATE_ACTIONS and df.plate_needed(conn, defect_id, worker[3]):
+        steps.append(('nameplate', _plate_question(conn, defect_id)))
     _DIALOGS[chat] = {'did': defect_id, 'action': action, 'data': {}, 'steps': steps, 'i': 0, 'ts': time.time(), 'mid': mid}
     if action == 'bounce':
         code, cur = conn.execute('SELECT problem_code, current_stage_dept FROM defects WHERE UniqueID=?',
@@ -190,8 +227,8 @@ def answer_text(conn, chat, text):
     if dlg['i'] >= len(dlg['steps']):
         return (chat, 'Нажмите «✅ Подтвердить» или «✖ Отмена» под сообщением выше.', None)
     field, _q = dlg['steps'][dlg['i']]
-    if field == 'nameplate':
-        return (chat, NEED_PLATE_PHOTO, None)
+    if field in _NEED_PHOTO:
+        return (chat, _NEED_PHOTO[field], None)
     value = ' '.join(str(text).split())[:500]
     if field == 'cause' and value in ('-', '—'):
         value = ''
@@ -213,16 +250,16 @@ def _photo_file_id(msg):
 
 
 def answer_photo(conn, chat, msg, fetch_file):
-    """Фото в чате. Ждём шильдик для «✋ Взять» → скачать (fetch_file(file_id) → байты), сохранить к
-    снимкам сайта и взять дефект в работу. → (chat, текст, кнопки)."""
+    """Фото в чате. Бот ждёт снимок (точка при «✓ Закрыть», шильдик при «→ Дальше» / «🔧 В ОТО») →
+    скачать (fetch_file(file_id) → байты), проверить, что это картинка, и держать в диалоге до
+    «Подтвердить». → (chat, текст, кнопки)."""
     dlg = _DIALOGS.get(chat)
     if dlg and time.time() - dlg['ts'] > _TTL:
         _DIALOGS.pop(chat, None)
         dlg = None
-    waiting = dlg and dlg['i'] < len(dlg['steps']) and dlg['steps'][dlg['i']][0] == 'nameplate'
-    if not waiting:
-        return (chat, 'Фото шильдика принимаю после кнопки «✋ Взять» под дефектом. '
-                      'Остальные фото — на сайте, в карточке дефекта.', None)
+    field = dlg['steps'][dlg['i']][0] if dlg and dlg['i'] < len(dlg['steps']) else None
+    if field not in _NEED_PHOTO:
+        return (chat, PHOTO_NOT_EXPECTED, None)
     worker, did = _worker(conn, chat), dlg['did']
     err = _check(conn, worker, did)
     if err:
@@ -230,20 +267,13 @@ def answer_photo(conn, chat, msg, fetch_file):
         return (chat, _e(err), None)
     file_id = _photo_file_id(msg)
     data = fetch_file(file_id) if file_id and fetch_file else None
-    db_path = conn.execute('PRAGMA database_list').fetchone()[2]   # та же база, что у сайта → та же папка
-    fname = nameplates.save_bytes(db_path, did, data) if data else None
-    if not fname:
-        return (chat, 'Фото не получилось принять. ' + NEED_PLATE_PHOTO, None)
-    cancel(chat)
-    ok, result = _perform(conn, worker, did, 'claim', {}, nameplate=fname)
-    if ok:
-        try:
-            nameplates.purge_expired(conn, db_path)          # срок хранения старых шильдиков
-        except Exception:                                    # noqa: BLE001 — уборка не отменяет взятие
-            conn.rollback()
-    else:
-        nameplates.remove(db_path, fname)
-    return (chat, ('✅ ' if ok else '⚠️ ') + f'Дефект #{did}: {_e(result)}', _bottom(conn, worker))
+    if not data or not nameplates.image_ext(data):
+        return (chat, 'Фото не получилось принять. ' + _NEED_PHOTO[field], None)
+    dlg.setdefault('photos', {})[field] = data
+    dlg['data'][field] = '📷 получено'
+    dlg['i'] += 1
+    dlg['ts'] = time.time()
+    return (chat, *_next_prompt(conn, chat))
 
 
 def handle_callback(conn, cq):
@@ -285,10 +315,11 @@ def handle_callback(conn, cq):
     if parts[0] == 'ok':
         if dlg['i'] < len(dlg['steps']):
             return {'toast': 'Сначала ответьте на вопрос', 'send': []}
-        action, fields = dlg['action'], dict(dlg['data'])
+        action, photos = dlg['action'], dlg.get('photos') or {}
+        fields = {k: v for k, v in dlg['data'].items() if k not in _NEED_PHOTO}
         origin = dlg.get('mid')
         cancel(chat)
-        ok, result = _perform(conn, worker, did, action, fields)
+        ok, result = _perform(conn, worker, did, action, fields, photos=photos)
         out = {'toast': 'Готово' if ok else result[:190], 'edit': (chat, mid, None),
                'send': [(chat, ('✅ ' if ok else '⚠️ ') + f'Дефект #{did}: {_e(result)}', _bottom(conn, worker))]}
         if ok and origin:                                # с карточки — убрать кнопки действий, ссылки оставить

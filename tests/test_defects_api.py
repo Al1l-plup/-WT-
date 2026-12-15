@@ -2,7 +2,7 @@
 import io
 import sqlite3
 
-from tests.conftest import claim
+from tests.conftest import act, claim
 
 
 def _reg(otk, g_num, code='CR'):
@@ -13,7 +13,7 @@ def _act(c, did, action, **extra):
     """Действие над дефектом с предварительным «взять в работу» (строгий режим)."""
     if action not in ('claim', 'release', 'reopen'):
         claim(c, did)
-    return c.post(f'/api/defects/{did}/act', json={'action': action, **extra})
+    return act(c, did, action, **extra)
 
 
 def test_register_enters_chain_otk_only(register_client):
@@ -81,7 +81,7 @@ def test_claim_required_and_locks_others(register_client):
     row = next(d for d in otk.get('/api/defects/all').get_json()['open'] if d['UniqueID'] == did)
     assert row['assigned_worker_id'] and row['assignee_name']             # видно, у кого в работе
     # A действует → успех; при передаче (→WeldTeam) «в работе» снимается
-    assert a.post(f'/api/defects/{did}/act', json={'action': 'pass', 'note': 'ок'}).get_json()['status'] == 'success'
+    assert act(a, did, 'pass', note='ок').get_json()['status'] == 'success'
     row2 = next(d for d in otk.get('/api/defects/all').get_json()['open'] if d['UniqueID'] == did)
     assert row2['assigned_worker_id'] is None
 

@@ -136,12 +136,13 @@
     .photos{display:flex;gap:.4rem;flex-wrap:wrap;margin:.5rem 0}
     .photos img{width:64px;height:64px;object-fit:cover;border-radius:6px;border:1px solid var(--border);cursor:pointer}
     .act-bar{display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.7rem}
-    /* «Взять в работу» с фото шильдика: кто и когда взял, снимок (после закрытия — только отметка) */
+    /* кто и когда брал в работу; фото шильдика — при «Передать дальше» / «В ОТО» (после закрытия — только отметка) */
     .tl-claim{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:2px}
     .tl-claim img{width:44px;height:44px;object-fit:cover;border-radius:6px;border:1px solid var(--border);cursor:pointer}
     .claim-hint{font-size:12px;margin-top:.3rem}
     .act-form{margin-top:.6rem;padding:.6rem;background:var(--bg);border:1px solid var(--border);border-radius:var(--r-sm)}
     .act-form textarea{min-height:52px}
+    .btn-oto{background:var(--cyan);color:#000}
     /* баннер подключения Telegram-уведомлений */
     .tg-banner{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap;background:color-mix(in srgb,var(--accent) 8%,transparent);border:1px solid var(--border);border-radius:var(--r-sm);padding:.55rem .85rem;margin-bottom:1rem;font-size:14px}
     .tg-banner.on{background:color-mix(in srgb,var(--success,#3fb950) 12%,transparent)}
@@ -295,7 +296,7 @@
       .d-facts dd{margin:0;min-width:0;overflow-wrap:anywhere;font-weight:600}
       .fsheet .act-bar{display:grid;grid-template-columns:1fr 1fr;gap:8px}
       .fsheet .act-bar .btn{width:100%}
-      .fsheet .act-bar .claim-np{grid-column:1/-1}   /* одна кнопка — на всю ширину, под палец */
+      .fsheet .act-bar .claim-btn{grid-column:1/-1}   /* одна кнопка — на всю ширину, под палец */
       .fsheet input[type=file]{min-height:44px;width:100%}
       .photos img{width:88px;height:88px}
       /* ✕ у фото: на вид 34px, чтобы не закрывать снимок, а нажимается 44px */
@@ -1344,12 +1345,20 @@ function renderDetail(res){
     actions += `<div class="muted" style="margin:.4rem 0">🔒 В работе у <b>${esc(d.assignee_name || ('#' + d.assigned_worker_id))}</b>${mineClaim ? ' (вы)' : ''}`
       + `${(mineClaim || admin) ? ` · <button class="btn btn-ghost btn-sm" onclick="act(${d.UniqueID},'release',{})">Отпустить</button>` : ''}</div>`;
   } else if (canAct && !admin && activeForClaim){
-    // шильдик подтверждает, что человек был у пистолета: кнопка сразу открывает камеру, снимок — и дефект взят
-    actions += res.nameplate_required
-      ? `<div class="act-bar"><label class="btn btn-success btn-sm claim-np">🙋 Взять в работу · 📷 шильдик<input type="file" accept="image/*" hidden data-pm-mark="off" onchange="claimWithNameplate(${d.UniqueID}, this)"></label></div>
-         <div class="muted claim-hint">Сфотографируйте шильдик сварочного пистолета${d.g_num ? ' G.' + esc(String(d.g_num)) + (d.gun_type ? ' (' + esc(d.gun_type) + ')' : '') : ''} — без фото взять в работу нельзя</div>`
-      : `<div class="act-bar"><button class="btn btn-success btn-sm" onclick="act(${d.UniqueID},'claim',{})">🙋 Взять в работу</button></div>`;
+    // взять — без фото; фото просим при сохранении этапа: закрыть — точка, передать — шильдик
+    actions += `<div class="act-bar"><button class="btn btn-success btn-sm claim-btn" onclick="act(${d.UniqueID},'claim',{})">🙋 Взять в работу</button></div>`;
   }
+  // фото при сохранении этапа (2026-12-15): «Закрыть» — точка после контрмеры; «Передать дальше» /
+  // «В ОТО» — шильдик пистолета (человек был у пистолета, прежде чем сказать «причина не у нас»)
+  const gunTag = d.g_num ? ' G.' + esc(String(d.g_num)) + (d.gun_type ? ' (' + esc(d.gun_type) + ')' : '') : '';
+  const plateField = id => res.plate_needed
+    ? `<div class="fgroup"><label class="lbl">Фото шильдика сварочного пистолета${gunTag} (обязательно)</label><input type="file" accept="image/*" data-pm-mark="off" id="${id}"></div>` : '';
+  const plateBtn = (action, field, label, cls) => res.plate_needed
+    ? `<button class="btn btn-sm ${cls}" onclick="plateAct(${d.UniqueID},'${action}','${field}')">${label}</button>`
+    : `<button class="btn btn-sm ${cls}" onclick="act(${d.UniqueID},'${action}',{${action === 'pass' ? 'note' : 'reason'}:val('${field}')})">${label}</button>`;
+  const closePhoto = res.close_photo_required
+    ? `<div class="fgroup"><label class="lbl">Фото точки после контрмеры (${res.stage_has_photo ? 'фото этапа уже есть — можно добавить ещё' : 'обязательно'})</label><input type="file" accept="image/*" multiple id="clph-${d.UniqueID}" data-need="${res.stage_has_photo ? '' : '1'}" data-pm-code="${esc(d.problem_code || '')}"></div>`
+    : '';
   const otkFix = canWork && d.current_stage_dept === 'ОТК' && d.status !== 'pending_otk';   // возвращён в ОТК на исправление данных
   if (otkFix){
     actions += `
@@ -1379,11 +1388,13 @@ function renderDetail(res){
         ${vinReq
           ? `<div class="fgroup"><label class="lbl">VIN — на каком авто проверили и решили закрыть (обязательно, станция MB/UB)</label><input type="text" id="vin-${d.UniqueID}" placeholder="VIN или последние 4"></div>`
           : `<div class="muted" style="margin:.2rem 0">Станция «${esc(res.station_name || '—')}» — VIN не нужен, достаточно контрмеры (время фиксируется автоматически).</div>`}
-        <button class="btn btn-success btn-sm" onclick="act(${d.UniqueID},'close',{cause:val('cause-${d.UniqueID}'),countermeasure:val('cm-${d.UniqueID}'),vin:val('vin-${d.UniqueID}')})">Закрыть → на согласование УЗК</button>
+        ${closePhoto}
+        <button class="btn btn-success btn-sm" onclick="closeWithPhoto(${d.UniqueID})">Закрыть → на согласование УЗК</button>
       </div>
       <div class="act-form" id="pass-${d.UniqueID}" hidden>
         <div class="fgroup"><label class="lbl">Комментарий (обязательно): что проверили, почему передаёте</label><textarea id="passn-${d.UniqueID}" placeholder="напр. параметры в норме — причина не в сварке…"></textarea></div>
-        <button class="btn btn-ghost btn-sm" onclick="act(${d.UniqueID},'pass',{note:val('passn-${d.UniqueID}')})">Передать дальше</button>
+        ${plateField('passph-' + d.UniqueID)}
+        ${plateBtn('pass', 'passn-' + d.UniqueID, 'Передать дальше', 'btn-ghost')}
       </div>
       <div class="act-form" id="bounce-${d.UniqueID}" hidden>
         <div class="fgroup"><label class="lbl">Вернуть отделу</label><select id="to-${d.UniqueID}">${DEPTS.map(x=>`<option value="${esc(x)}">${esc(deptLabel(x))}</option>`).join('')}</select></div>
@@ -1392,7 +1403,8 @@ function renderDetail(res){
       </div>
       <div class="act-form" id="oto-${d.UniqueID}" hidden>
         <div class="fgroup"><label class="lbl">Что передать в ОТО (обязательно)</label><textarea id="orsn-${d.UniqueID}" placeholder="напр. несоосность клещей G.043…"></textarea></div>
-        <button class="btn btn-sm" style="background:var(--cyan);color:#000" onclick="act(${d.UniqueID},'delegate_oto',{reason:val('orsn-${d.UniqueID}')})">Передать в ОТО</button>
+        ${plateField('otoph-' + d.UniqueID)}
+        ${plateBtn('delegate_oto', 'orsn-' + d.UniqueID, 'Передать в ОТО', 'btn-oto')}
       </div>`;
   }
   if (canWork && d.status === 'pending_otk'){
@@ -1507,20 +1519,47 @@ window.act = function(id, action, extra){
   });
 };
 
-// «Взять в работу» с фото шильдика: снимок и взятие — один запрос; не взяли — фото не остаётся
-window.claimWithNameplate = async function(id, input){
-  const f = input.files[0];
-  if (!f || isBusy()) return;
+// «Закрыть» — с фото точки после контрмеры: фото ложится на этап отдела, потом закрытие.
+// Фото загрузилось, а закрыть не дали (напр. VIN) — фото остаётся на этапе, второй раз не нужно.
+window.closeWithPhoto = async function(id){
+  const extra = {cause: val('cause-'+id), countermeasure: val('cm-'+id), vin: val('vin-'+id)};
+  if (!extra.countermeasure) return flash(id, 'warn', 'Укажите контрмеру');
+  if ($('vin-'+id) && !extra.vin) return flash(id, 'warn', 'Станция MB/UB — укажите VIN');
+  const inp = $('clph-'+id);
+  const files = inp ? inp.files : [];
+  if (inp && inp.dataset.need && !files.length) return flash(id, 'warn', 'Сфотографируйте точку после контрмеры — без фото закрыть нельзя');
+  if (!files.length) return act(id, 'close', extra);
+  if (isBusy()) return;
+  setBusy(true, 'Загружаем фото и закрываем…');
+  let done = '';
+  try {
+    await uploadPhotos(id, files);
+    const res = await fetch(`/api/defects/${id}/act`, jsonReq('POST', Object.assign({action: 'close'}, extra))).then(readJson);
+    if (res.status === 'success'){ done = res.message; closeDetail(); loadBoard(); }
+    else { flash(id, 'danger', res.message); if (inp) { inp.value = ''; inp.dataset.need = ''; } }
+  } catch (e) { flash(id, 'danger', e instanceof UploadError ? e.message : 'Нет связи с сервером — действие не выполнено, повторите'); }
+  finally { setBusy(false); if (done) toast(done); }
+};
+
+// «Передать дальше» / «В ОТО» — с фото шильдика: снимок и действие — один запрос; не прошло — фото не остаётся
+window.plateAct = async function(id, action, textId){
+  const text = val(textId);
+  const inp = $(action === 'pass' ? 'passph-'+id : 'otoph-'+id);
+  if (!text) return flash(id, 'warn', action === 'pass' ? 'Добавьте комментарий — что проверили и почему передаёте' : 'Добавьте комментарий для ОТО');
+  if (!inp || !inp.files.length) return flash(id, 'warn', 'Сфотографируйте шильдик сварочного пистолета — без фото передать дальше нельзя');
+  if (isBusy()) return;
   setBusy(true, 'Загружаем фото шильдика…');
   let done = '';
   try {
     const fd = new FormData();
-    fd.append('photo', await compressImage(f), 'nameplate.jpg');
-    const res = await fetch(`/api/defects/${id}/claim`, {method: 'POST', body: fd}).then(readJson);
-    if (res.status === 'success'){ done = res.message; loadBoard(); if (SHEET) loadDetail(id, {quiet: true}); }
+    fd.append('action', action);
+    fd.append(action === 'pass' ? 'note' : 'reason', text);
+    fd.append('photo', await compressImage(inp.files[0]), 'nameplate.jpg');
+    const res = await fetch(`/api/defects/${id}/plate-act`, {method: 'POST', body: fd}).then(readJson);
+    if (res.status === 'success'){ done = res.message; closeDetail(); loadBoard(); }
     else flash(id, 'danger', res.message);
-  } catch { flash(id, 'danger', 'Нет связи с сервером — дефект не взят, повторите'); }
-  finally { input.value = ''; setBusy(false); if (done) toast(done); }
+  } catch { flash(id, 'danger', 'Нет связи с сервером — действие не выполнено, повторите'); }
+  finally { setBusy(false); if (done) toast(done); }
 };
 
 window.uploadPhoto = async function(id, input){

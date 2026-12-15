@@ -986,8 +986,9 @@ def bot_reply(conn, update, fetch_file=None):
     """Ответ бота на одно обновление Telegram → (chat_id, текст HTML, reply_markup) или None.
     `/start <код>` — привязать чат к сотруднику по tg_link_code (код даёт сайт: «Подключить
     Telegram» или приглашение администратора; вход на сайт не нужен); `/actual` и кнопка
-    «📋 Актуальные» — список открытых дефектов по зонам; `/stop` — отключить. Фото — шильдик
-    для «✋ Взять» (tg_actions.answer_photo); fetch_file(file_id) → байты файла из Telegram."""
+    «📋 Актуальные» — список открытых дефектов по зонам; `/stop` — отключить. Фото — снимок,
+    который просит диалог действия: точка при «✓ Закрыть», шильдик при «→ Дальше» / «🔧 В ОТО»
+    (tg_actions.answer_photo); fetch_file(file_id) → байты файла из Telegram."""
     msg = (update or {}).get('message') or {}
     chat = (msg.get('chat') or {}).get('id')
     text = (msg.get('text') or '').strip()
@@ -1067,7 +1068,7 @@ TG_FILE_MAX = 10 * 1024 * 1024     # фото из чата Telegram сжима�
 
 
 def _download_tg_file(token, file_id, max_bytes=TG_FILE_MAX):
-    """Файл из Telegram (фото шильдика) → байты или None: getFile → адрес файла → скачать.
+    """Файл из Telegram (фото точки или шильдика) → байты или None: getFile → адрес файла → скачать.
     Ошибку пишем без адреса: в нём токен бота."""
     try:
         q = urllib.parse.urlencode({'file_id': file_id})

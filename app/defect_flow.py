@@ -624,16 +624,51 @@ def open_stage_id(conn, defect_id, dept=None):
     return r[0] if r else None
 
 
-# ── «Взять в работу»: фото шильдика сварочного пистолета ─────────────────────
-# Шильдик подтверждает, что человек был у пистолета. Файл — в uploads/nameplates (кладёт
-# вызывающий: сайт, позже бот); здесь — правило и запись defect_claim.
-NAMEPLATE_MISSING = 'Сфотографируйте шильдик сварочного пистолета — без фото взять в работу нельзя'
+# ── Фото при сохранении этапа (решение Алибека 2026-12-15) ───────────────────
+# «Взять в работу» — без фото. Фото просим, когда отдел сохраняет итог своего этапа:
+# * не устранили — «Передать дальше» / «В ОТО» — фото шильдика сварочного пистолета: человек был
+#   у пистолета, прежде чем сказать «причина не у нас». Файл — в uploads/nameplates (кладёт
+#   вызывающий: сайт или бот), запись — в defect_claim взявшего (срок хранения — nameplates.py);
+# * устранили — «Закрыть» — фото точки после контрмеры: обычное фото дефекта на этапе отдела.
+# УЗК не касается: УЗК не закрывает и не передаёт этап, к пистолету не ходит.
+NAMEPLATE_MISSING = 'Сфотографируйте шильдик сварочного пистолета — без фото передать дальше нельзя'
+CLOSE_PHOTO_MISSING = 'Сфотографируйте точку после контрмеры — без фото закрыть нельзя'
+PLATE_ACTIONS = ('pass', 'delegate_oto')          # «не устранили — передаём дальше»
 
 
 def nameplate_required(conn, dept):
-    """Нужно ли фото шильдика при «Взять в работу»: флаг require_nameplate_photo (Редактор),
-    кроме УЗК — УЗК проверяет точку на кузове, к пистолету не ходит."""
+    """Нужно ли фото шильдика при «Передать дальше» / «В ОТО»: флаг require_nameplate_photo
+    (Редактор), кроме УЗК."""
     return dept != OTK and config_flag(conn, 'require_nameplate_photo', True)
+
+
+def close_photo_required(conn, dept):
+    """Нужно ли фото точки при «Закрыть»: флаг require_close_photo (Редактор), кроме УЗК."""
+    return dept != OTK and config_flag(conn, 'require_close_photo', True)
+
+
+def _active_claim(conn, defect_id):
+    """(UniqueID, nameplate_path) текущего взятия в работу или None."""
+    return conn.execute("""SELECT UniqueID, nameplate_path FROM defect_claim
+                           WHERE defect_id=? AND released_at IS NULL ORDER BY UniqueID DESC LIMIT 1""",
+                        (defect_id,)).fetchone()
+
+
+def stage_has_photo(conn, defect_id):
+    """Есть ли фото у открытого этапа дефекта (снято на этапе, который сейчас сохраняют)."""
+    sid = open_stage_id(conn, defect_id)
+    return bool(sid and conn.execute('SELECT 1 FROM defect_photo WHERE defect_id=? AND stage_id=? LIMIT 1',
+                                     (defect_id, sid)).fetchone())
+
+
+def plate_needed(conn, defect_id, dept, is_admin=False):
+    """Попросить шильдик при «Передать дальше» / «В ОТО»: правило включено, это не админ (аварийный
+    клапан, действует без взятия) и у текущего взятия снимка ещё нет (сняли при взятии — до
+    2026-12-15 шильдик просили тогда; второй раз не просим)."""
+    if is_admin or not nameplate_required(conn, dept):
+        return False
+    claim = _active_claim(conn, defect_id)
+    return not (claim and claim[1])
 
 
 def _end_claims(conn, defect_id):
@@ -678,9 +713,12 @@ def perform_action(conn, defect_id, uid, dept, is_admin, priv, action, data, nam
     commit; не прошла проверка — 4xx, база не тронута. Исключение — пробрасывается (откат — у
     вызывающего). priv — админ или WeldTeam: действуют на любом этапе (аварийный клапан).
     Без «Взять в работу» действует только админ (is_admin); WeldTeam, как и все, сначала берёт
-    дефект в работу — с фото шильдика (решение Алибека 2026-12-10).
-    nameplate — имя уже сохранённого файла фото шильдика для claim. Отдельным параметром, а не
-    в data: data приходит от клиента, и имя чужого файла не должно засчитаться за снимок."""
+    дефект в работу (решение Алибека 2026-12-10).
+    Фото — при сохранении этапа (2026-12-15): «Передать дальше» / «В ОТО» — шильдик (plate_needed),
+    «Закрыть» — фото точки на этапе (stage_has_photo). Админ — без фото.
+    nameplate — имя уже сохранённого файла фото шильдика (pass / delegate_oto; claim — от старых
+    страниц, ещё открытых у людей). Отдельным параметром, а не в data: data приходит от клиента,
+    и имя чужого файла не должно засчитаться за снимок."""
     data = data or {}
     from app.constants import dept_label
     d = conn.execute('SELECT status, current_stage_dept, assigned_worker_id FROM defects WHERE UniqueID=?',
@@ -695,9 +733,7 @@ def perform_action(conn, defect_id, uid, dept, is_admin, priv, action, data, nam
             return 403, DENIED
         if assignee is not None:
             return 400, _taken_message(conn, defect_id)
-        if not nameplate and nameplate_required(conn, dept):
-            return 400, NAMEPLATE_MISSING
-        taken = conn.execute('UPDATE defects SET assigned_worker_id=? WHERE UniqueID=? AND assigned_worker_id IS NULL',
+        taken =conn.execute('UPDATE defects SET assigned_worker_id=? WHERE UniqueID=? AND assigned_worker_id IS NULL',
                              (uid, defect_id)).rowcount
         if not taken:                                   # успели взять между чтением и записью
             return 400, _taken_message(conn, defect_id)
@@ -721,6 +757,12 @@ def perform_action(conn, defect_id, uid, dept, is_admin, priv, action, data, nam
             if assignee is None:
                 return 400, 'Сначала возьмите дефект в работу («Взять в работу»)'
             return 403, 'Дефект в работе у другого сотрудника'
+    plate_claim = plate_stage = None           # взятие и этап, к которым ляжет снимок шильдика
+    if action in PLATE_ACTIONS and cur_dept != OTK:
+        if not nameplate and plate_needed(conn, defect_id, dept, is_admin):
+            return 400, NAMEPLATE_MISSING
+        if nameplate:
+            plate_claim, plate_stage = _active_claim(conn, defect_id), open_stage_id(conn, defect_id)
 
     if action == 'close':
         cm = (data.get('countermeasure') or '').strip()
@@ -729,6 +771,8 @@ def perform_action(conn, defect_id, uid, dept, is_admin, priv, action, data, nam
         vin = (data.get('vin') or '').strip()
         if vin_required(conn, defect_id) and not vin:
             return 400, 'Станция MB/UB — укажите VIN (на каком авто проверили и решили закрыть)'
+        if not is_admin and close_photo_required(conn, dept) and not stage_has_photo(conn, defect_id):
+            return 400, CLOSE_PHOTO_MISSING
         act_close(conn, defect_id, acting, uid, (data.get('cause') or '').strip(), cm, vin)
         msg = 'Закрыто отделом — отправлено на согласование в УЗК'
     elif action == 'otk_approve':
@@ -792,6 +836,12 @@ def perform_action(conn, defect_id, uid, dept, is_admin, priv, action, data, nam
         msg = f'Дефект переоткрыт → отдел «{dept_label(back)}»'
     else:
         return 400, 'Неизвестное действие'
+    if nameplate and plate_stage:
+        if plate_claim and not plate_claim[1]:  # снимок — к взятию того, кто передаёт
+            conn.execute('UPDATE defect_claim SET nameplate_path=? WHERE UniqueID=?', (nameplate, plate_claim[0]))
+        else:                                   # админ без взятия / снимок уже был — своя запись, файл не теряется
+            conn.execute("""INSERT INTO defect_claim (defect_id, stage_id, dept, worker_id, claimed_at, nameplate_path)
+                            VALUES (?,?,?,?,?,?)""", (defect_id, plate_stage, acting, uid, _now(), nameplate))
     # передача/закрытие/возврат → этап сменился, снимаем «в работе» (следующий возьмёт заново).
     # Снимок (станция и пр.) здесь НЕ переснимаем: он фиксируется при регистрации и при
     # исправлении ОТК — иначе станция на дефекте «плыла» вслед за справочниками.

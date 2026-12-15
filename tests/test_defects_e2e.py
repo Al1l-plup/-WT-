@@ -4,7 +4,7 @@
 import io
 import sqlite3
 
-from tests.conftest import claim
+from tests.conftest import act, claim
 
 
 def _clients(register_client):
@@ -39,7 +39,7 @@ def _act(c, did, action, **kw):
     # строго: действовать можно только взяв в работу — берём перед действием (идемпотентно для теста)
     if action not in ('claim', 'release', 'reopen'):
         claim(c, did)
-    return c.post(f'/api/defects/{did}/act', json={'action': action, **kw})
+    return act(c, did, action, **kw)
 
 
 # ── 1. Полная цепочка + права по этапу на каждом шаге ────────────────────────

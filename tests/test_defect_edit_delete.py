@@ -6,7 +6,7 @@
 """
 import io
 
-from tests.conftest import claim
+from tests.conftest import act, claim
 
 
 def _png():
@@ -55,7 +55,7 @@ def test_photo_frozen_after_handoff_only_admin(register_client):
     _upload(prod, did)
     pid = otk.get(f'/api/defects/{did}').get_json()['photos'][0]['UniqueID']
     claim(prod, did)                # взять в работу (строгий режим)
-    prod.post(f'/api/defects/{did}/act', json={'action': 'pass', 'note': 'ок'})   # → WeldTeam; фото Производства заморожено
+    act(prod, did, 'pass', note='ок')   # → WeldTeam; фото Производства заморожено
     assert prod.delete(f'/api/defects/{did}/photo/{pid}').status_code == 403       # после передачи — нельзя
     assert wt.delete(f'/api/defects/{did}/photo/{pid}').status_code == 403         # WeldTeam как ОТДЕЛ — тоже нельзя (не своё фото)
     assert admin.delete(f'/api/defects/{did}/photo/{pid}').get_json()['status'] == 'success'  # только реальный админ
@@ -106,7 +106,7 @@ def test_stage_comment_edit_permissions(register_client):
     assert st['note'] == 'замечание цеха' and st['cause'] == 'оператор'
     # после передачи этап заморожен: свой отдел уже не правит; WeldTeam-как-отдел (текущий этап) — ТОЖЕ не правит чужой; только реальный админ
     claim(prod, did)                      # взять в работу (строгий режим)
-    prod.post(f'/api/defects/{did}/act', json={'action': 'pass', 'note': 'передаём'})   # → WeldTeam
+    act(prod, did, 'pass', note='передаём')   # → WeldTeam
     assert prod.patch(f'/api/defects/{did}/stage/{sid}', json={'note': 'поздно'}).status_code == 403
     assert wt.patch(f'/api/defects/{did}/stage/{sid}', json={'note': 'не моё'}).status_code == 403   # Производство-этап для WeldTeam — чужой
     admin = register_client(department='WeldTeam', login='al.galimov@astana-motors.kz')

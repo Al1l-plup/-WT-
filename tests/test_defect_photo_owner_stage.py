@@ -10,7 +10,7 @@
 import io
 import sqlite3
 
-from tests.conftest import claim
+from tests.conftest import act, claim
 
 
 def _png(name='p.png'):
@@ -22,8 +22,14 @@ def _upload(c, did):
 
 
 def _act(c, did, action, **extra):
+    """Как на сайте: взять в работу; «Закрыть» — с фото точки (оно ложится на этап отдела)."""
     claim(c, did)
-    return c.post(f'/api/defects/{did}/act', json={'action': action, **extra})
+    return act(c, did, action, **extra)
+
+
+def _otk_photos(det):
+    """Фото УЗК (фото точки, снятые отделом при «Закрыть», — на его этапе, здесь не нужны)."""
+    return [p for p in det['photos'] if p['stage_dept'] == 'ОТК']
 
 
 def _detail(c, did):
@@ -98,7 +104,7 @@ def test_otk_photo_at_closing_goes_to_otk_stage_not_closer(register_client):
     assert _detail(otk, did)['photo_target'] == {'stage_id': otk_stage, 'occurrence_id': None}
     assert _upload(otk, did).get_json()['status'] == 'success'
     assert _act(otk, did, 'otk_approve').get_json()['status'] == 'success'
-    ph = _detail(otk, did)['photos'][0]
+    ph = _otk_photos(_detail(otk, did))[0]
     assert (ph['stage_id'], ph['stage_dept']) == (otk_stage, 'ОТК')
 
 
@@ -110,7 +116,7 @@ def test_reject_photo_lands_on_otk_stage_and_stays_there(register_client):
     _upload(otk, did)
     assert _act(otk, did, 'otk_reject', reason='точка не держит').get_json()['status'] == 'success'
     det = _detail(otk, did)
-    ph = det['photos'][0]
+    ph = _otk_photos(det)[0]
     assert ph['stage_id'] == _stage(det, 'ОТК')['stage_id']                    # на этапе «не согласовано»
     assert ph['stage_id'] != _stage(det, 'Производство', open_=True)['stage_id']  # не у получившего возврат
 
@@ -127,7 +133,7 @@ def test_series_repeat_photo_on_pending_otk_goes_to_new_occurrence(register_clie
     assert r['status'] == 'success' and r['serial'] and r['defect_id'] == did
     det = _detail(otk, did)
     assert det['defect']['current_stage_dept'] == 'Производство'
-    ph = det['photos'][0]
+    ph = _otk_photos(det)[0]
     assert ph['occurrence_id'] == det['occurrences'][1]['id']          # второе выявление
     assert ph['stage_id'] is None and ph['stage_dept'] == 'ОТК'
     assert ph['can_delete'] is True                                    # автор может убрать, пока отдел не взялся
