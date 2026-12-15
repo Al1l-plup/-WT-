@@ -100,6 +100,38 @@
     .sp-filters{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-bottom:10px}
     .sp-filters .fgroup{margin:0;min-width:140px}
     .sp-filters input,.sp-filters select{width:100%}
+    .sp-filters [hidden]{display:none !important}
+    .sp-fhint{align-self:center;margin-left:auto;max-width:300px;font-size:12px;line-height:1.3;color:var(--muted)}
+    /* журнал на компьютере: клик по заголовку — сортировка, ▾ — фильтр колонки (как в «Дефектах», static/col-filter.js) */
+    .sp-log thead tr:first-child th[data-col]{cursor:pointer;user-select:none}
+    .sp-log .sarr{color:var(--accent)}
+    .sp-log tr.lfr th{padding:2px 5px 6px;text-align:center}
+    .lfbtn{border:1px solid var(--border);background:var(--bg);color:var(--muted);border-radius:4px;font-size:11px;line-height:1;padding:3px 9px;cursor:pointer}
+    .lfbtn:hover{border-color:var(--accent);color:var(--accent)}
+    .lfbtn.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+    .sp-more{margin:8px 0 0}
+    .cf-pop{position:fixed;z-index:200;width:262px;background:var(--card);border:1px solid var(--border);border-radius:8px;box-shadow:0 8px 30px rgba(0,0,0,.28);padding:8px;font-size:13px;color:var(--text);display:flex;flex-direction:column;gap:7px}
+    .cf-pop .cf-sort{display:flex;gap:6px}
+    .cf-pop button{padding:6px 10px;border:1px solid var(--border);background:var(--bg);color:inherit;border-radius:6px;cursor:pointer;font:inherit;font-size:12px}
+    .cf-pop .cf-sort button{flex:1}
+    .cf-pop button:hover{border-color:var(--accent);color:var(--accent)}
+    .cf-pop .cf-search{padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:inherit;font-size:13px;width:100%;box-sizing:border-box}
+    .cf-pop .cf-all{display:flex;align-items:center;gap:7px;padding:2px 2px 6px;font-weight:600;border-bottom:1px solid var(--border);cursor:pointer}
+    .cf-pop .cf-list{max-height:210px;overflow-y:auto;overflow-x:hidden}
+    .cf-pop .cf-item{display:flex;align-items:center;gap:7px;min-height:24px;padding:2px 4px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.3}
+    .cf-pop .cf-item input,.cf-pop .cf-all input{flex:0 0 auto;width:15px;height:15px;margin:0}
+    .cf-pop .cf-item:hover{background:color-mix(in srgb,var(--accent) 12%,transparent)}
+    .cf-pop .cf-actions{display:flex;gap:6px;border-top:1px solid var(--border);padding-top:7px}
+    .cf-pop .cf-ok{background:var(--accent);color:#fff;border-color:var(--accent)}
+    .cf-pop .cf-ok:hover{color:#fff}
+    .cf-pop .cf-clear{margin-left:auto}
+    .cf-pop .cf-empty{color:var(--muted);font-size:11.5px;padding:2px}
+    /* телефон: панель у нижнего края, кнопки от 44px, поиск 16px (iOS не зумит) */
+    .cf-pop.mob{left:0;right:0;top:auto;bottom:0;width:auto;box-sizing:border-box;z-index:400;max-height:85vh;max-height:85dvh;border-radius:12px 12px 0 0;padding:10px 10px calc(10px + env(safe-area-inset-bottom));box-shadow:none}
+    .cf-pop.mob button,.cf-pop.mob .cf-item,.cf-pop.mob .cf-all{min-height:44px}
+    .cf-pop.mob .cf-search{font-size:16px;min-height:44px}
+    .cf-pop.mob .cf-list{max-height:none;flex:1 1 auto}
+    .cf-back{position:fixed;inset:0;z-index:399;background:rgba(0,0,0,.5)}
     .sp-thumb{width:56px;height:42px;object-fit:cover;border-radius:4px;background:var(--card2);display:block}
     .sp-log tr{cursor:pointer}
     .sp-log .sht,.sp-log .sp-new,.sp-ftoggle,.sp-colw{display:none}
@@ -129,7 +161,7 @@
     .sp-numgrid button.done{border-color:#2da44e;color:#2da44e}
     /* телефон: всё, на что нажимают, — от 44px */
     @media (pointer:coarse){
-      .sp-tabs button,.linkish,.sp-numgrid button,.sp-chips button{min-height:44px}
+      .sp-tabs button,.linkish,.sp-numgrid button,.sp-chips button,.lfbtn{min-height:44px}
     }
     /* ── Журнал на телефоне: строки, как в «Дефектах» (≥ 15 записей на экран), запись — окном по нажатию.
        Условие то же, что у «Дефектов» (compactMQ в studs.js). Раскладка fixed: длинное обрезается «…»,
@@ -141,6 +173,9 @@
       .sp-filters .fq{flex:1 1 0;min-width:0}
       .sp-filters .fq .lbl{display:none}
       .sp-ftoggle{display:inline-flex;flex:none;min-height:44px}
+      .sp-log tr.lfr,.sp-fhint{display:none}
+      .sp-log thead tr:first-child th[data-col]{cursor:default}
+      #fColClear{flex-basis:100% !important;min-height:44px}
       .sp-filters:not(.open) .ff{display:none}
       .sp-filters.open .ff{flex:1 1 45%}
       .sp-colw{display:block;flex-basis:100% !important}
@@ -323,6 +358,8 @@
         <div class="fgroup ff"><label class="lbl" for="fScheme">Модель</label><select id="fScheme"><option value="">Все модели</option></select></div>
         <div class="fgroup ff"><label class="lbl" for="fFrom">С даты</label><input type="date" id="fFrom"></div>
         <div class="fgroup ff"><label class="lbl" for="fTo">По дату</label><input type="date" id="fTo"></div>
+        <button class="btn btn-ghost btn-sm ff" type="button" id="fColClear" hidden>✕ Сбросить фильтры таблицы</button>
+        <span class="sp-fhint">↕ клик по заголовку — сортировка (▲ / ▼ / сброс) · ▾ — фильтр: поиск + галочки</span>
         <div class="sp-colw ff">
           <p>Ширина колонок: потяните пальцем границу между заголовками — например, чтобы станция была видна целиком. Запоминается на этом телефоне.</p>
           <button class="btn btn-ghost btn-sm" type="button" id="colReset">↔ Ширина по умолчанию</button>
@@ -334,6 +371,7 @@
           <tbody id="logBody"><tr class="empty-row"><td colspan="9">Загрузка…</td></tr></tbody>
         </table>
       </div>
+      <p class="note sp-more" id="logMore" hidden></p>
     </div>
 
     <div class="card" id="imgCard" hidden>
@@ -380,6 +418,7 @@
 <script src="/static/vendor/jsQR.js"></script>
 <script src="/static/page-state.js?v=1"></script>
 <script src="/static/col-resize.js?v=1"></script>
-<script src="/static/studs.js?v=32"></script>
+<script src="/static/col-filter.js?v=1"></script>
+<script src="/static/studs.js?v=33"></script>
 </body>
 </html>

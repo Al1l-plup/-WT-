@@ -773,9 +773,108 @@
 
   // ── журнал ─────────────────────────────────────────────────────────────────
 
+  const LOG_LIMIT = 300;   // последних записей за запрос; фильтр в шапке таблицы ищет среди них
+  // Шапка таблицы на компьютере (как в «Дефектах», static/col-filter.js): клик по заголовку — сортировка,
+  // ▾ — фильтр значений колонки. Работает по уже загруженным строкам; поля над таблицей — запрос к серверу.
+  // val — значение для галочек и сортировки; sort — свой ключ сортировки (время — до минуты, фильтр — по дню).
+  const LOG_COLS = [
+    { k: 'when', val: r => (r.created_at || '').slice(0, 10), sort: r => r.created_at || '' },
+    { k: 'vin', val: r => r.vin || '' },
+    { k: 'model', val: r => r.scheme_title || r.scheme_code || '' },
+    { k: 'stud', val: r => r.stud_label || '', num: true },
+    { k: 'station', val: r => r.station || '' },
+    { k: 'op', val: r => r.operator || '' },
+    { k: 'photo', val: r => r.has_photo ? 'есть' : 'нет' },
+    { k: 'cat', val: r => r.category ? (r.category_label || r.category) : '' },
+    { k: 'src', val: r => r.source_label || '' },
+  ];
+  const logCol = k => LOG_COLS.find(c => c.k === k);
+  let LSORT = { col: null, dir: 1 };   // dir: 1 — по возрастанию, -1 — по убыванию
+  let LFILT = {};                      // колонка → Set выбранных значений (нет ключа — выбраны все)
+
+  function viewRows() {
+    if (!window.ColFilter) return logRows;
+    let rows = logRows.filter(r => LOG_COLS.every(c => !LFILT[c.k] || LFILT[c.k].has(String(c.val(r)))));
+    const c = LSORT.col && logCol(LSORT.col);
+    if (c) {
+      const key = c.sort || c.val;
+      rows = rows.slice().sort((a, b) => ColFilter.compare(key(a), key(b), c.num, LSORT.dir));
+    }
+    return rows;
+  }
+
+  function logColValues(k) {
+    const c = logCol(k);
+    return [...new Set(logRows.map(r => String(c.val(r))))].sort((a, b) => ColFilter.compare(a, b, c.num, 1));
+  }
+
+  // строка ▾ под заголовками — один раз; стрелка сортировки и подсветка ▾ — при каждом выводе
+  function renderLogHead() {
+    const head = document.querySelector('table.sp-log thead');
+    if (!head.querySelector('tr.lfr')) {
+      const tr = document.createElement('tr');
+      tr.className = 'lfr';
+      tr.innerHTML = [...head.rows[0].cells].map(th =>
+        `<th data-col="${th.dataset.col}"><button type="button" class="lfbtn" data-col="${th.dataset.col}" ` +
+        `title="Фильтр: поиск + галочки" aria-label="Фильтр колонки «${esc(th.textContent.trim())}»">▾</button></th>`).join('');
+      head.appendChild(tr);
+      [...head.rows[0].cells].forEach(th => { th.title = 'Клик — сортировка (▲ возр / ▼ убыв / ещё раз — сброс)'; });
+    }
+    [...head.rows[0].cells].forEach(th => {
+      let arr = th.querySelector('.sarr');
+      const on = LSORT.col === th.dataset.col;
+      if (on && !arr) { arr = document.createElement('span'); arr.className = 'sarr'; th.insertBefore(arr, th.querySelector('.cr-h')); }
+      if (arr) { if (on) arr.textContent = LSORT.dir === 1 ? ' ▲' : ' ▼'; else arr.remove(); }
+      th.setAttribute('aria-sort', on ? (LSORT.dir === 1 ? 'ascending' : 'descending') : 'none');
+    });
+    head.querySelectorAll('.lfbtn').forEach(b => b.classList.toggle('on', !!LFILT[b.dataset.col]));
+  }
+
+  function cycleLogSort(k) {
+    if (LSORT.col === k) { if (LSORT.dir === 1) LSORT.dir = -1; else LSORT = { col: null, dir: 1 }; }   // ▲ → ▼ → сброс
+    else LSORT = { col: k, dir: 1 };
+    logViewChanged();
+  }
+
+  function openLogFilter(k, btn) {
+    if (!window.ColFilter) return;
+    ColFilter.open(btn, {
+      values: logColValues(k), selected: LFILT[k] || null, num: !!logCol(k).num, mobile: compactMQ.matches,
+      onApply: set => { if (set) LFILT[k] = set; else delete LFILT[k]; logViewChanged(); },
+      onSort: dir => { LSORT = { col: k, dir }; logViewChanged(); },
+    });
+  }
+
+  // фильтр и сортировка таблицы переживают переход в другой раздел (как поля над таблицей)
+  function saveLogView() {
+    if (!window.PageState) return;
+    const filt = {};
+    Object.entries(LFILT).forEach(([k, set]) => { filt[k] = [...set]; });
+    PageState.save('studs-log-table', { sort: LSORT, filt });
+  }
+  function restoreLogView() {
+    const s = window.PageState && PageState.load('studs-log-table');
+    if (!s) return;
+    if (s.sort && logCol(s.sort.col)) LSORT = { col: s.sort.col, dir: s.sort.dir === -1 ? -1 : 1 };
+    Object.entries(s.filt || {}).forEach(([k, arr]) => { if (logCol(k) && Array.isArray(arr)) LFILT[k] = new Set(arr.map(String)); });
+  }
+
+  function logViewChanged() {
+    saveLogView();
+    updateFilterCount();
+    renderLog();
+  }
+
+  function clearLogView() {
+    LFILT = {};
+    LSORT = { col: null, dir: 1 };
+    logViewChanged();
+  }
+
   function logQuery(extra) {
     const p = new URLSearchParams();
     p.set('status', $('fStatus').value);
+    p.set('limit', String(LOG_LIMIT));
     if ($('fScheme').value) p.set('scheme', $('fScheme').value);
     if ($('fQ').value.trim()) p.set('q', $('fQ').value.trim());
     if ($('fFrom').value) p.set('date_from', $('fFrom').value);
@@ -790,6 +889,10 @@
       const r = await fetch(logQuery()).then(readJson);
       if (r.status !== 'success') throw new Error(r.message);
       logRows = r.records;
+      const more = $('logMore');
+      more.hidden = logRows.length < LOG_LIMIT;
+      more.textContent = `Показаны последние ${LOG_LIMIT} записей — фильтр в шапке таблицы ищет только среди них. ` +
+        'Более ранние — задайте «С даты / По дату» или модель.';
       renderLog();
       if ($('fStatus').value === 'new' && !$('fScheme').value && !$('fQ').value.trim() && !$('fFrom').value && !$('fTo').value) setNewCount(logRows.length);
     } catch {
@@ -799,13 +902,20 @@
 
   function renderLog() {
     const body = $('logBody');
+    renderLogHead();
     if (!logRows.length) {
       body.innerHTML = `<tr class="empty-row"><td colspan="9">${$('fStatus').value === 'new' ? 'Все записи разобраны' : 'Записей нет'}</td></tr>`;
       return;
     }
+    const rows = viewRows();
+    if (!rows.length) {
+      body.innerHTML = '<tr class="empty-row"><td colspan="9">Под фильтр таблицы ничего не попало. ' +
+        '<button class="btn btn-ghost btn-sm" type="button" id="logClearCols">✕ Сбросить фильтры таблицы</button></td></tr>';
+      return;
+    }
     // .lng — на компьютере, .sht — в строке телефона (studs.html); фото на телефоне — только в окне записи
     const compact = compactMQ.matches;
-    body.innerHTML = logRows.map(r => `<tr data-id="${r.id}" tabindex="0" aria-haspopup="dialog"${r.id === lastLogId ? ' class="board-row-active"' : ''}>
+    body.innerHTML = rows.map(r => `<tr data-id="${r.id}" tabindex="0" aria-haspopup="dialog"${r.id === lastLogId ? ' class="board-row-active"' : ''}>
       <td data-col="when"><span class="lng">${esc(fmtTime(r.created_at))}</span><span class="sht">${esc(fmtShort(r.created_at))}</span></td>
       <td data-col="vin" title="${esc(r.vin)}"><span style="font-family:ui-monospace,Consolas,monospace">${esc(r.vin)}</span></td>
       <td data-col="model"><span class="lng">${esc(r.scheme_title || r.scheme_code)}</span><span class="sht">${esc(r.scheme_code || r.scheme_title)}</span></td>
@@ -817,10 +927,14 @@
       <td data-col="src">${esc(r.source_label || '—')}</td></tr>`).join('');
   }
 
-  // «Фильтры · N» на телефоне: сколько условий сужают список (поиск виден и так)
+  // «Фильтры · N» на телефоне: сколько условий сужают список (поиск виден и так), вместе с фильтрами шапки таблицы
   function updateFilterCount() {
-    const n = ['fStatus', 'fScheme', 'fFrom', 'fTo'].filter(id => $(id).value && !(id === 'fStatus' && $(id).value === 'all')).length;
+    const cols = Object.keys(LFILT).length;
+    const n = ['fStatus', 'fScheme', 'fFrom', 'fTo'].filter(id => $(id).value && !(id === 'fStatus' && $(id).value === 'all')).length + cols;
     $('fCount').textContent = n ? '· ' + n : '';
+    const clear = $('fColClear');
+    clear.hidden = !cols && !LSORT.col;
+    clear.textContent = cols ? `✕ Сбросить фильтры таблицы (${cols})` : '✕ Сбросить сортировку таблицы';
   }
 
   function setFiltersOpen(open) {
@@ -1082,8 +1196,17 @@
     compactMQ.addEventListener('change', () => { if (logRows.length) renderLog(); });   // фото-миниатюры — только на компьютере
     let qTimer = 0;
     $('fQ').addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTimeout(loadLog, 350); });
+    $('fColClear').addEventListener('click', clearLogView);
+    // шапка таблицы: заголовок — сортировка (на телефоне заголовок тянут за ширину — не сортируем), ▾ — фильтр
+    document.querySelector('table.sp-log thead').addEventListener('click', e => {
+      const b = e.target.closest('.lfbtn');
+      if (b) { e.stopPropagation(); openLogFilter(b.dataset.col, b); return; }
+      const th = e.target.closest('tr:first-child th[data-col]');
+      if (th && !e.target.closest('.cr-h') && !compactMQ.matches) cycleLogSort(th.dataset.col);
+    });
     $('logBody').addEventListener('click', e => {
       if (e.target.id === 'logRetry') { loadLog(); return; }
+      if (e.target.id === 'logClearCols') { clearLogView(); return; }
       const tr = e.target.closest('tr[data-id]');
       if (!tr) return;
       const rec = logRows.find(r => r.id === +tr.dataset.id);
@@ -1132,6 +1255,7 @@
       const LOG_FILTERS = ['fStatus', 'fScheme', 'fQ', 'fFrom', 'fTo'];
       PageState.restoreFields('studs-log', LOG_FILTERS);
       PageState.trackFields('studs-log', LOG_FILTERS);
+      restoreLogView();
     }
     updateFilterCount();
     // ширина колонок журнала на телефоне — своя у каждого (static/col-resize.js)
