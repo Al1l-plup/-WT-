@@ -1,6 +1,7 @@
 """«Шпильки → Журнал → Выгрузка в Excel»: шесть листов в форме реестра цеха, формулы и готовые значения."""
 import datetime as dt
 import io
+import re
 import sqlite3
 import zipfile
 from pathlib import Path
@@ -13,7 +14,7 @@ from app import stud_export as ex
 from app import studs as st
 
 ROOT = Path(__file__).resolve().parents[1]
-SHEETS = ['Реестр дефектов', 'WEEKLY ANALYSIS', 'DASHBOARD', 'Реестр дефектов FL', 'WEEKLY ANALYSIS FL', 'DASHBOARD FL']
+SHEETS = ['data', 'Реестр дефектов', 'WEEKLY ANALYSIS', 'DASHBOARD', 'Реестр дефектов FL', 'WEEKLY ANALYSIS FL', 'DASHBOARD FL']
 TODAY = dt.date(2026, 12, 12)               # суббота W50
 
 
@@ -35,12 +36,12 @@ def _rows(ws):
 def test_six_sheets_split_by_line():
     wb = _open(ex.build([_rec(1, '2026-12-01'), _rec(2, '2026-12-08', 'FL', station='UNDERBODY', model='A01'),
                          _rec(3, '2026-12-09', 'FL')], TODAY))
-    assert wb.sheetnames == SHEETS
+    assert wb.sheetnames == SHEETS and wb['data'].sheet_state == 'hidden' and wb.active.title == 'Реестр дефектов'
     trim, fl = wb['Реестр дефектов'], wb['Реестр дефектов FL']
     assert [c.value for c in trim[1]][8:11] == ['Категория дефекта', 'Изображение', 'Предполагаемый источник дефекта']
     row = [c.value for c in trim[2]]
     assert row[:4] == [1, '7001', 'A13T', dt.datetime(2026, 12, 1)] and row[7:9] == ['2026-W49', 'Непровар']
-    assert row[10] is None and row[11:14] == ['FRONT FLOOR', 1, 'Тестов Тест'] and row[15] == 278
+    assert row[10:14] == ['Кузовной цех', 'FRONT FLOOR', 1, 'Тестов'] and row[15] == 278
     assert fl.max_row == 3 and [c.value for c in fl[2]][9:12] == ['Кузовной цех', 'UB', 1]
 
 
@@ -56,6 +57,44 @@ def test_weekly_values_match_formulas_source():
     assert f['C9'].value == '=IF(N(B3)=0,"",(C4-B4)/B3*100)'               # как в реестре: к объёму прошлой недели
     assert f['C3'].value is None                                           # объём производства вписывают руками
 
+
+def test_known_volume_fills_percent_and_change():
+    recs = [_rec(1, '2026-12-01'), _rec(2, '2026-12-08'), _rec(3, '2026-12-09')]
+    wb = _open(ex.build(recs, TODAY, {'TRIM': {'2026-W49': 50, '2026-W50': 40}}))
+    wk = _rows(wb['WEEKLY ANALYSIS'])
+    assert wk['Объём производства'][:2] == [50, 40] and wk['Дефектность, %'][:2] == [2, 5]
+    assert wk['Изменение к прошлой неделе, %'][:2] == ['-', 2]
+    assert [wb['DASHBOARD'][c].value for c in ('A6', 'C6', 'E6', 'G6')] == [40, 2, 5, 2]
+    assert not wb['DASHBOARD FL']['A6'].value
+
+
+def test_trim_source_is_usual_for_defect_kind():
+    kinds = {'broken': 'Цех сборки', 'torn': 'Цех сборки', 'stick': 'Кузовной цех', 'missing': 'Кузовной цех'}
+    wb = _open(ex.build([_rec(i, '2026-12-08', category=k) for i, k in enumerate(kinds)], TODAY))
+    assert [wb['Реестр дефектов'].cell(r, 11).value for r in range(2, 6)] == list(kinds.values())
+    wk = _rows(wb['WEEKLY ANALYSIS'])
+    assert wk['Дефекты сборки'][0] == 2 and wk['Дефекты производства'][0] == 2
+
+
+def test_form_is_blank_and_look_is_kept():
+    """Репозиторий публичный: в форме — только оформление и подписи, без записей, фото и служебных сведений."""
+    with zipfile.ZipFile(ex.FORM) as z:
+        assert not [n for n in z.namelist() if re.search('media|docProps|customXml|sharedStrings|printer', n)]
+        assert not any(b'sharepoint' in z.read(n).lower() or b'Cache>' in z.read(n) for n in z.namelist())
+    form, out = openpyxl.load_workbook(ex.FORM), _open(ex.build([_rec(1, '2026-12-08')], TODAY))
+    for name in SHEETS[1:]:
+        for col, dim in form[name].column_dimensions.items():
+            assert out[name].column_dimensions[col].width == dim.width
+    assert all(c.value is None for c in form['Реестр дефектов'][2])
+    assert out['DASHBOARD']['A1'].style_id == form['DASHBOARD']['A1'].style_id
+
+
+def test_charts_cover_all_weeks_with_ready_values():
+    data = ex.build([_rec(1, '2026-12-01', 'FL'), _rec(2, '2026-12-08', 'FL', model='T19')], TODAY)
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        trend, models = (z.read(f'xl/charts/chart{n}.xml').decode() for n in (5, 6))
+    assert "'WEEKLY ANALYSIS FL'!$B$4:$C$4" in trend and trend.count('<c:v>1</c:v>') == 2
+    assert models.count('<c:ser>') == 5 and '<c:v>T19</c:v>' in models and '"accent5"' in models
 
 def test_dashboard_reads_its_own_line():
     data = ex.build([_rec(1, '2026-12-08', 'FL', category='bent'), _rec(2, '2026-12-08', category='torn')], TODAY)
@@ -81,7 +120,13 @@ def test_weeks_over_new_year():
     wb = _open(ex.build(recs, dt.date(2027, 1, 8)))
     assert [wb['Реестр дефектов'].cell(r, 8).value for r in (2, 3, 4)] == ['2026-W53', '2026-W53', '2027-W01']
     wk = _rows(wb['WEEKLY ANALYSIS'])
-    assert wk['Показатель'][:2] == ["W53'26", "W01'27"] and wk['Общее количество дефектов'][:2] == [2, 1]
+    assert wk['Показатель'][:3] == ['W53', 'W01', 'W02'] and wk['Общее количество дефектов'][:2] == [2, 1]
+
+
+def test_more_than_a_year_of_weeks():
+    wb = _open(ex.build([_rec(1, '2026-01-01'), _rec(2, '2027-01-05')], dt.date(2027, 1, 8)))
+    names = [c.value for c in wb['WEEKLY ANALYSIS'][2][1:]]
+    assert len(set(names)) == len(names) == 54 and names[0] == "W01'26" and names[-1] == "W01'27"
 
 
 def test_nothing_is_lost():
@@ -94,20 +139,26 @@ def test_nothing_is_lost():
 
 def test_empty_journal_still_opens():
     wb = _open(ex.build([], TODAY))
-    assert wb.sheetnames == SHEETS and wb['DASHBOARD']['C6'].value == 0
+    assert wb.sheetnames == SHEETS and wb['DASHBOARD']['C6'].value == 0 and wb['Реестр дефектов'].max_row == 2
 
 
 def test_photo_is_reduced_and_broken_photo_is_skipped(tmp_path):
     good, bad = tmp_path / 'a.jpg', tmp_path / 'b.jpg'
     Image.effect_noise((2000, 1500), 80).convert('RGB').save(good, 'JPEG')
     bad.write_bytes(b'\xff\xd8\xff\xe0' + b'\x00' * 64)
-    with Image.open(ex.thumbnail(good)) as img:
+    with Image.open(io.BytesIO(ex.thumbnail(good))) as img:
         assert max(img.size) == ex.PHOTO_SIDE
     assert ex.thumbnail(bad) is None and ex.thumbnail(tmp_path / 'no.jpg') is None
     data = ex.build([_rec(1, '2026-12-08', photo=str(good)), _rec(2, '2026-12-08', photo=str(bad))], TODAY)
     assert len(data) < good.stat().st_size
-    names = zipfile.ZipFile(io.BytesIO(data)).namelist()
-    assert any('media/' in n for n in names) and not [n for n in names if n.startswith('/')]   # иначе файл не откроется
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        assert [n for n in z.namelist() if 'media/' in n] == ['xl/media/image1.jpeg']
+        sheet, types = z.read('xl/worksheets/sheet2.xml').decode(), z.read('[Content_Types].xml').decode()
+    assert re.search(r'<c r="J2"[^>]* t="e" vm="1"><v>#VALUE!</v></c><c r="K2"', sheet) and 'vm="2"' not in sheet
+    assert 'metadata.xml' in types
+    with zipfile.ZipFile(io.BytesIO(ex.build([_rec(1, '2026-12-08')], TODAY))) as z:           # фото нет — и частей для них нет
+        assert not [n for n in z.namelist() if 'richData' in n or 'metadata' in n]
+        assert 'richData' not in (z.read('[Content_Types].xml') + z.read('xl/_rels/workbook.xml.rels')).decode()
 
 
 def test_category_names_cover_site_categories():
