@@ -101,31 +101,33 @@ def test_analytics_without_records_and_models(client):
 
 
 PANEL_IDS = ('weeks', 'cats', 'sumTitle', 'kMore', 'kProd', 'kTotal', 'kBodiesT', 'kMapT',
-             'wkLegend', 'wkChart', 'wkNote', 'bstUnit', 'bstTable', 'bstEmpty',
-             'typChart', 'typLegend', 'ttabUnit', 'ttabTable', 'ttabEmpty',
+             'gaTitle1', 'gaWkLegend', 'gaWkChart', 'gaWkNote', 'gaBstTable', 'gaBstEmpty',
+             'gaTitle2', 'gaTypChart', 'gaTypLegend', 'gaTypTable', 'gaTypEmpty',
+             'bsTitle1', 'bsWkLegend', 'bsWkChart', 'bsWkNote', 'bsDayTable', 'bsDayEmpty',
+             'bsTitle2', 'bsTypChart', 'bsTypLegend', 'bsTypTable', 'bsTypEmpty', 'bsTypNote', 'noLine',
              'ptsTitle', 'ptsLegend', 'ptsChart', 'ptsNote', 'ptabTitle', 'ptabTable', 'ptabEmpty',
              'studsTitle', 'studList', 'info')
 
 
 def test_analytics_is_the_old_panel_under_new_3d(app, client):
     """Сверху новая 3D по CAD, под ней «Карта дефектов шпилек»: сверху как у прежней карты (неделя, категория,
-    итоги с «Ещё 2»), потом новая аналитика (по неделям по брендам, бренды и станции, повторы по точкам, станции и
-    точки модели), внизу как было — дефектные шпильки и карточка шпильки. Шрифты — свои (vendor/fonts)."""
+    итоги с «Ещё 2»), потом новая аналитика (GA и BS отдельно — как слайды еженедельной презентации, повторы по
+    точкам, станции и точки модели), внизу как было — дефектные шпильки и карточка шпильки. Шрифты — свои (vendor/fonts)."""
     _model(app, 'A13T')
     page = client.get('/analytics/studs').get_data(as_text=True)
     assert page.index('id="smFrame"') < page.index('id="panel"')                  # 3D — сверху
     for el in PANEL_IDS:
         assert f'id="{el}"' in page, el
     for text in ('Карта дефектов шпилек', 'Неделя', 'Категория дефекта', 'Ещё 2', 'выпуск не указан',
-                 'дефектных шпилек', 'кузовов с дефектом', 'По неделям', '· все бренды · шпилек', 'Бренды и станции',
-                 'Виды дефектов по неделям', 'Виды дефектов и откуда',
+                 'дефектных шпилек', 'кузовов с дефектом', 'GA: тренд и станции Парето', 'GA: виды дефектов',
+                 'BS: шпильки за неделю', 'BS: виды дефектов по дням',
                  'Повторы по точкам', 'По станциям и точкам', 'Дефектные шпильки на кузове', 'Шпилька',
                  'Нажмите на шпильку на схеме или в списке.'):
         assert text in page, text
     for old in ('id="catBars"', 'id="locBars"', 'id="trend"', 'id="cbMore"', 'id="tblMore"'):   # прежние блоки убраны
         assert old not in page, old
-    order = [page.index(f'id="{el}"') for el in ('sumTitle', 'wkChart', 'bstTable', 'typChart', 'ttabTable',
-                                                   'ptsChart', 'ptabTable', 'studList', 'info')]
+    order = [page.index(f'id="{el}"') for el in ('sumTitle', 'gaWkChart', 'gaBstTable', 'gaTypChart', 'gaTypTable',
+                                                   'bsWkChart', 'bsDayTable', 'bsTypChart', 'bsTypTable', 'ptsChart', 'ptabTable', 'studList', 'info')]
     assert order == sorted(order)
     assert re.search(r'<script src="/static/stud_analytics\.js\?v=\d+"></script>', page)
     assert '<html lang="ru">' in page and 'html[data-theme="dark"] .smp' in page
@@ -179,7 +181,7 @@ def test_analytics_data_in_old_format(app, client):
                            {'key': 'GWM', 'label': 'GWM A01 + P01', 'models': ['A01', 'P01']}]
     assert d['labels']['CS55p'] == 'CS55 Plus' and d['short']['CS55p'] == 'CS55' and d['labels']['P01'] == 'P01'
     assert d['today_week'] == d['weeks'][-1] == '{}-W{:02d}'.format(*dt.date.today().isocalendar()[:2])
-    assert d['sources'] == {'FL': 'FL', 'TRIM': 'TRIM'} and {r['source'] for r in d['rows']} == {None}
+    assert d['sources'] == {'FL': 'BS', 'TRIM': 'GA'} and {r['source'] for r in d['rows']} == {None}
     week = '{}-W{:02d}'.format(*dt.date.today().isocalendar()[:2])
     rows = sorted(d['rows'], key=lambda r: (r['stud_no'] is None, r['category']))
     assert [(r['model'], r['week'], r['stud_no'], r['location'], r['category'], r['studs'], r['mass'])
@@ -250,7 +252,7 @@ def test_analytics_mass_event_and_unknown_category(app, client, monkeypatch):
 
 def test_analytics_panel_script(app):
     """Панель: те же категории и цвета, что у прежней карты, фильтры, «Ещё 2», список шпилек и карточка; новые блоки —
-    по неделям по брендам (% к прошлой неделе), бренды и станции, повторы по точкам, станции и точки модели на 3D.
+    GA и BS как слайды презентации, повторы по точкам, станции и точки модели на 3D.
     Модель — кнопки на 3D (SM.onChange), раскраска — SM.setDefects, нажатие в 3D, в списке или в повторах — карточка."""
     with open(os.path.join(app.static_folder, 'stud_analytics.js'), encoding='utf-8') as f:
         js = f.read()
@@ -264,16 +266,21 @@ def test_analytics_panel_script(app):
     assert "'Схема: ' + (S[2] || '—')" in js and "de('div', 'note', S[1] || '')" in js and "' · всего записей: '" in js
     assert "'stud-map.ptsMore'" in js and "se('ptsSec').hidden = se('ptabSec').hidden = !open;" in js
     assert "'stud-map.kpiMore'" in js and "se('kMore').firstChild.textContent = open ? 'Скрыть' : 'Ещё 2';" in js
-    for fn in ('function brandWeeks()', 'function brandStations()', 'function repeatPoints()', 'function modelPoints()'):
+    for fn in ('function gaTrend()', 'function gaTypes()', 'function bsDays()', 'function bsTypes()', 'function noLine()',
+               'function repeatPoints()', 'function modelPoints()', 'const smooth = pts =>'):
         assert fn in js, fn
-    assert ('function qi() { qh(); Zh(); Ll(); brandWeeks(); brandStations(); typeWeeks(); typeSources(); '
+    assert ('function qi() { qh(); Zh(); Ll(); gaTrend(); gaTypes(); bsDays(); bsTypes(); noLine(); '
             'repeatPoints(); modelPoints(); zs(); Fs(); push(); }') in js
-    for fn in ('function typeWeeks()', 'function typeSources()', 'const smooth = pts =>'):
-        assert fn in js, fn
-    assert "'Откуда дефект'" in js and 'D.sources' in js and "r.source === k" in js
-    assert "'% — изменение числа шпилек к прошлой неделе'" in js and 'weeksBack(5)' in js and 'weeksBack(3)' in js
-    for word in ("'↑ растёт'", "'↓ снижается'", "'→ на уровне'", "'0 две недели'", "'0 в '"):
+    # GA — код TRIM, BS — код FL: участок записи; 9 недель графиком, 3 — таблицей, дни — 2 недель
+    assert "const GA = 'TRIM', BS = 'FL', SRC = D.sources || {}, VOL = D.volumes || {}" in js and 'r.source === k' in js
+    assert 'weeksBack(9)' in js and 'weeksBack(3)' in js and 'weeksBack(2).map(w => ({ w, days: daysOf(BS, w) }))' in js
+    for word in ("растёт'", "снижается'", "на уровне'", "появились'", "'0 две недели'", "'0 три недели'", "'0 в '",
+                 "'Частые виды, шт. · '", "'Всего'", "'Бренд'", "'Остальные · '"):
         assert word in js, word
+    # проценты — только по введённому объёму и по формулам выгрузки: без объёма — «—» и подсказка, где его ввести
+    assert 'const x = 100 * (d.tot - d.prev) / v;' in js and "de('span', 'wpct', '—')" in js      # к объёму прошлой недели
+    assert 'const bodies = bodiesOf(line, d.w), rate = bodies ? pct(100 * d.tot / bodies, 1)' in js
+    assert "'«Шпильки» → «Журнал» → «Объём производства»'" in js
     assert 'filter(p => p.prev + p.cur >= 2)' in js and 'const TOP_POINTS = 7;' in js   # повтор — ≥2 записей за 2 недели, топ 7
     assert 'frame.src = frameSrc(model);' in js and 'l.pendingSel' in js          # точка другой модели — сначала 3D
 
@@ -290,7 +297,7 @@ def test_analytics_includes_models_without_3d(app, client):
 
 
 def test_analytics_rows_carry_operator_line(app, client, register_client):
-    """«Откуда дефект» в аналитике — источник записи: участок оператора FL / TRIM (у старых записей — текущий
+    """GA или BS в аналитике — источник записи: участок оператора FL / TRIM (у старых записей — текущий
     участок оператора, как в «Журнале»)."""
     _model(app, 'A13T')
     admin = register_client(login=app.config['ADMIN_EMAIL'])
@@ -303,8 +310,23 @@ def test_analytics_rows_carry_operator_line(app, client, register_client):
     assert [r['source'] for r in _panel(client.get('/analytics/studs').get_data(as_text=True))['rows']] == ['TRIM']
 
 
+def test_analytics_gets_production_volumes(app, client):
+    """Проценты в GA и BS — по окну «Объём производства»: введённое число видно в данных страницы, убранное — нет."""
+    _model(app, 'A13T')
+    week = '{}-W{:02d}'.format(*dt.date.today().isocalendar()[:2])
+    data = _panel(client.get('/analytics/studs').get_data(as_text=True))
+    assert data['volumes'] == {'TRIM': {}, 'FL': {}} and data['today'] == dt.date.today().isoformat()
+
+    def save(bodies):
+        return client.put('/api/studs/volumes', json={'items': [{'line': 'FL', 'week': week, 'bodies': bodies}]})
+    assert save(538).status_code == 200
+    assert _panel(client.get('/analytics/studs').get_data(as_text=True))['volumes'] == {'TRIM': {}, 'FL': {week: 538}}
+    assert save('').status_code == 200
+    assert _panel(client.get('/analytics/studs').get_data(as_text=True))['volumes'] == {'TRIM': {}, 'FL': {}}
+
+
 def test_analytics_weeks_are_continuous():
-    """Недели подряд от первой записи до текущей (в том числе пустые) — окна «5, 3 и 2 недели»; не больше двух лет."""
+    """Недели подряд от первой записи до текущей (в том числе пустые) — окна «9, 3 и 2 недели»; не больше двух лет."""
     from app.blueprints import stud_map as sm
     today = dt.date(2026, 12, 1)                                     # вторник, 2026-W49
     assert sm._weeks([dt.date(2026, 11, 12)], today) == ['2026-W46', '2026-W47', '2026-W48', '2026-W49']
@@ -486,6 +508,23 @@ def test_analytics_labels_button(app, client):
         js = f.read()
     assert "const LBK='studmap-labels';" in js and "if(CTX==='analytics'){try{if(localStorage.getItem(LBK)==='0')setLabels(false)}" in js
     assert "if((!on&&!hi(m))||!visible(m)||(m.occ&&!hi(m)))" in js        # номера скрыты — выбранная видна
+
+
+def test_analytics_only_defects_button(app, client):
+    """«Аналитика»: кнопка под «№» убирает с 3D шпильки без дефектов (вместе с номерами) и возвращает их; выбор
+    запоминается, фильтры недели и категории учитываются. В «Записать» кнопки нет — там нужны все шпильки."""
+    _model(app, 'A13T')
+    html = client.get('/studs/3d?ctx=analytics&weeks=0').get_data(as_text=True)
+    assert 'id="odBtn"' in html and 'title="Показать только дефектные шпильки"' in html
+    assert '.odb{display:none;top:116px;' in html and 'html.ctx-analytics .odb{display:grid}' in html
+    assert 'html.only-def .legend .h0{display:none}' in html                      # «нет» в подписи цветов тоже не нужно
+    with open(os.path.join(app.static_folder, 'studmap3d.js'), encoding='utf-8') as f:
+        js = f.read()
+    assert "&&!(onlyDef&&m.kind==='reg'&&!m.n&&m!==sel);" in js                    # m.n — дефектов в выбранном фильтре
+    assert "const ODK='studmap-only-defects';" in js
+    assert "if(CTX==='analytics'){try{onlyDef=localStorage.getItem(ODK)==='1'}catch(e){}}" in js
+    assert "'Показать все шпильки':'Показать только дефектные шпильки'" in js
+    assert 'if(onlyDef){occPending=true;moveT=0}' in js                           # сменили неделю — видимость заново
 
 
 def test_record_picks_several_studs(app, client):

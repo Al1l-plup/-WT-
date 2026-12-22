@@ -72,24 +72,27 @@ def test_studs_log_is_rows_not_cards_on_phone():
 
 
 @pytest.mark.parametrize('media,hidden', [
-    (f'@media {COMPACT_QUERY}', {'photo', 'src'}),
-    ('@media (max-width: 640px){\n      .sp-log', {'photo', 'src', 'op'}),
+    (f'@media {COMPACT_QUERY}', {'line', 'week', 'photo', 'psrc', 'qty'}),
+    ('@media (max-width: 640px){\n      .sp-log', {'line', 'week', 'photo', 'psrc', 'qty', 'op'}),
 ])
 def test_studs_default_widths_fill_the_screen(media, hidden):
     """Сумма ширин видимых колонок — 100%: иначе таблица не на весь экран или вылезает вбок."""
-    cols = re.findall(r'data-col="(\w+)"', STUDS[STUDS.index('<table class="tbl sp-log">'):STUDS.index('</thead>')])
+    cols = ['rn'] + re.findall(r'data-col="(\w+)"', STUDS[STUDS.index('<table class="tbl sp-log">'):STUDS.index('</thead>')])
     block = _block(STUDS, media)
-    widths = dict(re.findall(r'\.sp-log th\[data-col=(\w+)\]\{width:(\d+)%\}', block))
+    width = r'\.sp-log th(?:\.|\[data-col=)(\w+)\]?\{width:(\d+)%\}'    # № — класс rn, остальные — data-col
+    widths = dict(re.findall(width, block))
     if 'op' in hidden:   # узкий телефон переопределяет ширины поверх общих
-        base = dict(re.findall(r'\.sp-log th\[data-col=(\w+)\]\{width:(\d+)%\}', _block(STUDS, f'@media {COMPACT_QUERY}')))
+        base = dict(re.findall(width, _block(STUDS, f'@media {COMPACT_QUERY}')))
         widths = {**base, **widths}
+    for c in hidden - {'op'}:
+        assert f'.sp-log [data-col={c}]' in _block(STUDS, f'@media {COMPACT_QUERY}'), f'{c} не скрыта на телефоне'
     visible = [c for c in cols if c not in hidden]
     assert set(visible) <= set(widths), f'нет ширины для {set(visible) - set(widths)}'
     assert sum(int(widths[c]) for c in visible) == 100
 
 
 def test_studs_log_rows_are_keyboard_and_phone_friendly():
-    fn = STUDS_JS[STUDS_JS.index('function renderLog()'):STUDS_JS.index('function updateFilterCount()')]
+    fn = STUDS_JS[STUDS_JS.index('function renderLog()'):STUDS_JS.index('function updateFilterCount(')]
     assert 'aria-haspopup="dialog"' in fn and 'tabindex="0"' in fn
     assert 'data-col="station" title=' in fn, 'полное название станции — по долгому нажатию/наведению'
     assert '.sp-log td[data-col=vin]{direction:rtl' in STUDS, 'у VIN важны последние знаки'
@@ -98,7 +101,7 @@ def test_studs_log_rows_are_keyboard_and_phone_friendly():
 
 def test_studs_filters_fold_on_phone_and_width_can_be_reset():
     assert 'id="fToggle" aria-expanded="false" aria-controls="logFilters"' in STUDS
-    assert '.sp-filters:not(.open) .ff{display:none}' in STUDS
+    assert '.sp-filters:not(.open){display:none}' in _block(STUDS, f'@media {COMPACT_QUERY}')
     assert "ColResize.reset('studs-log')" in STUDS_JS
 
 

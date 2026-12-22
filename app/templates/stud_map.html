@@ -94,29 +94,40 @@
     .smp #kMore svg { display: none; }
     .smp .morebtn.dots[aria-expanded="true"], .smp #kMore[aria-expanded="true"] { color: var(--ink); background: var(--accent-soft); border-color: var(--line); }
     .smp .h2x { text-transform: none; letter-spacing: 0; font-weight: 500; }
-    /* ── новая аналитика: «По неделям», «Бренды и станции», «Повторы по точкам», «по станциям и точкам» ── */
-    .smp { --b0: #C8102E; --b1: #3A4250; --b2: #BAB5AA; --pv: #CFC8BC; --heat: 200,16,46; --up: #C8102E; --dn: #13814F; }
-    html[data-theme="dark"] .smp { --b0: #E5484D; --b1: #7D8899; --b2: #5E5A52; --pv: #4A505A; --heat: 248,81,73; --up: #FF7B72; --dn: #3FB950; }
+    /* ── новая аналитика: GA и BS — как слайды еженедельной презентации; «Повторы по точкам», «по станциям и точкам» ── */
+    .smp h2.s-ttl { font: 800 17px/1.25 var(--font-display); letter-spacing: 0.01em; color: var(--ink); margin: 14px 0 0; padding: 2px 0 2px 12px; border-left: 4px solid var(--b0); }
+    .smp { --b0: #C8102E; --b1: #3A4250; --b2: #BAB5AA; --pv: #CFC8BC; --heat: 200,16,46; --up: #C8102E; --dn: #13814F; --new: #8A6100; }
+    html[data-theme="dark"] .smp { --b0: #E5484D; --b1: #7D8899; --b2: #5E5A52; --pv: #4A505A; --heat: 248,81,73; --up: #FF7B72; --dn: #3FB950; --new: #D29922; }
     .smp .blg { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; margin: 2px 0 14px; }
     .smp .blg .lg { display: inline-flex; align-items: center; gap: 7px; }
     .smp .blg .lgw { color: var(--muted); }
     .smp .sw { width: 14px; height: 14px; border-radius: 2px; flex: none; display: inline-block; }
     .smp .b0 { background: var(--b0); } .smp .b1 { background: var(--b1); } .smp .b2 { background: var(--b2); }
     .smp .sw.pv, .smp .ps.pv { background: var(--pv); }
-    .smp .wkc { --bh: 210px; position: relative; display: grid; grid-template-columns: repeat(var(--cols, 5), minmax(0, 1fr)); column-gap: clamp(8px, 4%, 30px); }
+    /* 9 недель в узком столбце: подписи мельче и без «%», на широком — как на слайде */
+    .smp .wkb { container-type: inline-size; }
+    .smp .wkc { --bh: 210px; position: relative; display: grid; grid-template-columns: repeat(var(--cols, 5), minmax(0, 1fr)); column-gap: 3px; }
+    .smp .wkc.wk3 { column-gap: 12px; }
     .smp .wkc::after { content: ""; position: absolute; left: 0; right: 0; top: var(--bh); height: 2px; background: var(--ink); }
     .smp .wcol { display: flex; flex-direction: column; align-items: center; min-width: 0; }
     .smp .wbar { height: var(--bh); width: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
-    .smp .wtot { font: 800 20px/1.2 var(--font-display); margin-bottom: 6px; font-variant-numeric: tabular-nums; }
+    .smp .wtot { font: 800 16px/1.2 var(--font-display); margin-bottom: 6px; font-variant-numeric: tabular-nums; }
     .smp .wtot.now { color: var(--up); }
-    .smp .wst { width: 100%; max-width: 76px; display: flex; flex-direction: column-reverse; }
+    .smp .wst { width: 86%; max-width: 80px; display: flex; flex-direction: column-reverse; }
     .smp .ws { display: block; flex: 1 1 0; min-height: 2px; }
     .smp .ws + .ws { border-bottom: 2px solid var(--panel); }
-    .smp .wlab { margin-top: 10px; font-size: 14px; color: var(--muted); white-space: nowrap; }
+    .smp .wlab { margin-top: 10px; font-size: 12px; color: var(--muted); white-space: nowrap; }
     .smp .wlab.on { color: var(--ink); font-weight: 700; }
-    .smp .wpct { margin-top: 6px; font: 700 12.5px var(--font-body); color: var(--muted); white-space: nowrap; }
+    .smp .wpct { margin-top: 6px; font: 700 10.5px var(--font-body); color: var(--muted); white-space: nowrap; }
     .smp .wpct.up { color: var(--up); } .smp .wpct.dn { color: var(--dn); }
+    .smp .wpct .pu { display: none; font-style: normal; }
+    .smp .wsub { margin-top: 3px; font-size: 12px; color: var(--muted); text-align: center; min-height: 1em; }
+    .smp .wk3 .wtot { font-size: 20px; } .smp .wk3 .wlab { font-size: 14px; }
+    @container (min-width: 440px) { .smp .wtot { font-size: 20px; } .smp .wlab { font-size: 14px; } .smp .wpct { font-size: 12px; } .smp .wkc:not(.wk3) { column-gap: 8px; } }
+    @container (min-width: 560px) { .smp .wpct .pu { display: inline; } }
     .smp .s-wk .note { margin-top: 10px; text-align: center; }
+    .smp .tip { position: absolute; bottom: calc(100% + 4px); left: 0; z-index: 5; pointer-events: none; min-width: 150px; max-width: 260px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surf); box-shadow: 0 4px 16px rgba(0,0,0,.22); font-size: 13px; display: grid; gap: 3px; }
+    .smp .tip .tir { display: flex; align-items: center; gap: 7px; } .smp .tip .tir b { margin-left: auto; padding-left: 12px; font-variant-numeric: tabular-nums; }
     .smp .s-pts .note { margin-top: 10px; text-align: center; }
     /* «Дополнительно» — повторы по точкам и станции модели: свёрнуто по умолчанию, раскрыто или нет — запоминается */
     .smp .s-more { border-top: 1px solid var(--line); padding-top: 12px; }
@@ -136,18 +147,29 @@
     .smp .hb.h3 { background: rgba(var(--heat), .55); } .smp .hb.h4 { background: var(--b0); color: #fff; }
     .smp .hz { color: var(--muted); }
     .smp .ht td.tt { white-space: nowrap; }
-    .smp .ht td.tu, .smp .ht td.td { font-weight: 700; }
-    .smp .ht td.tz { color: var(--muted); }
-    .smp .ht td.tm { white-space: nowrap; }
+    .smp .ht td.tu, .smp .ht td.td, .smp .ht td.tn { font-weight: 700; }
+    .smp .ht td.tu { color: var(--up); } .smp .ht td.td { color: var(--dn); } .smp .ht td.tn { color: var(--new); } .smp .ht td.tl { color: var(--muted); }
+    .smp .fc { white-space: nowrap; } .smp .fc:not(:last-child)::after { content: " ·"; color: var(--muted); }
+    /* таблицы по дням: узкие клетки, над датами — неделя; не помещается — таблица листается вбок, подписи на месте */
+    .smp .ht.days th, .smp .ht.days td { padding-left: 2px; padding-right: 2px; }
+    .smp .ht.days .hb { min-width: 30px; padding: 4px 3px; font-size: 14px; }
+    .smp .ht.days .dd { width: 34px; } .smp .ht.days .d0 { padding-left: 8px; }
+    .smp .ht.days .tm { padding-left: 12px; } .smp .ht.days td.tm { white-space: normal; }
+    .smp .ht tr.grp th { border-bottom: 0; padding-bottom: 4px; color: var(--ink); }
+    .smp .ht tr.grp th.gw { padding-left: 8px; } .smp .ht tr.grp th.gw span { display: block; border-bottom: 2px solid var(--b2); padding-bottom: 3px; }
+    .smp .ht.days .tl0 { position: sticky; left: 0; z-index: 1; background: var(--panel); padding-right: 8px; }
     .smp .ht tr.pt td.tl0 { font-weight: 400; padding-left: 18px; }
     .smp .ht tr.pt td { border-bottom-style: dashed; }
     .smp .ht tr.tot td { border-top: 2px solid var(--ink); border-bottom: 0; font-weight: 700; }
+    .smp .typc { position: relative; }
     .smp .typc svg { display: block; width: 100%; height: auto; overflow: visible; }
+    .smp .typc .hit { fill: transparent; } .smp .typc .hit:hover { fill: rgba(127,127,127,.12); }
     .smp .typc .grid { stroke: #E9E4DA; stroke-width: 1; }
     .smp .typc .base { stroke: var(--ink); stroke-width: 2; }
     .smp .typc .band { fill: rgba(31,33,36,.05); }
     .smp .typc .tick { font: 500 12px var(--font-body); fill: var(--muted); }
-    .smp .typc .wk { font: 700 14px var(--font-body); fill: var(--ink); }
+    .smp .typc .wk { font: 700 14px var(--font-body); fill: var(--ink); } .smp .typc .wk.old { fill: var(--muted); }
+    .smp .typc svg.sm .wk { font-size: 11.5px; }
     .smp .typc .ln { stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
     .smp .typc .pt { stroke: var(--panel); stroke-width: 2; }
     html[data-theme="dark"] .smp .typc .grid { stroke: #21262d; }
@@ -165,6 +187,7 @@
       .smp .tm2 { display: block; font-weight: 400; font-size: 12px; color: var(--muted); }
       .smp .hb { min-width: 38px; padding: 4px 5px; font-size: 14px; }
       .smp .ht td.tt { white-space: normal; font-size: 12.5px; }
+      .smp #gaBstTable th, .smp #gaBstTable td { padding-left: 3px; padding-right: 3px; } .smp #gaBstTable .tl0 { min-width: 0; padding-left: 0; }
     }
     .smp .lnk { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
     .smp .ptc { --ph: 210px; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(62px, 1fr); overflow-x: auto; padding: 0 5px 2px; }
@@ -274,28 +297,50 @@
         </div>
       </section>
 
-      <section class="s-wk" aria-labelledby="h-wk">
-        <h2 id="h-wk">По неделям <span class="h2x">· все бренды · шпилек</span></h2>
-        <div class="blg" id="wkLegend"></div>
-        <div class="wkc" id="wkChart"></div>
-        <p class="note" id="wkNote"></p>
+      <!-- как слайды 2–5 еженедельной презентации: GA — тренд и станции Парето, виды дефектов; BS — по дням -->
+      <h2 class="s-ttl" id="gaTitle1">GA: тренд и станции Парето</h2>
+      <section class="s-wk" aria-labelledby="gaTitle1">
+        <div class="blg" id="gaWkLegend"></div>
+        <div class="wkb"><div class="wkc" id="gaWkChart"></div></div>
+        <p class="note" id="gaWkNote"></p>
       </section>
-      <section class="s-bst" aria-labelledby="h-bst">
-        <h2 id="h-bst">Бренды и станции <span class="h2x" id="bstUnit"></span></h2>
-        <div class="tw"><table class="ht" id="bstTable"></table></div>
-        <p class="empty" id="bstEmpty" hidden></p>
+      <section class="s-bst" aria-labelledby="gaTitle1">
+        <div class="tw"><table class="ht" id="gaBstTable"></table></div>
+        <p class="empty" id="gaBstEmpty" hidden></p>
       </section>
 
-      <section class="s-typ" aria-labelledby="h-typ">
-        <h2 id="h-typ">Виды дефектов по неделям <span class="h2x">· шпилек</span></h2>
-        <div class="typc" id="typChart"></div>
-        <div class="blg tlg" id="typLegend"></div>
+      <h2 class="s-ttl" id="gaTitle2">GA: виды дефектов</h2>
+      <section class="s-typ" aria-labelledby="gaTitle2">
+        <div class="typc" id="gaTypChart"></div>
+        <div class="blg tlg" id="gaTypLegend"></div>
       </section>
-      <section class="s-ttab" aria-labelledby="h-ttab">
-        <h2 id="h-ttab">Виды дефектов и откуда <span class="h2x" id="ttabUnit"></span></h2>
-        <div class="tw"><table class="ht" id="ttabTable"></table></div>
-        <p class="empty" id="ttabEmpty" hidden></p>
+      <section class="s-ttab" aria-labelledby="gaTitle2">
+        <div class="tw"><table class="ht" id="gaTypTable"></table></div>
+        <p class="empty" id="gaTypEmpty" hidden></p>
       </section>
+
+      <h2 class="s-ttl" id="bsTitle1">BS: шпильки за неделю</h2>
+      <section class="s-wk" aria-labelledby="bsTitle1">
+        <div class="blg" id="bsWkLegend"></div>
+        <div class="wkb"><div class="wkc wk3" id="bsWkChart"></div></div>
+        <p class="note" id="bsWkNote"></p>
+      </section>
+      <section class="s-bst" aria-labelledby="bsTitle1">
+        <div class="tw"><table class="ht days" id="bsDayTable"></table></div>
+        <p class="empty" id="bsDayEmpty" hidden></p>
+      </section>
+
+      <h2 class="s-ttl" id="bsTitle2">BS: виды дефектов по дням</h2>
+      <section class="s-typ" aria-labelledby="bsTitle2">
+        <div class="typc" id="bsTypChart"></div>
+        <div class="blg tlg" id="bsTypLegend"></div>
+      </section>
+      <section class="s-ttab" aria-labelledby="bsTitle2">
+        <div class="tw"><table class="ht days" id="bsTypTable"></table></div>
+        <p class="empty" id="bsTypEmpty" hidden></p>
+        <p class="note" id="bsTypNote"></p>
+      </section>
+      <p class="note" id="noLine" hidden></p>
 
       <div class="s-more">
         <button class="morebtn xmore" id="ptsMore" type="button" aria-expanded="false" aria-controls="ptsSec ptabSec">Дополнительно · повторы по точкам и станции модели<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
@@ -324,7 +369,7 @@
     </aside>
   </div>
   <script type="application/json" id="smData">{{ data|tojson }}</script>
-  <script src="/static/stud_analytics.js?v=12"></script>
+  <script src="/static/stud_analytics.js?v=13"></script>
   {% else %}
   <div class="card" style="padding:2rem;text-align:center;color:var(--muted)">Моделей 3D-карты шпилек на сервере нет (папка data\studmap3d).</div>
   {% endif %}

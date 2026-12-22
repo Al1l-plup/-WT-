@@ -4,16 +4,16 @@
 шрифты, рамки, графики — из неё. Здесь форма только заполняется записями журнала. Поменялся вид реестра —
 меняется файл формы.
 
-Листы: «Реестр дефектов», «WEEKLY ANALYSIS», «DASHBOARD» — записи участка TRIM (сборка) и такая же тройка
-с «FL» — финальная линия. Записи, у чьего оператора участок не задан, не теряются: они идут отдельным листом
+Листы: «Реестр дефектов GA», «WEEKLY ANALYSIS GA», «DASHBOARD GA» — сборка (код участка в базе — TRIM) и такая
+же тройка с «BS» — финальная линия (код FL). Записи, у чьего оператора участок не задан, не теряются: они идут отдельным листом
 «Без участка» (листа нет, если таких записей нет). Лист «data» скрыт — в нём списки для выпадающих меню.
 
 Недельный анализ и дашборд — формулами по листу реестра. Готовые значения записаны вместе с формулами,
 поэтому цифры и графики видны и в просмотре без пересчёта (телефон, «Защищённый просмотр»).
 
 Объём производства — из окна «Объём производства» в «Журнале» (stud_volume); не введён — строка пустая, как и
-время устранения: его на сайте нет, вписывают в файле. Источник дефекта для TRIM сайт не спрашивает: ставится
-обычный для вида дефекта (SOURCE_BY_CATEGORY), меняется списком в ячейке.
+время устранения: его на сайте нет, вписывают в файле. Предполагаемый источник — выбранный при разборе записи;
+не выбран — обычный для вида дефекта (probable_source).
 """
 import datetime as dt
 import io
@@ -23,6 +23,8 @@ from html import escape
 from pathlib import Path
 
 from PIL import Image, ImageOps
+
+from app import studs as st
 
 FORM = Path(__file__).with_name('forms') / 'stud_register.xlsx'
 
@@ -38,8 +40,8 @@ CATEGORIES = {
 MODELS = ('A13T', 'A01', 'P01', 'CS55p')
 STATIONS = ('ENGINE COMP', 'FRONT FLOOR', 'REAR FLOOR', 'WHEEL HOUSE', 'FR WHEEL HOUSE', 'UB')
 STATION_LABEL = {'UNDERBODY': 'UB'}          # станция записи → как она называется в реестре
-BODY_SHOP, SUPPLIER, ASSEMBLY = 'Кузовной цех', 'Поставщик/Китай', 'Цех сборки'
-# предполагаемый источник на TRIM: сломать, сорвать и погнуть шпильку может сборка, остальное — сварка
+BODY_SHOP, SUPPLIER, ASSEMBLY = (st.PROBABLE_SOURCES[k] for k in ('body', 'supplier', 'assembly'))
+# источник не выбран, запись с GA: сломать, сорвать и погнуть шпильку может сборка, остальное — сварка
 SOURCE_BY_CATEGORY = {'broken': ASSEMBLY, 'torn': ASSEMBLY, 'bent': ASSEMBLY}
 
 NO_LINE = 'Без участка'
@@ -54,6 +56,14 @@ WEEK_FORMULA = 'YEAR(D{0}-WEEKDAY(D{0},2)+4)&"-W"&TEXT(_xlfn.ISOWEEKNUM(D{0}),"0
 def week_key(day):
     year, week, _ = day.isocalendar()
     return f'{year}-W{week:02d}'
+
+
+def probable_source(category, line, chosen=None):
+    """«Предполагаемый источник дефекта» записи — одно правило для выгрузки и «Журнала»: выбранный при разборе
+    (chosen — код из st.PROBABLE_SOURCES), иначе на BS (FL) кузовной цех, на GA — обычный для вида дефекта."""
+    if chosen in st.PROBABLE_SOURCES:
+        return st.PROBABLE_SOURCES[chosen]
+    return BODY_SHOP if line == 'FL' else SOURCE_BY_CATEGORY.get(category, BODY_SHOP)
 
 
 def weeks_between(first, today):
@@ -148,11 +158,11 @@ def _with_rows(xml, rows):
 
 
 class _Line:
-    """Один участок: какие части формы его и в каких столбцах реестра что лежит."""
+    """Один участок: какие части формы его и в каких столбцах реестра что лежит. fl — финальная линия (BS)."""
 
     def __init__(self, fl):
         self.fl = fl
-        suffix = ' FL' if fl else ''
+        suffix = ' BS' if fl else ' GA'      # как листы названы в форме
         self.reg, self.week, self.dash = (n + suffix for n in ('Реестр дефектов', 'WEEKLY ANALYSIS', 'DASHBOARD'))
         self.sheets = [f'xl/worksheets/sheet{n}.xml' for n in ((5, 6, 7) if fl else (2, 3, 4))]
         self.table = f'xl/tables/table{2 if fl else 1}.xml'
@@ -361,7 +371,7 @@ class _Book(dict):
         return len(self.images)
 
     def add_register(self, name):
-        """Ещё один лист реестра — копия пустого листа TRIM (до заполнения). Возвращает имена его частей."""
+        """Ещё один лист реестра — копия пустого листа GA (до заполнения). Возвращает имена его частей."""
         sheet, table = 'xl/worksheets/sheet8.xml', 'xl/tables/table3.xml'
         self[sheet] = self['xl/worksheets/sheet2.xml'].replace(' tabSelected="1"', '')
         self[table] = self['xl/tables/table1.xml'].replace(' id="1" name="DefectRegister" displayName="DefectRegister"',
@@ -429,14 +439,14 @@ def _row(rec, fl):
     station = rec['station'] or ''
     return {'at': at, 'week': week_key(at.date()), 'vin': str(rec['vin_key'] or '')[-4:], 'model': rec['model'] or '',
             'category_label': CATEGORIES.get(rec['category'], ''),
-            'source': BODY_SHOP if fl else SOURCE_BY_CATEGORY.get(rec['category'], BODY_SHOP),
+            'source': probable_source(rec['category'], 'FL' if fl else None, rec.get('probable_source')),
             'station': STATION_LABEL.get(station, station), 'stud': int(stud) if stud.isdigit() else stud, 'count': 1,
             'operator': (rec['operator'] or '').split(' ')[0], 'photo': rec['photo']}     # в реестре — только фамилия
 
 
 def build(records, today=None, volumes=None):
     """Книга Excel (bytes). records — записи журнала: id, created_at, vin_key, model, category, line
-    (FL / TRIM / None), station, stud, operator, photo (путь к файлу или None).
+    (FL / TRIM / None), probable_source (код или None), station, stud, operator, photo (путь к файлу или None).
     volumes — объём производства, если известен: {'TRIM': {'2026-W50': 548}, 'FL': {…}}."""
     today = today or dt.date.today()
     records = sorted(records, key=lambda r: (r['created_at'], r['id']))

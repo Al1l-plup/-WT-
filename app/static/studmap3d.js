@@ -26,7 +26,7 @@ const KIND={reg:{n:'Шпильки по реестру',o:'Шпилька по �
 const layers={reg:true,stud:false,nut:false,weld:false,manual:true};
 const catName=c=>String(c).split(' / ')[0];
 const pl=(n,a,b,c)=>{const m=n%10,h=n%100;return m===1&&h!==11?a:m>=2&&m<=4&&(h<12||h>14)?b:c};
-let STUDS={stations:{},studs:[],notes:{}},station='',labelsOn=true,occPending=true,moveT=0;const cadUsed=new Set();
+let STUDS={stations:{},studs:[],notes:{}},station='',labelsOn=true,onlyDef=false,occPending=true,moveT=0;const cadUsed=new Set();
 const KEY='cs55p-studmap-v1';
 let S={assign:{},excluded:{},manual:[]};
 try{const t=localStorage.getItem(KEY);if(t){const o=JSON.parse(t);S={assign:o.assign||{},excluded:o.excluded||{},manual:o.manual||[]}}}catch(e){}
@@ -61,7 +61,7 @@ const ptsMat=new THREE.ShaderMaterial({uniforms:{bias:{value:10},pr:{value:rende
 const pts=new THREE.Points(new THREE.BufferGeometry(),ptsMat);pts.frustumCulled=false;pts.renderOrder=2;scene.add(pts);
 let M=[],sel=null,mode='sel',anim=null,cat=null,lastFit=null,fitBox=null,fsRefit=false;
 const V=a=>new THREE.Vector3(a[0],a[1],a[2]);
-const visible=m=>asmOn[m.asm]!==false&&layers[m.kind]&&!S.excluded[m.id]&&!(m.kind==='stud'&&cadUsed.has(m.id))&&!(m.kind==='reg'&&station&&m.rec.station!==station);
+const visible=m=>asmOn[m.asm]!==false&&layers[m.kind]&&!S.excluded[m.id]&&!(m.kind==='stud'&&cadUsed.has(m.id))&&!(m.kind==='reg'&&station&&m.rec.station!==station)&&!(onlyDef&&m.kind==='reg'&&!m.n&&m!==sel);   // onlyDef: «Аналитика», studs without defects are hidden
 
 function buildMarkers(){
   M=[];sidesOf={};
@@ -323,7 +323,7 @@ function defBlock(s,st){
 // side panel in the defects package: colour scale, studs with most defects, defects without a stud number
 function renderDefects(){
   if(!DEFMODE)return;
-  const lg=document.querySelector('.legend');if(lg)lg.innerHTML=HEAT.map(h=>`<span><i class="dot" style="background:${h[1]}"></i>${h[2]}</span>`).join('')+'<span>дефектов с номером шпильки</span>';
+  const lg=document.querySelector('.legend');if(lg)lg.innerHTML=HEAT.map(h=>`<span${h[0]?'':' class="h0"'}><i class="dot" style="background:${h[1]}"></i>${h[2]}</span>`).join('')+'<span>дефектов с номером шпильки</span>';
   let box=$('#dtop');if(!box){box=document.createElement('div');box.id='dtop';$('#sf').parentElement.before(box)}
   const top=STUDS.studs.map(s=>[s,DEF.studs?.[s.no]?.total||0]).filter(x=>x[1]).sort((a,b)=>b[1]-a[1]||a[0].no.localeCompare(b[0].no,'ru',{numeric:true}));
   const un=Object.entries(DEF.unnumbered||{}).sort((a,b)=>b[1]-a[1]),tot=top.reduce((a,x)=>a+x[1],0),unt=un.reduce((a,x)=>a+x[1],0);
@@ -549,6 +549,14 @@ function paintLb(){const b=$('#lbBtn');if(!b)return;const t=labelsOn?'Скрыт
 function setLabels(on,remember){labelsOn=on;$('#lbl').checked=on;paintLb();req();if(remember){try{localStorage.setItem(LBK,on?'1':'0')}catch(e){}}}
 if(CTX==='analytics'){try{if(localStorage.getItem(LBK)==='0')setLabels(false)}catch(e){}}
 $('#lbBtn')?.addEventListener('click',()=>setLabels(!labelsOn,true));$('#lbl').addEventListener('change',paintLb);paintLb();
+// «Аналитика»: только дефектные шпильки — без дефектов в выбранном фильтре (неделя, категория) не рисуются (выбор запоминается)
+const ODK='studmap-only-defects';
+function paintOd(){const b=$('#odBtn');if(!b)return;const t=onlyDef?'Показать все шпильки':'Показать только дефектные шпильки';
+  b.classList.toggle('on',onlyDef);b.setAttribute('aria-pressed',onlyDef);b.setAttribute('aria-label',t);b.title=t;document.documentElement.classList.toggle('only-def',onlyDef)}
+function setOnlyDef(on,remember){onlyDef=on;paintOd();if(on&&sel&&sel.kind==='reg'&&!sel.n)select(null);
+  occPending=true;moveT=0;refresh();if(remember){try{localStorage.setItem(ODK,on?'1':'0')}catch(e){}}}
+if(CTX==='analytics'){try{onlyDef=localStorage.getItem(ODK)==='1'}catch(e){}}
+$('#odBtn')?.addEventListener('click',()=>setOnlyDef(!onlyDef,true));paintOd();
 // «Записать»: выбранные шпильки (их держит страница) и кнопка «Записать (N)» внизу карты
 function paintPick(){const box=$('#pick');if(!box)return;const n=PICK.size;box.hidden=!REC||!n;if(!n)return;
   $('#pickTxt').textContent=[...PICK].join(', ');$('#pickGo').textContent=n>1?`Записать (${n})`:'Записать'}
@@ -566,6 +574,7 @@ window.SM={ready:false,
   fullscreen:on=>fullscreen(on!==false),
   // «Аналитика»: defects for the panel's filters (week, category) — studs recoloured, numbers with counts
   setDefects:def=>{DEF=def||{studs:{},unnumbered:{},weeks:[]};for(const m of M)if(m.kind==='reg'){m.n=DEF.studs?.[m.id]?.total||0;paintLabel(m)}
+    if(onlyDef){occPending=true;moveT=0}   // other studs are shown now: check again which of them are behind metal
     colorGlyphs();renderDefects();status();req()},
 };
 // how much of the scene the narrower side of the map shows (tan of its half-angle)

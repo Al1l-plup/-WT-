@@ -224,10 +224,10 @@ def update_user(uid):
         db.execute('UPDATE worker SET area_role=? WHERE UniqueID=?', (role, uid))
 
     if 'stud_line' in data:
-        # Участок шпилек (FL / TRIM) — источник записей этого оператора в «Шпильки» → «Журнал»
+        # Участок шпилек (коды FL / TRIM, на экране BS / GA) — источник записей этого оператора в «Шпильки» → «Журнал»
         line = data['stud_line'] or None
         if line is not None and line not in st.SOURCES:
-            return jsonify({'status': 'error', 'message': 'Участок шпилек: ' + ' или '.join(st.SOURCES)}), 400
+            return jsonify({'status': 'error', 'message': 'Участок шпилек: ' + ' или '.join(st.SOURCES.values())}), 400
         db.execute('UPDATE worker SET stud_line=? WHERE UniqueID=?', (line, uid))
 
     try:

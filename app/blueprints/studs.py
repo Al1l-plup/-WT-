@@ -1,6 +1,6 @@
 """Вкладка «Шпильки»: оператор сборки записывает недостающую шпильку (VIN с QR + тап по
 схеме + фото), ИТО/УЗК разбирают записи по фото (категория). Источник записи — участок оператора
-(FL / TRIM, worker.stud_line — ставит админ на «Пользователях»).
+(BS / GA, в базе — FL / TRIM, worker.stud_line — ставит админ на «Пользователях»).
 
 QR читается в телефоне (static/vendor/jsQR.js) — фото QR на сервер не приходит, только VIN.
 Картинки в git не хранятся (чертежи OEM, снимки с водяными знаками), их загружает WeldTeam:
@@ -124,12 +124,14 @@ def catalog():
         'FROM stud_model_token t LEFT JOIN worker w ON w.UniqueID = t.created_by ORDER BY t.token')] if can_manage else []
     return jsonify({
         'schemes': schemes, 'studs': studs, 'parts': parts, 'model_tokens': tokens,
-        'categories': st.CATEGORIES, 'sources': st.SOURCES,
+        'categories': st.CATEGORIES, 'sources': st.SOURCES, 'probable_sources': st.PROBABLE_SOURCES,
+        # какой источник сайт ставит сам: участок записи ('FL' или остальные — '') → вид дефекта → подпись
+        'auto_sources': {line: {c: stud_export.probable_source(c, line) for c in ('', *st.CATEGORIES)} for line in ('FL', '')},
         # схема → модель 3D-карты (только модели, что лежат на сервере); у схемы без неё — А-лист
         'map3d': sm3.scheme_models(),
         'can_review': st.can_review(dept, is_admin),
         'can_manage': can_manage,
-        'uid': uid, 'is_admin': is_admin, 'own_delete_minutes': st.OWN_DELETE_MINUTES,
+        'uid': uid, 'is_admin': is_admin,
     })
 
 
@@ -247,11 +249,13 @@ def view_images_upload():
 
 # ── записи ──────────────────────────────────────────────────────────────────
 
+RECORDS_MAX = 5000        # записей журнала за один запрос
+
 _RECORD_SQL = """
     SELECT d.id, d.created_at, d.created_by, d.vin, d.vin_key, d.scheme_code, d.stud_no,
            COALESCE(s.shop_no, CAST(d.stud_no AS TEXT)) AS stud_label, d.station,
            d.photo IS NOT NULL AND d.photo <> '' AS has_photo,
-           d.category, d.source, d.comment, d.reviewed_at,
+           d.category, d.source, d.probable_source, d.comment, d.reviewed_at,
            sc.title AS scheme_title, v.title AS view_title, s.part,
            TRIM(COALESCE(w.surname,'') || ' ' || COALESCE(w.name,'')) AS operator, w.stud_line AS operator_line,
            TRIM(COALESCE(rw.surname,'') || ' ' || COALESCE(rw.name,'')) AS reviewer
@@ -283,9 +287,17 @@ def _row_out(r):
         d['station'] = _station(d['scheme_code'], d['stud_label'], None)
     d['has_photo'] = bool(d['has_photo'])
     d['category_label'] = st.CATEGORIES.get(d['category'] or '', d['category'] or '')
-    # источник — участок оператора (FL / TRIM): записанный в записи, у старых записей — текущий у оператора
+    # источник — участок оператора: записанный в записи, у старых записей — текущий у оператора.
+    # line — код из базы (FL / TRIM), по нему делит листы выгрузка; source_label — подпись на экране (BS / GA)
     src = d['source'] if d['source'] in st.SOURCES else d.get('operator_line')
-    d['source_label'] = st.SOURCES.get(src or '', '')
+    d['line'] = src if src in st.SOURCES else None
+    d['source_label'] = st.SOURCES.get(d['line'], '')
+    # столбцы реестра цеха (Excel) — теми же словами, что в выгрузке
+    d['model'] = sm3.SCHEME_MODEL.get(d['scheme_code'], d['scheme_code'])
+    d['station_label'] = stud_export.STATION_LABEL.get(d['station'], d['station'])
+    d['week'] = stud_export.week_key(datetime.fromisoformat(d['created_at']).date())
+    # probable_source — код выбранного при разборе (None — не выбран), подпись — он или обычный для вида дефекта
+    d['probable_source_label'] = stud_export.probable_source(d['category'], d['line'], d['probable_source'])
     return d
 
 
@@ -300,7 +312,8 @@ def records():
     """Журнал. Фильтры: status=new (не разобрано ИТО/УЗК: вид дефекта ставит оператор при записи,
     разбор его проверяет по фото) | all, scheme, vin (рабочий ключ),
     q — номер шпильки (номер цеха; «7035» находит и «7035?») или часть VIN,
-    date_from/date_to (YYYY-MM-DD). Новые сверху."""
+    date_from/date_to (YYYY-MM-DD). Новые сверху; limit — не больше RECORDS_MAX, total — сколько записей
+    подходит всего (журнал говорит, если загружены не все)."""
     where, args = [], []
     if request.args.get('status') == 'new':
         where.append('d.reviewed_at IS NULL')
@@ -326,12 +339,17 @@ def records():
         where.append('d.created_at < ?')
         args.append(request.args['date_to'] + 'T99')
     try:
-        limit = max(1, min(int(request.args.get('limit', 300)), 2000))
+        limit = max(1, min(int(request.args.get('limit', 300)), RECORDS_MAX))
     except ValueError:
         limit = 300
-    sql = _RECORD_SQL + (' WHERE ' + ' AND '.join(where) if where else '') + ' ORDER BY d.id DESC LIMIT ?'
-    rows = [_row_out(r) for r in get_db().execute(sql, (*args, limit))]
-    return jsonify({'status': 'success', 'records': rows})
+    cond = ' WHERE ' + ' AND '.join(where) if where else ''
+    db = get_db()
+    rows = [_row_out(r) for r in db.execute(_RECORD_SQL + cond + ' ORDER BY d.id DESC LIMIT ?', (*args, limit))]
+    total = len(rows)
+    if total == limit:
+        total = db.execute('SELECT COUNT(*) FROM stud_defect d LEFT JOIN stud s ON s.stud_no = d.stud_no' + cond,
+                           args).fetchone()[0]
+    return jsonify({'status': 'success', 'records': rows, 'total': total})
 
 
 def _volumes(db):
@@ -351,7 +369,7 @@ def _volume_weeks(db):
 
 @bp.route('/api/studs/volumes')
 def volumes():
-    """Объём производства (кузовов за неделю) по TRIM и FL для окна «Объём производства»."""
+    """Объём производства (кузовов за неделю) по GA и BS (коды TRIM и FL) для окна «Объём производства»."""
     db = get_db()
     known = _volumes(db)
     return jsonify({'status': 'success', 'weeks': [
@@ -376,7 +394,7 @@ def volumes_save():
         if line not in st.VOLUME_LINES or week not in weeks:
             return _err('Неизвестная неделя или участок — обновите страницу')
         if raw and not (raw.isascii() and raw.isdigit() and 0 < int(raw) <= st.VOLUME_MAX):
-            return _err(f'{week[5:]}, {line}: число кузовов — целое, от 1 до {st.VOLUME_MAX}')
+            return _err(f'{week[5:]}, {st.SOURCES[line]}: число кузовов — целое, от 1 до {st.VOLUME_MAX}')
         rows.append((line, week, int(raw) if raw else None))
     try:
         for line, week, bodies in rows:
@@ -396,7 +414,7 @@ def volumes_save():
 
 @bp.route('/api/studs/export.xlsx')
 def records_export():
-    """Весь журнал одним файлом Excel в форме реестра цеха (app/stud_export.py): TRIM и FL — реестр,
+    """Весь журнал одним файлом Excel в форме реестра цеха (app/stud_export.py): GA и BS — реестр,
     WEEKLY ANALYSIS, DASHBOARD. Фильтры журнала не действуют: недельный анализ верен только по всем записям."""
     db = get_db()
     photos = {r['id']: r['photo'] for r in db.execute("SELECT id, photo FROM stud_defect WHERE COALESCE(photo,'') <> ''")}
@@ -407,7 +425,7 @@ def records_export():
         photo = photos.get(d['id'])
         recs.append({'id': d['id'], 'created_at': d['created_at'], 'vin_key': d['vin_key'],
                      'model': sm3.SCHEME_MODEL.get(d['scheme_code'], d['scheme_code']), 'category': d['category'],
-                     'line': d['source_label'] or None, 'station': d['station'], 'stud': d['stud_label'],
+                     'line': d['line'], 'probable_source': d['probable_source'], 'station': d['station'], 'stud': d['stud_label'],
                      'operator': d['operator'], 'photo': os.path.join(folder, os.path.basename(photo)) if photo else None})
     try:
         data = stud_export.build(recs, volumes=_volumes(db))
@@ -507,8 +525,8 @@ def record_photo(rid):
 
 @bp.route('/api/studs/records/<int:rid>', methods=['PATCH'])
 def record_review(rid):
-    """Разбор по фото: категория и комментарий. ИТО, УЗК, WeldTeam, админ. Источник (участок оператора
-    FL / TRIM) разбор не меняет — он ставится при записи."""
+    """Разбор по фото: категория, предполагаемый источник и комментарий. ИТО, УЗК, WeldTeam, админ. Участок
+    оператора (FL / TRIM) разбор не меняет — он ставится при записи."""
     uid, dept, is_admin = _ctx()
     if not st.can_review(dept, is_admin):
         return _err('Разбирают записи ИТО и УЗК', 403)
@@ -517,13 +535,19 @@ def record_review(rid):
     comment = (body.get('comment') or '').strip()[:500] or None
     if category and category not in st.CATEGORIES:
         return _err('Неизвестная категория')
+    source = (body.get('probable_source') or '').strip() or None
+    if source and source not in st.PROBABLE_SOURCES:
+        return _err('Неизвестный источник')
     db = get_db()
-    if not db.execute('SELECT 1 FROM stud_defect WHERE id=?', (rid,)).fetchone():
+    row = db.execute('SELECT probable_source FROM stud_defect WHERE id=?', (rid,)).fetchone()
+    if not row:
         return _err('Запись не найдена', 404)
     try:
-        reviewed = category or comment
-        db.execute('UPDATE stud_defect SET category=?, comment=?, reviewed_by=?, reviewed_at=? WHERE id=?',
-                   (category, comment, uid if reviewed else None, _now() if reviewed else None, rid))
+        reviewed = category or comment or source
+        if 'probable_source' not in body:      # страница открыта до обновления сайта — выбранное не стираем
+            source = row['probable_source']
+        db.execute('UPDATE stud_defect SET category=?, probable_source=?, comment=?, reviewed_by=?, reviewed_at=? WHERE id=?',
+                   (category, source, comment, uid if reviewed else None, _now() if reviewed else None, rid))
         db.commit()
         return jsonify({'status': 'success', 'message': 'Сохранено', 'record': _record(db, rid)})
     except Exception as e:  # noqa: BLE001
@@ -533,20 +557,13 @@ def record_review(rid):
 
 @bp.route('/api/studs/records/<int:rid>', methods=['DELETE'])
 def record_delete(rid):
-    """Удалить ошибочную запись: автор — в течение OWN_DELETE_MINUTES и пока её не разобрали;
-    админ — любую. Фото удаляется вместе с записью."""
-    uid, _dept, is_admin = _ctx()
+    """Удалить ошибочную запись вместе с фото — только администратор: оператор свои записи не удаляет."""
+    if not _ctx()[2]:
+        return _err('Удалить запись может только администратор', 403)
     db = get_db()
-    r = db.execute('SELECT created_by, created_at, reviewed_at, photo FROM stud_defect WHERE id=?', (rid,)).fetchone()
+    r = db.execute('SELECT photo FROM stud_defect WHERE id=?', (rid,)).fetchone()
     if not r:
         return _err('Запись не найдена', 404)
-    if not is_admin:
-        if r['created_by'] != uid:
-            return _err('Удалить можно только свою запись', 403)
-        if r['reviewed_at']:
-            return _err('Запись уже разобрана — удалить может только администратор', 403)
-        if r['created_at'] < _ts_minus(st.OWN_DELETE_MINUTES):
-            return _err(f'Свою запись можно удалить в течение {st.OWN_DELETE_MINUTES} минут', 403)
     try:
         db.execute('DELETE FROM stud_defect WHERE id=?', (rid,))
         db.commit()

@@ -30,7 +30,7 @@ def test_save_change_and_clear(client):
 def test_wrong_cell_saves_nothing(client):
     for bad in ('0', '-5', '12,5', 'сто', '²', '100000'):
         r = _save(client, ('FL', WEEK, '538'), ('TRIM', WEEK, bad))
-        assert r.status_code == 400 and 'TRIM' in r.get_json()['message'], bad
+        assert r.status_code == 400 and ', GA: ' in r.get_json()['message'], bad
     assert _save(client, ('GA', WEEK, '5')).status_code == 400
     assert _save(client, ('TRIM', '2001-W01', '5')).status_code == 400
     assert client.put(URL, json={'items': 'x'}).status_code == 400 and client.put(URL).status_code == 400
@@ -55,11 +55,12 @@ def test_weeks_from_first_record_newest_first(client, app):
     assert len(weeks) == 4 and weeks[0] == WEEK and weeks[-1] == ex.week_key(first)
 
     _save(client, ('TRIM', weeks[-1], '50'))
-    ws = openpyxl.load_workbook(io.BytesIO(client.get('/api/studs/export.xlsx').data), data_only=True)['WEEKLY ANALYSIS']
+    ws = openpyxl.load_workbook(io.BytesIO(client.get('/api/studs/export.xlsx').data), data_only=True)['WEEKLY ANALYSIS GA']
     assert [ws.cell(r, 2).value for r in (3, 4, 5)] == [50, 1, 2]              # 1 шпилька на 50 кузовов = 2 %
 
 
 def test_window_on_page(client):
     page = client.get('/studs').get_data(as_text=True)
     assert 'id="volOpen"' in page[page.index('id="tabLog"'):] and '<dialog id="volDlg"' in page
+    assert '<th>Неделя</th><th>GA</th><th>BS</th>' in page
     assert '.sp-vollist input{width:100%;min-width:0;min-height:44px;font-size:16px' in page     # телефон: без зума и промахов

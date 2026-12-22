@@ -20,12 +20,13 @@
   <link rel="prefetch" href="/studs/3d/js/vendor/three-r180/addons/loaders/GLTFLoader.js">
   <link rel="prefetch" href="/studs/3d/js/vendor/three-r180/addons/libs/meshopt_decoder.module.js">
   <link rel="prefetch" href="/studs/3d/js/vendor/three-r180/addons/utils/BufferGeometryUtils.js">
-  <link rel="prefetch" href="/studs/3d/js/studmap3d.js?v=16">
+  <link rel="prefetch" href="/studs/3d/js/studmap3d.js?v=17">
   <link rel="prefetch" href="/studs/3d/js/studmap3d-bvh.js?v=2">
   <link rel="prefetch" href="/static/studmap3d-loader.js?v=4">
   <script src="/static/theme.js"></script>
   <style>
     .sp{max-width:1100px}
+    .sp.wide{max-width:1500px}                    /* «Журнал»: столбцы реестра цеха — одной строкой */
     /* display:flex/inline-block у блоков ниже иначе перебивает атрибут hidden */
     .sp [hidden],#revDlg [hidden]{display:none !important}
     .sp .note{color:var(--muted);font-size:12px;margin-top:6px}
@@ -97,11 +98,24 @@
     .sp-status{margin-top:8px;font-size:13px}
     .sp-car li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--border);list-style:none;font-size:13px}
     .sp-car li:last-child{border-bottom:0}
-    .sp-filters{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-bottom:10px}
-    .sp-filters .fgroup{margin:0;min-width:140px}
-    .sp-filters input,.sp-filters select{width:100%}
+    /* вкладки, период и поиск — вид доски «Дефекты» (defects.html) */
+    .dtabs{display:flex;gap:.3rem;flex-wrap:wrap;margin-bottom:1rem;border-bottom:1px solid var(--border);padding-bottom:.6rem}
+    .dtab{padding:6px 12px;border-radius:var(--r-sm);border:1px solid transparent;background:none;color:var(--muted);font:inherit;font-size:13px;cursor:pointer;display:inline-flex;align-items:center;gap:.45rem}
+    .dtab:hover{color:var(--text);background:var(--card2)}
+    .dtab.active{color:var(--text);background:var(--card2);border-color:var(--border)}
+    .dtab .cnt{background:var(--bg);border-radius:20px;padding:0 7px;font-size:11px;font-weight:700;min-width:18px;text-align:center}
+    .dtab.active .cnt{background:var(--accent);color:#fff}
+    .flbl{display:block;font-size:11px;opacity:.65;margin-bottom:2px}
+    .fin{padding:5px 7px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:inherit;font-size:13px}
+    .flt-dates{display:flex;gap:8px 10px}
+    .flt-per{display:flex;gap:4px}
+    .zone-note{font-size:12px;color:var(--muted);background:color-mix(in srgb,var(--accent) 8%,transparent);border:1px solid var(--border);border-radius:6px;padding:6px 10px;margin:.25rem 0 .5rem;line-height:1.35}
+    .zone-note b{color:var(--text)}
+    .dfm{display:flex;gap:6px;margin:.25rem 0 .55rem;align-items:center}
+    .dfm input{flex:1;min-width:0;max-width:360px;padding:7px 9px;font-size:14px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:inherit}
+    .sp-filters{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:end;margin:.5rem 0 .5rem}
     .sp-filters [hidden]{display:none !important}
-    .sp-fhint{align-self:center;margin-left:auto;max-width:300px;font-size:12px;line-height:1.3;color:var(--muted)}
+    .sp-fhint{align-self:center;margin-left:auto;max-width:300px;font-size:11px;line-height:1.3;color:var(--muted)}
     /* журнал на компьютере: клик по заголовку — сортировка, ▾ — фильтр колонки (как в «Дефектах», static/col-filter.js) */
     .sp-log thead tr:first-child th[data-col]{cursor:pointer;user-select:none}
     .sp-log .sarr{color:var(--accent)}
@@ -109,7 +123,7 @@
     .lfbtn{border:1px solid var(--border);background:var(--bg);color:var(--muted);border-radius:4px;font-size:11px;line-height:1;padding:3px 9px;cursor:pointer}
     .lfbtn:hover{border-color:var(--accent);color:var(--accent)}
     .lfbtn.on{background:var(--accent);color:#fff;border-color:var(--accent)}
-    .sp-more{margin:8px 0 0}
+    .sp-more{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0 0}
     .cf-pop{position:fixed;z-index:200;width:262px;background:var(--card);border:1px solid var(--border);border-radius:8px;box-shadow:0 8px 30px rgba(0,0,0,.28);padding:8px;font-size:13px;color:var(--text);display:flex;flex-direction:column;gap:7px}
     .cf-pop .cf-sort{display:flex;gap:6px}
     .cf-pop button{padding:6px 10px;border:1px solid var(--border);background:var(--bg);color:inherit;border-radius:6px;cursor:pointer;font:inherit;font-size:12px}
@@ -132,9 +146,23 @@
     .cf-pop.mob .cf-search{font-size:16px;min-height:44px}
     .cf-pop.mob .cf-list{max-height:none;flex:1 1 auto}
     .cf-back{position:fixed;inset:0;z-index:399;background:rgba(0,0,0,.5)}
-    .sp-thumb{width:56px;height:42px;object-fit:cover;border-radius:4px;background:var(--card2);display:block}
-    .sp-log tr{cursor:pointer}
-    .sp-log .sht,.sp-log .sp-new,.sp-ftoggle,.sp-colw{display:none}
+    .sp-thumb{width:40px;height:26px;object-fit:cover;border-radius:3px;background:var(--card2);display:block}
+    .sp-log tbody tr{cursor:pointer}
+    /* запись — одна строка; длинный заголовок переносится, строка — нет */
+    .sp-log th,.sp-log td{padding:4px 7px;white-space:nowrap}
+    .sp-log thead tr:first-child th{white-space:normal;line-height:1.25;vertical-align:bottom;hyphens:manual}
+    .sp-log td{height:35px}
+    .sp-log td[data-col=when],.sp-log td[data-col=week],.sp-log td[data-col=qty],.sp-log td[data-col=stud]{font-variant-numeric:tabular-nums}
+    .sp-log th[data-col=qty],.sp-log td[data-col=qty],.sp-log th[data-col=line],.sp-log td[data-col=line]{text-align:center}
+    #revForm .g2{gap:.75rem;margin-bottom:.75rem} #revForm .g2 .fgroup{margin-bottom:0}
+    .sp-log .auto{color:var(--muted)}             /* источник поставил сайт, человек не выбирал */
+    .sp-log .empty-row td{white-space:normal}
+    /* точка — запись ещё не разобрана (та же, что на вкладке) */
+    .sp-new{display:inline-block;flex:none;width:7px;height:7px;border-radius:50%;background:var(--warn,#d29922);vertical-align:middle}
+    .sp-log .sp-new{margin-right:5px}
+    .sp-log th.rn,.sp-log td.rn{width:36px;color:var(--muted);text-align:center;font-variant-numeric:tabular-nums}
+    .sp-log th.rn{cursor:default}
+    #tabLog .sht,.sp-ftoggle,.sp-colw,.sp-co{display:none}
     #volDlg{max-width:min(420px,96vw)}
     #revDlg{max-width:min(720px,96vw)}
     #revDlg,#volDlg{width:100%;border:1px solid var(--border);border-radius:var(--r);background:var(--card);color:var(--text);padding:0}
@@ -176,53 +204,89 @@
        а не расширяет страницу; ширину колонок человек меняет сам — тянет границу в шапке (col-resize.js). */
     @media (max-width: 768px), (max-width: 950px) and (max-height: 500px) and (pointer: coarse){
       .nav{position:static}                       /* шапка сайта не отнимает экран у списка */
-      #tabLog > .card:first-child{padding:0;border-radius:var(--r-sm);overflow:visible}
-      .sp-filters{padding:8px 8px 0;margin-bottom:8px;flex-wrap:wrap;align-items:end}
-      .sp-filters .fq{flex:1 1 0;min-width:0}
-      .sp-filters .fq .lbl{display:none}
-      .sp-ftoggle{display:inline-flex;flex:none;min-height:44px}
+      /* порядок на телефоне: вкладки, поиск, (фильтры по кнопке), список, под ним — итог по видам */
+      #logCard{display:flex;flex-direction:column;padding:0;border-radius:var(--r-sm);overflow:visible}
+      #logCard > *{min-width:0}
+      #logCard .board-header{display:none}
+      #logCard .dfm{order:1}
+      #logFilters{order:2}
+      #logCard .tbl-wrap{order:3}
+      #logMore{order:4}
+      #logSum{order:5}
+      #tabLog .lng{display:none}
+      #tabLog .sht{display:inline}
+      .dtabs{position:sticky;top:0;z-index:20;height:45px;margin:0;padding:0 .25rem;gap:0;flex-wrap:nowrap;overflow-x:auto;align-items:stretch;background:var(--card);scrollbar-width:none;-webkit-overflow-scrolling:touch}
+      .dtabs::-webkit-scrollbar{display:none}
+      .dtabs::after{content:'';flex:none;width:28px;position:sticky;right:0;background:linear-gradient(to right,transparent,var(--card));pointer-events:none}
+      .dtab{flex:none;white-space:nowrap;padding:0 9px;border:none;border-bottom:2px solid transparent;border-radius:0;font-size:13px}
+      .dtab:hover,.dtab.active{background:none}
+      .dtab.active{border-color:var(--accent)}
+      .dfm{position:sticky;top:45px;z-index:20;margin:0;padding:0 .5rem;background:var(--card);border-bottom:1px solid var(--border)}
+      .dfm input{min-height:44px;max-width:none;font-size:16px}
+      .dfm .btn{flex:none;padding:0 10px;font-size:13px;min-width:44px}
+      .sp-ftoggle{display:inline-flex;justify-content:center;min-height:44px}
+      .zone-note{margin:.75rem}
+      .sp-more{padding:0 .75rem .5rem}
+      .sp-more .btn{min-height:44px}
+      .sp-filters{display:block;margin:0;padding:8px 8px 0;border-bottom:1px solid var(--border)}
+      .sp-filters:not(.open){display:none}
+      .sp-filters > *{margin-bottom:10px}
       .sp-log tr.lfr,.sp-fhint{display:none}
       .sp-log thead tr:first-child th[data-col]{cursor:default}
-      #fColClear,#logExport,#volOpen{flex-basis:100% !important;min-height:44px}
-      .sp-filters:not(.open) .ff{display:none}
-      .sp-filters.open .ff{flex:1 1 45%}
-      .sp-colw{display:block;flex-basis:100% !important}
+      .flt-dates{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+      .flt-per{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+      .sp-co{display:block}
+      .sp-filters .fin,.sp-filters select{width:100%;min-height:44px;font-size:16px}
+      .flt-per .btn,#fClearAll,#logExport,#volOpen{width:100%;min-height:44px}
+      .dfl-cols{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+      .dfl-cols .btn{min-height:44px;justify-content:space-between;text-align:left;font-size:13px;padding:4px 10px;min-width:0}
+      .dfl-cols .btn.on{border-color:var(--accent);color:var(--accent)}
+      .sp-colw{display:block}
       .sp-colw p{margin:0 0 6px;font-size:13px;color:var(--muted);line-height:1.35}
       .sp-colw .btn{width:100%;min-height:44px}
       .sp .tbl-wrap{overflow:visible}
       .sp-log{table-layout:fixed}
-      .sp-log .lng{display:none}
-      .sp-log .sht{display:inline}
-      .sp-log [data-col=photo],.sp-log [data-col=src]{display:none}
+      /* GA / BS — вкладкой; неделя, фото, источник, количество — в окне записи */
+      .sp-log [data-col=line],.sp-log [data-col=week],.sp-log [data-col=photo],.sp-log [data-col=psrc],.sp-log [data-col=qty]{display:none}
       /* сумма ширин — 100%: колонки ниже по умолчанию, человек может перетянуть */
+      .sp-log th.rn{width:5%}
       .sp-log th[data-col=when]{width:13%}
-      .sp-log th[data-col=vin]{width:15%}
+      .sp-log th[data-col=vin]{width:14%}
       .sp-log th[data-col=model]{width:8%}
-      .sp-log th[data-col=stud]{width:8%}
-      .sp-log th[data-col=station]{width:19%}
-      .sp-log th[data-col=op]{width:19%}
-      .sp-log th[data-col=cat]{width:18%}
+      .sp-log th[data-col=stud]{width:9%}
+      .sp-log th[data-col=station]{width:17%}
+      .sp-log th[data-col=op]{width:17%}
+      .sp-log th[data-col=cat]{width:17%}
       .sp-log th,.sp-log td{padding:0 3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-bottom:0}
-      .sp-log thead th{position:sticky;top:0;z-index:10;height:28px;background:var(--card);font-size:10px;letter-spacing:.02em;text-transform:none;border-bottom:1px solid var(--border)}
+      .sp-log thead th{position:sticky;top:90px;z-index:10;height:28px;background:var(--card);font-size:10px;letter-spacing:.02em;text-transform:none;border-bottom:1px solid var(--border)}
+      .sp-log thead tr:first-child th{line-height:1.15;vertical-align:middle}
       .sp-log td{height:32px;font-size:13px}
+      .sp-log td.rn{padding:0 1px;font-size:11px}
       .sp-log tbody tr:nth-child(even){background:color-mix(in srgb,var(--text) 4%,transparent)}
       .sp-log tbody tr:active,.sp-log tbody tr.board-row-active{background:color-mix(in srgb,var(--accent) 22%,transparent) !important}
       /* VIN различается концом: при нехватке места «…» — слева, видны последние знаки */
       .sp-log td[data-col=vin]{direction:rtl;text-align:left;font:12px ui-monospace,Consolas,monospace}
       .sp-log td[data-col=when]{color:var(--muted);font-size:12px}
       /* «не разобрано» — точка перед категорией: бейдж занимал полколонки */
-      .sp-log .sp-new{display:inline-block;width:7px;height:7px;margin-right:4px;border-radius:50%;background:var(--warn,#d29922);vertical-align:middle}
+      .sp-log .sp-new{margin-right:4px}
       .sp-log .empty-row td{white-space:normal;height:auto}
     }
-    /* узкий телефон: оператор и источник — в окне записи */
+    /* телефон лёжа: высоты мало — вкладки и поиск прокручиваются вместе со списком */
+    @media (max-width: 950px) and (max-height: 500px) and (pointer: coarse){
+      .dtabs,.dfm{position:static}
+      .sp-log thead th{top:0}
+    }
+    /* узкий телефон: исполнитель — в окне записи */
     @media (max-width: 640px){
       .sp-log [data-col=op]{display:none}
-      .sp-log th[data-col=when]{width:20%}
-      .sp-log th[data-col=vin]{width:15%}
-      .sp-log th[data-col=model]{width:11%}
-      .sp-log th[data-col=stud]{width:12%}
-      .sp-log th[data-col=station]{width:25%}
-      .sp-log th[data-col=cat]{width:17%}
+      .sp-log thead th{padding:0 2px;letter-spacing:0}
+      .sp-log th.rn{width:7%}
+      .sp-log th[data-col=when]{width:19%}
+      .sp-log th[data-col=vin]{width:14%}
+      .sp-log th[data-col=model]{width:12%}
+      .sp-log th[data-col=stud]{width:13%}
+      .sp-log th[data-col=station]{width:19%}
+      .sp-log th[data-col=cat]{width:16%}
     }
     @media (max-width:640px){
       .sp-tabs button{flex:1}
@@ -357,31 +421,55 @@
 
   <!-- ── Журнал (разбор ИТО/УЗК) ── -->
   <section id="tabLog" role="tabpanel" aria-labelledby="tabLogBtn" hidden>
-    <div class="card">
+    <!-- устроен как доска «Дефекты»: вкладки с числом записей, период, поиск по столбцам, ▾ в шапке таблицы;
+         столбцы — реестр цеха (Excel), в том же порядке -->
+    <div class="card" id="logCard">
+      <div class="board-header">
+        <div class="board-title">Шпильки · журнал дефектов</div>
+        <button class="btn btn-ghost btn-sm" type="button" id="logRefresh">↻ Обновить</button>
+      </div>
+      <div class="dtabs" id="logTabs">
+        <button type="button" class="dtab" data-tab="new"><i class="sp-new"></i><span class="lng">Не разобранные</span><span class="sht">Не разобр.</span> <span class="cnt">0</span></button>
+        <button type="button" class="dtab" data-tab="all">Все <span class="cnt">0</span></button>
+        <button type="button" class="dtab" data-tab="ga">GA <span class="cnt">0</span></button>
+        <button type="button" class="dtab" data-tab="bs">BS <span class="cnt">0</span></button>
+        <button type="button" class="dtab" data-tab="done"><span class="lng">✓ Разобранные</span><span class="sht">Разобр.</span> <span class="cnt">0</span></button>
+        <button type="button" class="dtab" data-tab="none" title="У оператора не задано BS / GA — ставит администратор на «Пользователях»" hidden>⚠ Без GA / BS <span class="cnt">0</span></button>
+      </div>
       <div class="sp-filters" id="logFilters">
-        <div class="fgroup fq"><label class="lbl" for="fQ">VIN или № шпильки</label><input type="search" id="fQ" placeholder="например 7086" autocomplete="off"></div>
-        <button class="btn btn-ghost sp-ftoggle" type="button" id="fToggle" aria-expanded="false" aria-controls="logFilters">Фильтры <span id="fCount"></span></button>
-        <div class="fgroup ff"><label class="lbl" for="fStatus">Показать</label>
-          <select id="fStatus"><option value="new">Не разобрано</option><option value="all">Все</option></select></div>
-        <div class="fgroup ff"><label class="lbl" for="fScheme">Модель</label><select id="fScheme"><option value="">Все модели</option></select></div>
-        <div class="fgroup ff"><label class="lbl" for="fFrom">С даты</label><input type="date" id="fFrom"></div>
-        <div class="fgroup ff"><label class="lbl" for="fTo">По дату</label><input type="date" id="fTo"></div>
-        <button class="btn btn-ghost ff" type="button" id="logExport" title="Весь журнал: реестр, недельный анализ и дашборд по TRIM и FL">Выгрузка в Excel</button>
-        <button class="btn btn-ghost ff" type="button" id="volOpen" title="Кузовов за неделю — для процента дефектности в выгрузке" hidden>Объём производства</button>
-        <button class="btn btn-ghost btn-sm ff" type="button" id="fColClear" hidden>✕ Сбросить фильтры таблицы</button>
+        <div class="flt-dates ff">
+          <div><label class="flbl" for="fFrom">С даты</label><input type="date" id="fFrom" class="fin"></div>
+          <div><label class="flbl" for="fTo">По дату</label><input type="date" id="fTo" class="fin"></div>
+        </div>
+        <div class="flt-per ff">
+          <button type="button" class="btn btn-ghost btn-sm fper" data-p="today">Сегодня</button>
+          <button type="button" class="btn btn-ghost btn-sm fper" data-p="week">Неделя</button>
+          <button type="button" class="btn btn-ghost btn-sm fper" data-p="month">Месяц</button>
+        </div>
+        <div class="ff sp-co"><label class="flbl" for="fSort">Сортировка</label><select id="fSort"></select></div>
+        <div class="ff sp-co"><div class="flbl">Фильтр по столбцу</div><div class="dfl-cols" id="fColBtns"></div></div>
+        <button class="btn btn-ghost btn-sm ff" type="button" id="fClearAll" disabled>✕ Сбросить все фильтры</button>
+        <button class="btn btn-ghost btn-sm ff" type="button" id="volOpen" title="Кузовов за неделю — для процента дефектности в «Аналитике» и в выгрузке" hidden>Объём производства</button>
+        <button class="btn btn-ghost btn-sm ff" type="button" id="logExport" title="Весь журнал: реестр, недельный анализ и дашборд по GA и BS">Выгрузка в Excel</button>
         <span class="sp-fhint">↕ клик по заголовку — сортировка (▲ / ▼ / сброс) · ▾ — фильтр: поиск + галочки</span>
         <div class="sp-colw ff">
-          <p>Ширина колонок: потяните пальцем границу между заголовками — например, чтобы станция была видна целиком. Запоминается на этом телефоне.</p>
+          <p>Ширина колонок: потяните пальцем границу между заголовками — например, чтобы расположение было видно целиком. Запоминается на этом телефоне.</p>
           <button class="btn btn-ghost btn-sm" type="button" id="colReset">↔ Ширина по умолчанию</button>
         </div>
       </div>
+      <div class="zone-note" id="logSum" aria-live="polite" hidden></div>
+      <div class="dfm">
+        <input type="search" id="fQ" placeholder="🔎 поиск по столбцам" aria-label="Поиск по столбцам" autocomplete="off">
+        <button class="btn btn-ghost sp-ftoggle" type="button" id="fToggle" aria-expanded="false" aria-controls="logFilters">Фильтры <span id="fCount"></span></button>
+        <button class="btn btn-ghost sp-ftoggle" type="button" id="logRefresh2" aria-label="Обновить список" title="Обновить список">↻</button>
+      </div>
       <div class="tbl-wrap">
         <table class="tbl sp-log">
-          <thead><tr><th data-col="when">Когда</th><th data-col="vin">VIN</th><th data-col="model">Модель</th><th data-col="stud">Шпилька</th><th data-col="station">Станция</th><th data-col="op">Оператор</th><th data-col="photo">Фото</th><th data-col="cat">Категория</th><th data-col="src">Источник</th></tr></thead>
-          <tbody id="logBody"><tr class="empty-row"><td colspan="9">Загрузка…</td></tr></tbody>
+          <thead><tr><th class="rn" title="Номер строки в текущем списке">№</th><th data-col="line">GA / BS</th><th data-col="vin">VIN код</th><th data-col="model">Модель</th><th data-col="when">Дата выявления</th><th data-col="week">Неделя</th><th data-col="cat">Категория дефекта</th><th data-col="photo">Изоб&shy;раже&shy;ние</th><th data-col="psrc">Предполагаемый источник</th><th data-col="station">Располо&shy;жение</th><th data-col="qty">Кол-во</th><th data-col="op">Исполнитель</th><th data-col="stud">№ шпильки</th></tr></thead>
+          <tbody id="logBody"><tr class="empty-row"><td colspan="13">Загрузка…</td></tr></tbody>
         </table>
       </div>
-      <p class="note sp-more" id="logMore" hidden></p>
+      <div class="note sp-more" id="logMore" hidden></div>
     </div>
 
     <div class="card" id="imgCard" hidden>
@@ -411,7 +499,8 @@
     <dl id="revInfo"></dl>
     <div id="revForm">
       <div class="g2">
-        <div class="fgroup"><label class="lbl" for="revCat">Категория</label><select id="revCat"></select></div>
+        <div class="fgroup"><label class="lbl" for="revCat">Категория дефекта</label><select id="revCat"></select></div>
+        <div class="fgroup"><label class="lbl" for="revPsrc">Предполагаемый источник</label><select id="revPsrc"></select></div>
       </div>
       <div class="fgroup"><label class="lbl" for="revComment">Комментарий</label><textarea id="revComment" maxlength="500"></textarea></div>
     </div>
@@ -427,8 +516,8 @@
   <form method="dialog" id="volForm" novalidate>
     <div class="dh"><b id="volTitle">Объём производства</b><button class="btn btn-ghost btn-sm" type="button" id="volClose" aria-label="Закрыть">✕</button></div>
     <div class="db">
-      <p class="note">Сколько кузовов сделали за неделю. По этим числам выгрузка в Excel считает процент дефектности.</p>
-      <div class="sp-vollist"><table class="tbl"><thead><tr><th>Неделя</th><th>TRIM</th><th>FL</th></tr></thead><tbody id="volBody"></tbody></table></div>
+      <p class="note">Сколько кузовов сделали за неделю. По этим числам считается процент дефектности — в «Аналитике» и в выгрузке в Excel.</p>
+      <div class="sp-vollist"><table class="tbl"><thead><tr><th>Неделя</th><th>GA</th><th>BS</th></tr></thead><tbody id="volBody"></tbody></table></div>
       <div class="sp-status" id="volStatus" role="status" aria-live="polite"></div>
       <button class="btn btn-primary btn-full" type="submit" id="volSave">Сохранить</button>
     </div>
@@ -441,6 +530,6 @@
 <script src="/static/page-state.js?v=1"></script>
 <script src="/static/col-resize.js?v=1"></script>
 <script src="/static/col-filter.js?v=1"></script>
-<script src="/static/studs.js?v=35"></script>
+<script src="/static/studs.js?v=38"></script>
 </body>
 </html>

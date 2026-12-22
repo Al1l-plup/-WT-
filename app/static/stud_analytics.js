@@ -3,10 +3,12 @@
  * Сверху — как у прежней карты (перенос её кода из app/static/stud-map/app.*.js, коммит b86fb92): «Карта
  * дефектов шпилек», «Неделя», «Категория дефекта», итоги модели с «Ещё 2». Внизу — тоже как было:
  * «Дефектные шпильки на кузове» и карточка «Шпилька». Между ними — новая аналитика:
- *   • «По неделям» — все бренды, 5 недель столбиками, % — изменение числа шпилек к прошлой неделе;
- *   • «Бренды и станции» — 3 недели в ячейках-«тепловой карте», куда идёт и главный вид дефекта;
- *   • «Виды дефектов по неделям» — линии по видам за 5 недель; «Виды дефектов и откуда» — 3 недели по видам
- *     и по источнику (участок оператора FL / TRIM), «Всего» с % к прошлой неделе;
+ * как в еженедельной презентации «Дефекты приварных шпилек» (слайды 2–5), GA и BS отдельно:
+ *   • GA (код TRIM): тренд 9 недель столбиками по брендам, под столбиком — прирост шпилек к объёму прошлой недели
+ *     (формула Excel), и станции Парето за 3 недели с двумя частыми видами; виды дефектов — линии и таблица;
+ *   • BS (код FL): 3 недели столбиками с датами и объёмом, модель · станция по дням двух недель; виды дефектов
+ *     по дням — линии и таблица «виды, бренды, всего»;
+ *   • записи без участка — отдельной строкой, сколько их. Объём производства — из окна «Объём производства»;
  *   • «Дополнительно» (свёрнуто по умолчанию): «Повторы по точкам» — шпильки (номера), попавшие в журнал
  *     дважды и больше за 2 недели, и «<бренд> · по станциям и точкам» — то же для модели на 3D.
  * Окна недель кончаются выбранной неделей (или текущей, «*» — неделя ещё идёт); категории фильтруют всё.
@@ -193,105 +195,153 @@
     se('kMapLbl').textContent = 'с № шпильки — точкой на схеме' + (S ? ' · из ' + bt(S) : '');
   }
 
-  // ── общее для новых блоков ──
-  // тенденция «прошлая → эта неделя»: на уровне — разница не больше 1 шпильки или 15 %
+  // ── общее для блоков «GA» и «BS» ──
+  // куда идёт число: before — позапрошлая неделя (undefined — её в таблице нет)
   function trend(prev, cur, curW, before) {
-    if (!cur && !prev) return before ? ['0 две недели', 'tz'] : ['—', 'tz'];
-    if (!cur) return ['0 в ' + wf(curW), 'tz'];
-    if (!prev) return ['↑ растёт', 'tu'];
-    const d = cur - prev;
-    if (Math.abs(d) <= Math.max(1, 0.15 * prev)) return ['→ на уровне', 'tl'];
-    return d > 0 ? ['↑ растёт', 'tu'] : ['↓ снижается', 'td'];
+    if (!cur) return [prev ? '0 в ' + wf(curW) : before === 0 ? '0 три недели' : '0 две недели', 'td'];
+    if (!prev) return ['↑\u00a0появились', 'tn'];
+    return cur > prev ? ['↑\u00a0растёт', 'tu'] : cur < prev ? ['↓\u00a0снижается', 'td'] : ['→\u00a0на уровне', 'tl'];
   }
-  // ячейка «тепловой карты»: чем больше от самого большого числа в таблице, тем краснее
-  function heat(v, max) {
-    const td = de('td', 'hv');
+  const trendAt = (v, w) => { const L = v.length; return L > 1 ? trend(v[L - 2], v[L - 1], w, v[L - 3]) : ['', 'tl']; };
+  const delta = (prev, cur) => { const d = 100 * (cur - prev) / prev; return [(d > 0 ? '↑ ' : d < 0 ? '↓ ' : '→ ') + pct(d, 0), d > 0 ? 'tu' : d < 0 ? 'td' : 'tl']; };
+  // ячейка «тепловой карты»: чем больше от самого большого числа в таблице, тем краснее; null — день ещё не наступил
+  function heat(v, max, cls) {
+    const td = de('td', 'hv' + (cls ? ' ' + cls : ''));
+    if (v === null) return td;
     if (!v) { td.appendChild(de('span', 'hz', '—')); return td; }
     const r = v / Math.max(1, max);
     td.appendChild(de('span', 'hb h' + (r >= 0.75 ? 4 : r >= 0.35 ? 3 : r >= 0.15 ? 2 : 1), bt(v)));
     return td;
   }
-  const mainCat = rows => {
-    const c = {};
-    rows.forEach(r => { c[r.category] = (c[r.category] || 0) + r.studs; });
-    const k = Object.keys(c).sort((a, b) => c[b] - c[a] || Ui.indexOf(oc(a)) - Ui.indexOf(oc(b)))[0];
-    return k ? oc(k).short : '—';
-  };
   const swatch = (color, cls) => { const i = de('i', 'sw' + (cls ? ' ' + cls : '')); if (color) i.style.background = color; return i; };
+  // «Частые виды»: два самых частых вида дефекта с числом
+  const topCats = rows => Ui.map(K => [K.short, sum(rows.filter(r => r.category === K.key))]).filter(x => x[1]).sort((a, b) => b[1] - a[1]).slice(0, 2);
+  function catsInto(el, rows) {
+    const top = topCats(rows);
+    if (!top.length) el.textContent = '—';
+    top.forEach(([t, v], i) => { if (i) el.append(' '); const s1 = de('span', 'fc', t + ' '); s1.appendChild(de('b', '', bt(v))); el.appendChild(s1); });
+    return el;
+  }
+  // подсказка над столбиком или неделей графика: мышью — при наведении, на телефоне — нажатием
+  function tipOn(box, el, title, items) {
+    const hide = () => { const t = box.querySelector('.tip'); if (t) t.remove(); };
+    const show = () => {
+      hide();
+      const t = de('div', 'tip');
+      t.appendChild(de('b', 'tth', title));
+      items.filter(x => x[2]).forEach(([color, text, v]) => { const p = de('span', 'tir'); if (color) p.appendChild(swatch(color[0] === '#' ? color : '', color[0] === '#' ? '' : color)); p.append(de('span', '', text), de('b', '', String(v))); t.appendChild(p); });
+      box.appendChild(t);
+      const b = box.getBoundingClientRect(), r = el.getBoundingClientRect();
+      t.style.left = Math.max(0, Math.min(b.width - t.offsetWidth, r.left - b.left + r.width / 2 - t.offsetWidth / 2)) + 'px';
+      t._for = el;
+    };
+    el.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') show(); });
+    el.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') hide(); });
+    el.addEventListener('pointerup', e => { if (e.pointerType === 'mouse') return; const t = box.querySelector('.tip'); if (t && t._for === el) hide(); else show(); });
+  }
 
-  // ── «По неделям»: все бренды, 5 недель ──
-  function brandWeeks() {
-    const W = weeksBack(5), rows = F();
-    const leg = se('wkLegend');
-    leg.replaceChildren(...BRANDS.map((b, i) => { const s1 = de('span', 'lg'); s1.append(swatch('', 'b' + i), document.createTextNode(b.label)); return s1; }));
+  // ── участки: GA (код TRIM) — по неделям, BS (код FL) — по неделям и дням; как слайды презентации ──
+  const GA = 'TRIM', BS = 'FL', SRC = D.sources || {}, VOL = D.volumes || {}, TODAY = D.today || '9999';
+  const lname = k => SRC[k] || k;
+  const lineRows = k => F().filter(r => r.source === k);
+  const bodiesOf = (k, w) => (VOL[k] || {})[w] || 0;                 // объём производства, 0 — не введён
+  const VOL_WHERE = '«Шпильки» → «Журнал» → «Объём производства»';
+  const span = W => wf(W[0]) + (W.length > 1 ? '–' + wl(W[W.length - 1]) : '');
+  const DAYMS = 864e5;
+  const mondayOf = k => { const [y, w] = k.split('-W').map(Number), j4 = Date.UTC(y, 0, 4); return j4 + ((w - 1) * 7 - (new Date(j4).getUTCDay() + 6) % 7) * DAYMS; };
+  // дни недели: Пн–Пт; суббота и воскресенье — только если в этот день на участке есть записи
+  const daysOf = (line, k) => [0, 1, 2, 3, 4, 5, 6].map(i => new Date(mondayOf(k) + i * DAYMS).toISOString().slice(0, 10))
+    .filter((d, i) => i < 5 || n.rows.some(r => r.source === line && r.date === d));
+  const rangeOf = ds => { const a = ds[0], z = ds[ds.length - 1]; return (a.slice(5, 7) === z.slice(5, 7) ? a.slice(8, 10) : Ro(a)) + '–' + Ro(z); };
+  // «Модель · станция»: по одной строке на пару; больше LIST строк — хвост в «Остальные»
+  const LIST = 10;
+  function stationList(rows, order) {
+    const map = new Map();
+    rows.forEach(r => { const k = r.model + '|' + r.location; if (!map.has(k)) map.set(k, { label: LBL(r.model) + ' · ' + stn(r.location), rows: [] }); map.get(k).rows.push(r); });
+    const all = [...map.values()].map(c => ({ ...c, key: order(c.rows) }))
+      .sort((a, b) => { for (let i = 0; i < a.key.length; i++) if (a.key[i] !== b.key[i]) return b.key[i] - a.key[i]; return a.label.localeCompare(b.label, 'ru'); });
+    if (all.length <= LIST) return all;
+    const rest = all.slice(LIST - 1);
+    return all.slice(0, LIST - 1).concat({ label: 'Остальные · ' + rest.length, rows: rest.flatMap(c => c.rows), rest: true });
+  }
+  const setEmpty = (id, text) => { se(id).hidden = !text; se(id).textContent = text || ''; };
+  const noneText = W => 'За ' + span(W) + ' в выбранном фильтре дефектов нет.';
+
+  // столбики по неделям, по брендам; foot — подписи под столбиком
+  function weekBars(pre, line, W, foot) {
+    const rows = lineRows(line), at = w => sum(rows.filter(r => r.week === w));
+    se(pre + 'WkLegend').replaceChildren(...BRANDS.map((b, i) => { const s1 = de('span', 'lg'); s1.append(swatch('', 'b' + i), document.createTextNode(b.label)); return s1; }));
     const data = W.map(w => {
-      const r = rows.filter(x => x.week === w);
-      const per = BRANDS.map(b => sum(r.filter(x => b.models.includes(x.model))));
-      return { w, per, tot: per.reduce((a, v) => a + v, 0) };
+      const r = rows.filter(x => x.week === w), prevW = ALLW[ALLW.indexOf(w) - 1];
+      return { w, tot: sum(r), per: BRANDS.map(b => sum(r.filter(x => b.models.includes(x.model)))), prevW, prev: prevW ? at(prevW) : null };
     });
-    const max = Math.max(1, ...data.map(d => d.tot));
-    const box = se('wkChart');
+    const max = Math.max(1, ...data.map(d => d.tot)), box = se(pre + 'WkChart');
     box.replaceChildren();
     box.style.setProperty('--cols', W.length);
     data.forEach((d, i) => {
-      const col = de('div', 'wcol'), bar = de('div', 'wbar');
-      bar.appendChild(de('b', 'wtot' + (d.w === NOW ? ' now' : ''), bt(d.tot)));
-      const st = de('div', 'wst');
+      const last = i === data.length - 1, col = de('div', 'wcol'), bar = de('div', 'wbar'), st = de('div', 'wst');
+      bar.appendChild(de('b', 'wtot' + (last ? ' now' : ''), bt(d.tot)));
       st.style.height = (100 * d.tot / max) * 0.82 + '%';
-      d.per.forEach((v, bi) => { if (!v) return; const seg = de('i', 'ws b' + bi); seg.style.flexGrow = v; seg.title = BRANDS[bi].label + ': ' + v; st.appendChild(seg); });
+      d.per.forEach((v, bi) => { if (!v) return; const seg = de('i', 'ws b' + bi); seg.style.flexGrow = v; st.appendChild(seg); });
       bar.appendChild(st);
-      const prev = i ? data[i - 1].tot : null;
-      const p = de('span', 'wpct', '—');
-      if (prev) { const v = 100 * (d.tot - prev) / prev; p.textContent = pct(v, 2); p.classList.add(v > 0 ? 'up' : v < 0 ? 'dn' : 'eq'); }
-      col.append(bar, de('span', 'wlab' + (i >= W.length - 2 ? ' on' : ''), wl(d.w)), p);
-      col.title = wl(d.w) + ' · всего ' + d.tot + (d.per.some(Boolean) ? ': ' + BRANDS.map((b, bi) => b.label + ' ' + d.per[bi]).join(', ') : '');
+      const bodies = bodiesOf(line, d.w), rate = bodies ? pct(100 * d.tot / bodies, 1).replace('+', '').replace(' ', '\u00a0') : '';
+      col.append(bar, de('span', 'wlab' + (i >= data.length - 2 ? ' on' : ''), wl(d.w)), ...foot(d, bodies, rate));
+      tipOn(box, col, wl(d.w) + ' · шпилек: ' + d.tot, BRANDS.map((b, bi) => ['b' + bi, b.label, d.per[bi]])
+        .concat([['', 'объём, кузовов', bodies && bt(bodies)], ['', 'дефектность', rate]]));
       box.appendChild(col);
     });
-    se('wkNote').textContent = '% — изменение числа шпилек к прошлой неделе' + (W.includes(NOW) ? ' · * — неделя ещё идёт' : '');
+    return data;
   }
 
-  // ── «Бренды и станции»: 3 недели ──
-  function brandStations() {
-    const W = weeksBack(3), rows = F().filter(r => W.includes(r.week));
-    const map = new Map();
-    rows.forEach(r => {
-      const k = r.model + '|' + r.location;
-      if (!map.has(k)) map.set(k, { model: r.model, loc: r.location, rows: [] });
-      map.get(k).rows.push(r);
+  // ── GA, слайд «Тренд и станции Парето»: 9 недель столбиками, 3 недели по станциям ──
+  function gaTrend() {
+    const W = weeksBack(9), T = weeksBack(3), name = lname(GA), noVol = [];
+    se('gaTitle1').textContent = name + ': тренд ' + span(W) + ' и станции Парето';
+    // % — как в Excel и презентации: прирост шпилек к объёму прошлой недели
+    weekBars('ga', GA, W, d => {
+      const p = de('span', 'wpct', '—'), v = d.prevW ? bodiesOf(GA, d.prevW) : 0;
+      if (d.prevW && !v) noVol.push(d.prevW);
+      if (v) {
+        const x = 100 * (d.tot - d.prev) / v;
+        p.textContent = pct(x, 2).replace(' %', '');
+        p.appendChild(de('i', 'pu', ' %'));
+        p.classList.add(x > 0 ? 'up' : x < 0 ? 'dn' : 'eq');
+      }
+      return [p];
     });
-    const bi = m => { const i = BRANDS.findIndex(b => b.models.includes(m)); return i < 0 ? 99 : i; };
-    const list = [...map.values()].map(c => ({ ...c, v: W.map(w => sum(c.rows.filter(r => r.week === w))), tot: sum(c.rows) }))
-      .sort((a, b) => bi(a.model) - bi(b.model) || b.tot - a.tot);
-    const max = Math.max(1, ...list.flatMap(c => c.v));
-    const t = se('bstTable');
+    const part = noVol.length < W.length - (ALLW.indexOf(W[0]) > 0 ? 0 : 1);     // хотя бы один процент посчитан
+    se('gaWkNote').textContent = (part ? '% — изменение к прошлой неделе: прирост шпилек к её объёму, как в Excel' : 'Процентов пока нет') +
+      (noVol.length ? ' · не введён объём ' + name + ' за ' + (noVol.length > 3 ? span([noVol[0], noVol[noVol.length - 1]]) : noVol.map(wf).join(', ')) + ': ' + VOL_WHERE : '') +
+      (W.includes(NOW) ? ' · * — неделя ещё идёт' : '');
+
+    const wc = T[T.length - 1], rows = lineRows(GA).filter(r => W.includes(r.week)), at = (rs, w) => sum(rs.filter(r => r.week === w));
+    const t = se('gaBstTable');
     t.replaceChildren();
-    se('bstUnit').textContent = '· ' + wf(W[0]) + (W.length > 1 ? '–' + wl(W[W.length - 1]) : '') + ' · шпилек';
-    if (!list.length) { se('bstEmpty').hidden = false; se('bstEmpty').textContent = 'За ' + W.map(wl).join(', ') + ' в выбранном фильтре дефектов нет.'; return; }
-    se('bstEmpty').hidden = true;
+    setEmpty('gaBstEmpty', rows.length ? '' : noneText(W));
+    if (!rows.length) return;
+    const list = stationList(rows, rs => T.slice().reverse().map(w => at(rs, w)).concat(sum(rs))).map(c => ({ ...c, v: T.map(w => at(c.rows, w)) }));
+    const max = Math.max(1, ...list.flatMap(c => c.v));
     const hr = de('tr');
     hr.appendChild(de('th', 'tl0', 'Бренд · станция'));
-    W.forEach(w => hr.appendChild(de('th', 'tw', wl(w))));
-    hr.appendChild(de('th', 'tt', W.length > 1 ? wf(W[W.length - 2]) + ' → ' + wf(W[W.length - 1]) : ''));
-    hr.appendChild(de('th', 'tm', 'Главный вид'));
-    const th = de('thead'); th.appendChild(hr);
-    const tb = de('tbody');
+    T.forEach(w => hr.appendChild(de('th', 'tw', wl(w))));
+    hr.append(de('th', 'tt', T.length > 1 ? wf(T[T.length - 2]) + ' → ' + wf(wc) : ''), de('th', 'tm', 'Частые виды, шт. · ' + wf(wc)));
+    const th = de('thead'), tb = de('tbody');
+    th.appendChild(hr);
     list.forEach(c => {
-      const tr = de('tr'), lab = de('td', 'tl0', LBL(c.model) + ' · ' + stn(c.loc)), mc = mainCat(c.rows);
-      lab.appendChild(de('small', 'tm2', mc));               // на телефоне главный вид — под подписью
+      const tr = de('tr'), lab = de('td', 'tl0', c.label), cur = c.rows.filter(r => r.week === wc), [tx, cls] = trendAt(c.v, wc);
+      if (cur.length) lab.appendChild(catsInto(de('small', 'tm2'), cur));        // на телефоне частые виды — под подписью
       tr.appendChild(lab);
       c.v.forEach(v => tr.appendChild(heat(v, max)));
-      const L = c.v.length, [tx, cls] = trend(L > 1 ? c.v[L - 2] : 0, c.v[L - 1], W[L - 1], L > 2 ? c.v[L - 3] : 0);
-      tr.appendChild(de('td', 'tt ' + cls, tx));
-      tr.appendChild(de('td', 'tm', mc));
+      tr.append(de('td', 'tt ' + cls, tx), catsInto(de('td', 'tm'), cur));
       tb.appendChild(tr);
     });
     t.append(th, tb);
   }
 
-  // ── «Виды дефектов по неделям»: линии по видам, 5 недель ──
+  // ── линии по видам дефекта (по неделям и по дням) ──
   const SVGNS = 'http://www.w3.org/2000/svg';
   const sv = (tag, attrs, parent) => { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; };
-  const niceStep = max => { const raw = max / 5, p = 10 ** Math.floor(Math.log10(raw || 1)); for (const k of [1, 2, 2.5, 5, 10]) if (k * p >= raw) return Math.max(1, k * p); return 10 * p; };
+  const niceStep = max => { const raw = max / 5, p = 10 ** Math.floor(Math.log10(raw || 1)); for (const k of [1, 2, 2.5, 5, 10]) if (k * p >= raw && Number.isInteger(k * p)) return k * p; return Math.max(1, 10 * p); };
   // плавная кривая через точки, не уходит ниже нуля и не «перелетает» значения (монотонная, как у прежней карты)
   const smooth = pts => {
     const N = pts.length, f = v => v.toFixed(1);
@@ -319,89 +369,154 @@
     sv('circle', { cx: 13, cy: 6, r: 4, fill: color }, s1);
     return s1;
   };
-  function typeWeeks() {
-    const W = weeksBack(5), rows = F().filter(r => W.includes(r.week));
-    const box = se('typChart'), leg = se('typLegend');
+  // X — подписи точек (короткая — для узкого экрана), band — [с какой точки, подпись] выделенной недели;
+  // v: null — день ещё не наступил, линия до него не идёт
+  function lineChart(pre, X, series, band, none, what) {
+    const box = se(pre + 'TypChart'), leg = se(pre + 'TypLegend');
     box.replaceChildren(); leg.replaceChildren();
-    const series = Ui.filter(K => rows.some(r => r.category === K.key))
-      .map(K => ({ K, v: W.map(w => sum(rows.filter(r => r.week === w && r.category === K.key))) }));
-    if (!series.length) { box.appendChild(de('p', 'empty', 'За ' + W.map(wl).join(', ') + ' в выбранном фильтре дефектов нет.')); return; }
-    const Wd = Math.max(280, Math.round(box.clientWidth || 520)), H = 300, L = 40, R = 14, T = 16, B = 34;
+    if (!series.length) { box.appendChild(de('p', 'empty', none)); return; }
+    const Wd = Math.max(280, Math.round(box.clientWidth || 520)), H = 300, L = 40, R = 14, T = 16, B = 34, N = X.length;
     const iw = Wd - L - R, ih = H - T - B;
     const max = Math.max(4, ...series.flatMap(s => s.v)), step = niceStep(max), top = Math.ceil(max / step) * step;
-    const gap = W.length > 1 ? (iw - 40) / (W.length - 1) : iw;
-    const x = i => W.length > 1 ? L + 20 + gap * i : L + iw / 2;
+    const gap = N > 1 ? (iw - 40) / (N - 1) : iw, small = gap < 46;
+    const x = i => N > 1 ? L + 20 + gap * i : L + iw / 2;
     const y = v => T + ih - ih * v / top;
-    const svg = sv('svg', { viewBox: `0 0 ${Wd} ${H}`, width: Wd, height: H, role: 'img',
-      'aria-label': 'Виды дефектов по неделям: ' + series.map(s => s.K.short + ' ' + s.v.join(', ')).join('; ') });
-    const ci = W.indexOf(NOW);
-    if (ci >= 0) sv('rect', { x: x(ci) - Math.min(gap, 120) / 2, y: T - 10, width: Math.min(gap, 120), height: ih + 10, class: 'band' }, svg);
+    const svg = sv('svg', { viewBox: `0 0 ${Wd} ${H}`, width: Wd, height: H, role: 'img', class: small ? 'sm' : '',
+      'aria-label': what + ': ' + series.map(s => s.K.short + ' ' + s.v.filter(v => v !== null).join(', ')).join('; ') });
+    const bx = Math.max(L, x(band[0]) - Math.min(gap, 120) / 2), bw = L + iw - bx;
+    sv('rect', { x: bx, y: T - 10, width: bw, height: ih + 10, class: 'band' }, svg);
+    if (band[1]) sv('text', { x: bx + bw / 2, y: T + 15, class: 'wk', 'text-anchor': 'middle' }, svg).textContent = band[1];
     for (let v = 0; v <= top + 1e-9; v += step) {
       sv('line', { x1: L, x2: L + iw, y1: y(v), y2: y(v), class: v ? 'grid' : 'base' }, svg);
       sv('text', { x: L - 8, y: y(v) + 4, class: 'tick', 'text-anchor': 'end' }, svg).textContent = bt(Math.round(v * 100) / 100);
     }
-    W.forEach((w, i) => { sv('text', { x: x(i), y: H - 8, class: 'wk', 'text-anchor': 'middle' }, svg).textContent = wl(w); });
+    X.forEach((p, i) => { sv('text', { x: x(i), y: H - 8, class: 'wk' + (i >= band[0] ? '' : ' old'), 'text-anchor': 'middle' }, svg).textContent = small ? p.short : p.text; });
     series.forEach(s => {
-      const dash = s.K.key === 'Не указано';
-      const path = sv('path', { d: smooth(s.v.map((v, i) => [x(i), y(v)])), fill: 'none', stroke: s.K.color, class: 'ln' }, svg);
+      const dash = s.K.key === 'Не указано', P = s.v.map((v, i) => [x(i), v === null ? null : y(v)]).filter(p => p[1] !== null);
+      const path = sv('path', { d: smooth(P), fill: 'none', stroke: s.K.color, class: 'ln' }, svg);
       if (dash) path.setAttribute('stroke-dasharray', '7 6');
-      s.v.forEach((v, i) => { const c = sv('circle', { cx: x(i), cy: y(v), r: 5.5, fill: s.K.color, class: 'pt' }, svg); sv('title', {}, c).textContent = s.K.short + ' · ' + wl(W[i]) + ': ' + v; });
+      P.forEach(p => sv('circle', { cx: p[0], cy: p[1], r: small ? 4 : 5.5, fill: s.K.color, class: 'pt' }, svg));
       const li = de('span', 'lg');
       li.append(lineSwatch(s.K.color, dash), document.createTextNode(s.K.short));
       leg.appendChild(li);
     });
     box.appendChild(svg);
+    X.forEach((p, i) => {
+      if (series[0].v[i] === null) return;
+      const hit = sv('rect', { x: x(i) - gap / 2, y: T - 10, width: gap, height: ih + 10 + B, class: 'hit' }, svg);
+      tipOn(box, hit, p.title + ' · шпилек: ' + sum(series.map(s => ({ studs: s.v[i] }))), series.map(s => [s.K.color, s.K.short, s.v[i]]));
+    });
   }
-  let typW = 0;
-  new ResizeObserver(() => { const w = Math.round(se('typChart').clientWidth); if (w && Math.abs(w - typW) > 8) { typW = w; typeWeeks(); } }).observe(se('typChart'));
+  const kindsOf = rows => Ui.filter(K => rows.some(r => r.category === K.key));
+  const kindLabel = (text, color) => { const td = de('td', 'tl0'); if (color) { const mk = de('i', 'mk'); mk.style.background = color; td.appendChild(mk); } td.appendChild(document.createTextNode(text)); return td; };
 
-  // ── «Виды дефектов и откуда»: 3 недели, виды и источник (участок оператора FL / TRIM) ──
-  function typeSources() {
-    const W = weeksBack(3), rows = F().filter(r => W.includes(r.week));
-    const t = se('ttabTable');
+  // ── GA, слайд «Виды дефектов»: линии за 9 недель, таблица за 3 ──
+  function gaTypes() {
+    const W = weeksBack(9), T = weeksBack(3), rows = lineRows(GA).filter(r => W.includes(r.week));
+    const val = (rs, WW) => WW.map(w => sum(rs.filter(r => r.week === w)));
+    se('gaTitle2').textContent = lname(GA) + ': виды дефектов ' + span(W);
+    const kinds = kindsOf(rows).map(K => ({ K, rows: rows.filter(r => r.category === K.key) }));
+    lineChart('ga', W.map(w => ({ text: wl(w), short: wl(w), title: wl(w) })), kinds.map(k => ({ K: k.K, v: val(k.rows, W) })),
+      [W.length - 1, ''], noneText(W), 'Виды дефектов по неделям');
+    const t = se('gaTypTable');
     t.replaceChildren();
-    se('ttabUnit').textContent = '· шпилек за неделю';
-    if (!rows.length) { se('ttabEmpty').hidden = false; se('ttabEmpty').textContent = 'За ' + W.map(wl).join(', ') + ' в выбранном фильтре дефектов нет.'; return; }
-    se('ttabEmpty').hidden = true;
-    const val = rs => W.map(w => sum(rs.filter(r => r.week === w)));
-    const SRC = D.sources || {};
-    const cats = Ui.filter(K => rows.some(r => r.category === K.key)).map(K => ({ label: K.short, color: K.color, v: val(rows.filter(r => r.category === K.key)) }));
-    const srcs = Object.keys(SRC).map(k => ({ label: SRC[k], v: val(rows.filter(r => r.source === k)) })).filter(x => x.v.some(Boolean));
-    const none = rows.filter(r => !SRC[r.source]);
-    if (none.length) srcs.push({ label: 'Не указано', v: val(none) });
-    const tot = val(rows), L = W.length;
-    const hr = de('tr');
+    setEmpty('gaTypEmpty', rows.length ? '' : noneText(W));
+    if (!rows.length) return;
+    const L = T.length, wc = T[L - 1], hr = de('tr'), th = de('thead'), tb = de('tbody');
     hr.appendChild(de('th', 'tl0', 'Вид дефекта'));
-    W.forEach(w => hr.appendChild(de('th', 'tw', wl(w))));
-    hr.appendChild(de('th', 'tt', L > 1 ? wf(W[L - 2]) + ' → ' + wf(W[L - 1]) : ''));
-    const th = de('thead'); th.appendChild(hr);
-    const tb = de('tbody');
-    const row = (x, max, cls) => {
-      const tr = de('tr', cls || '');
-      const td = de('td', 'tl0');
-      if (x.color) { const mk = de('i', 'mk'); mk.style.background = x.color; td.appendChild(mk); }
-      td.appendChild(document.createTextNode(x.label));
-      tr.appendChild(td);
-      x.v.forEach(v => tr.appendChild(heat(v, max)));
-      if (cls === 'tot' && L > 1 && x.v[L - 2]) {
-        const d = 100 * (x.v[L - 1] - x.v[L - 2]) / x.v[L - 2];
-        tr.appendChild(de('td', 'tt ' + (d > 0 ? 'tu' : d < 0 ? 'td' : 'tl'), (d > 0 ? '↑ ' : d < 0 ? '↓ ' : '→ ') + pct(d, 0)));
-      } else {
-        const [tx, c] = trend(L > 1 ? x.v[L - 2] : 0, x.v[L - 1], W[L - 1], L > 2 ? x.v[L - 3] : 0);
-        tr.appendChild(de('td', 'tt ' + c, L > 1 ? tx : ''));
-      }
+    T.forEach(w => hr.appendChild(de('th', 'tw', wl(w))));
+    hr.appendChild(de('th', 'tt', L > 1 ? wf(T[L - 2]) + ' → ' + wf(wc) : ''));
+    th.appendChild(hr);
+    const list = kinds.map(k => ({ ...k, v: val(k.rows, T) })), max = Math.max(1, ...list.flatMap(k => k.v)), tot = val(rows, T);
+    const row = (label, color, v, m, cls) => {
+      const tr = de('tr', cls), [tx, c] = cls && L > 1 && v[L - 2] && v[L - 1] ? delta(v[L - 2], v[L - 1]) : trendAt(v, wc);
+      tr.append(kindLabel(label, color), ...v.map(x => heat(x, m)), de('td', 'tt ' + c, tx));
       tb.appendChild(tr);
     };
-    const mc = Math.max(1, ...cats.flatMap(c => c.v));
-    cats.forEach(c => row(c, mc));
-    const sec = de('tr', 'sec'), sh = de('th', '', 'Откуда дефект');
-    sh.colSpan = L + 2;
-    sec.appendChild(sh); tb.appendChild(sec);
-    const ms = Math.max(1, ...srcs.flatMap(c => c.v));
-    srcs.forEach(c => row(c, ms));
-    row({ label: 'Всего', v: tot }, Math.max(1, ...tot), 'tot');
+    list.forEach(k => row(k.K.short, k.K.color, k.v, max, ''));
+    row('Всего', '', tot, Math.max(...tot), 'tot');
     t.append(th, tb);
   }
+
+  // ── BS, слайд «W51 — 68 шпилек»: 3 недели столбиками, 2 недели по станциям и дням ──
+  // шапка таблицы по дням: «W50 | W51» над датами; sums — ещё и столбцы «за неделю» перед днями
+  function dayHead(first, G, sums, last) {
+    const th = de('thead'), a = de('tr', 'grp'), b = de('tr');
+    a.appendChild(de('th', 'tl0')); b.appendChild(de('th', 'tl0', first));
+    if (sums) { const x = de('th'); x.colSpan = G.length; a.appendChild(x); G.forEach(g1 => b.appendChild(de('th', 'tw', wl(g1.w)))); }
+    G.forEach(g1 => { const x = de('th', 'gw'); x.colSpan = g1.days.length; x.appendChild(de('span', '', wl(g1.w))); a.appendChild(x); g1.days.forEach((d, i) => { const c = de('th', 'dd' + (i ? '' : ' d0'), d.slice(8, 10)); c.title = Ro(d); b.appendChild(c); }); });
+    if (last) { a.appendChild(de('th', 'tm')); b.appendChild(de('th', 'tm', last)); }
+    th.append(a, b);
+    return th;
+  }
+  const dayVals = (rows, G) => G.flatMap(g1 => g1.days.map(d => d > TODAY ? null : sum(rows.filter(r => r.date === d))));
+  const dayCells = (v, G, max) => { let i = 0; return G.flatMap(g1 => g1.days.map((d, j) => heat(v[i++], max, 'dd' + (j ? '' : ' d0')))); };
+  const bsGroups = () => weeksBack(2).map(w => ({ w, days: daysOf(BS, w) }));
+  function bsDays() {
+    const W = weeksBack(3), G = bsGroups(), wc = W[W.length - 1], name = lname(BS), noVol = [];
+    const data = weekBars('bs', BS, W, (d, bodies, rate) => {
+      if (!bodies) noVol.push(d.w);
+      return [de('span', 'wsub', rangeOf(daysOf(BS, d.w))), de('span', 'wsub', bodies ? bt(bodies) + '\u00a0' + plural(bodies, 'кузов', 'кузова', 'кузовов') + ' · ' + rate : '')];
+    });
+    const cur = data[data.length - 1].tot;
+    se('bsTitle1').textContent = name + ': ' + wl(wc) + ' — ' + bt(cur) + ' ' + plural(cur, 'шпилька', 'шпильки', 'шпилек');
+    se('bsWkNote').textContent = [noVol.length < W.length ? '% — дефектность: шпилек к объёму, как в Excel' : '',
+      noVol.length ? 'Не введён объём ' + name + ' за ' + noVol.map(wf).join(', ') + ': ' + VOL_WHERE : '', W.includes(NOW) ? '* — неделя ещё идёт' : ''].filter(Boolean).join(' · ');
+    const rows = lineRows(BS).filter(r => G.some(g1 => g1.w === r.week)), t = se('bsDayTable');
+    t.replaceChildren();
+    setEmpty('bsDayEmpty', rows.length ? '' : noneText(G.map(g1 => g1.w)));
+    if (!rows.length) return;
+    const list = stationList(rows, rs => G.slice().reverse().map(g1 => sum(rs.filter(r => r.week === g1.w)))).map(c => ({ ...c, v: dayVals(c.rows, G) }));
+    const max = Math.max(1, ...list.flatMap(c => c.v)), tot = dayVals(rows, G), tb = de('tbody');
+    list.forEach(c => {
+      const tr = de('tr'), lab = de('td', 'tl0', c.label), now = c.rows.filter(r => r.week === wc);
+      if (now.length) lab.appendChild(catsInto(de('small', 'tm2'), now));
+      tr.append(lab, ...dayCells(c.v, G, max), catsInto(de('td', 'tm'), now));
+      tb.appendChild(tr);
+    });
+    const tr = de('tr', 'tot');
+    tr.append(de('td', 'tl0', 'Всего'), ...dayCells(tot, G, Math.max(1, ...tot)), de('td', 'tm'));
+    tb.appendChild(tr);
+    t.append(dayHead('Модель · станция', G, false, 'Частые виды, шт. · ' + wf(wc)), tb);
+    t.parentElement.scrollLeft = t.parentElement.scrollWidth;            // на телефоне — сразу свежая неделя, прошлая левее
+  }
+
+  // ── BS, слайд «Виды дефектов по дням»: линии по дням 2 недель, таблица — виды и бренды по дням ──
+  function bsTypes() {
+    const G = bsGroups(), W = G.map(g1 => g1.w), rows = lineRows(BS).filter(r => W.includes(r.week)), days = G.flatMap(g1 => g1.days);
+    se('bsTitle2').textContent = lname(BS) + ': виды дефектов по дням';
+    const kinds = kindsOf(rows).map(K => ({ K, rows: rows.filter(r => r.category === K.key) }));
+    lineChart('bs', days.map(d => ({ text: Ro(d), short: d.slice(8, 10), title: Ro(d) })), kinds.map(k => ({ K: k.K, v: dayVals(k.rows, G) })),
+      [days.length - G[G.length - 1].days.length, wl(W[W.length - 1])], noneText(W), 'Виды дефектов по дням');
+    const t = se('bsTypTable');
+    t.replaceChildren();
+    setEmpty('bsTypEmpty', rows.length ? '' : noneText(W));
+    se('bsTypNote').textContent = rows.length ? G.map(g1 => wl(g1.w) + ' — ' + rangeOf(g1.days)).join(' · ') : '';
+    if (!rows.length) return;
+    const line = (label, color, rs) => ({ label, color, w: W.map(w => sum(rs.filter(r => r.week === w))), d: dayVals(rs, G) });
+    const byKind = kinds.map(k => line(k.K.short, k.K.color, k.rows)), byBrand = BRANDS.map(b => line(b.label, '', rows.filter(r => b.models.includes(r.model))));
+    const tb = de('tbody');
+    const put = (list, cls) => {
+      const mw = Math.max(1, ...list.flatMap(x => x.w)), md = Math.max(1, ...list.flatMap(x => x.d));
+      list.forEach(x => { const tr = de('tr', cls); tr.append(kindLabel(x.label, x.color), ...x.w.map(v => heat(v, mw)), ...dayCells(x.d, G, md)); tb.appendChild(tr); });
+    };
+    put(byKind, '');
+    const sec = de('tr', 'sec'), sh = de('th', 'tl0', 'Бренд');
+    sh.colSpan = 1 + W.length + days.length;
+    sec.appendChild(sh); tb.appendChild(sec);
+    put(byBrand, '');
+    put([line('Всего', '', rows)], 'tot');
+    t.append(dayHead('Вид дефекта', G, true, ''), tb);
+  }
+
+  // записи без участка (у оператора не указан) — ни в GA, ни в BS: сказать, сколько их, а не терять молча
+  function noLine() {
+    const W = weeksBack(9), k = sum(F().filter(r => !SRC[r.source] && W.includes(r.week)));
+    se('noLine').hidden = !k;
+    se('noLine').textContent = k ? 'Ещё ' + bt(k) + ' ' + plural(k, 'шпилька', 'шпильки', 'шпилек') + ' за ' + span(W) + ' без участка — в ' + lname(GA) + ' и ' + lname(BS) + ' не вошли. Участок оператора ставят в «Пользователях».' : '';
+  }
+  let typW = 0;
+  new ResizeObserver(() => { const w = Math.round(se('gaTypChart').clientWidth); if (w && Math.abs(w - typW) > 8) { typW = w; gaTypes(); bsTypes(); } }).observe(se('gaTypChart'));
 
   // ── «Повторы по точкам»: шпильки, попавшие в журнал ≥ 2 раз за 2 недели (топ 7) ──
   const TOP_POINTS = 7;
@@ -510,7 +625,7 @@
       tr.appendChild(td);
       if (wp) tr.appendChild(heat(v[0], max));
       tr.appendChild(heat(v[1], max));
-      const [tx, cls] = trend(v[0], v[1], wc, 0);
+      const [tx, cls] = trend(v[0], v[1], wc);
       if (kind === 'tot' && v[0]) {
         const d = 100 * (v[1] - v[0]) / v[0];
         tr.appendChild(de('td', 'tt ' + cls, (d > 0 ? '↑ ' : d < 0 ? '↓ ' : '→ ') + pct(d, 0)));
@@ -597,6 +712,6 @@
     p.appendChild(card);
   }
 
-  function qi() { qh(); Zh(); Ll(); brandWeeks(); brandStations(); typeWeeks(); typeSources(); repeatPoints(); modelPoints(); zs(); Fs(); push(); }
+  function qi() { qh(); Zh(); Ll(); gaTrend(); gaTypes(); bsDays(); bsTypes(); noLine(); repeatPoints(); modelPoints(); zs(); Fs(); push(); }
   qi();
 })();

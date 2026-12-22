@@ -4,10 +4,14 @@ import os
 import shutil
 import sqlite3
 import subprocess
+from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
+import openpyxl
 import pytest
 
+from app import stud_export
 from app import studs as st
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -365,6 +369,77 @@ def test_records_filters(client):
     assert {r['stud_label'] for r in q('q=7035%3F')} == {'7035', '7035?'}
 
 
+def test_records_carry_register_columns(client):
+    """Столбцы реестра цеха (Excel) — в каждой записи журнала и теми же словами, что в выгрузке."""
+    rec = _post_record(client, category='broken').get_json()['record']
+    day = datetime.fromisoformat(rec['created_at']).date()
+    assert rec['week'] == stud_export.week_key(day) and rec['model'] == 'A13T'
+    assert rec['probable_source'] is None and rec['probable_source_label'] == 'Цех сборки'   # не выбран — обычный для вида
+    other = _post_record(client, stud_no=4030, category='stick').get_json()['record']
+    assert other['probable_source_label'] == 'Кузовной цех'
+    jolion = _post_record(client, vin='LGWEF7A53TH100001', scheme='P01G', stud_no=1014).get_json()['record']
+    assert jolion['model'] == 'P01'                                  # код модели — как в реестре
+    row = stud_export._row({'created_at': rec['created_at'], 'stud': rec['stud_label'], 'station': 'UNDERBODY', 'vin_key': rec['vin_key'],
+                            'model': rec['model'], 'category': 'broken', 'operator': '', 'photo': None}, False)
+    assert (row['week'], row['source'], row['station']) == (rec['week'], rec['probable_source_label'], 'UB')
+
+
+def test_probable_source_is_chosen_at_review(client, register_client):
+    """Источник выбирают при разборе (просьба 2026-12-22): список — как в реестре; «не выбран» — снова обычный для
+    вида; страница, открытая до обновления сайта, поля не шлёт — выбранное не стирается."""
+    rid = _post_record(client, category='broken').get_json()['record']['id']
+    save = lambda who, **kw: who.patch(f'/api/studs/records/{rid}', json=kw)  # noqa: E731
+    uzk, prod = register_client(department='ОТК'), register_client(department='Производство')
+    assert save(prod, category='broken', probable_source='supplier').status_code == 403
+    assert save(uzk, category='broken', probable_source='zzz').status_code == 400
+    rec = save(uzk, category='broken', probable_source='supplier').get_json()['record']
+    assert (rec['probable_source'], rec['probable_source_label']) == ('supplier', 'Поставщик/Китай') and rec['reviewed_at']
+    rec = save(uzk, category='torn', comment='скол').get_json()['record']
+    assert rec['probable_source'] == 'supplier'
+    book = openpyxl.load_workbook(io.BytesIO(client.get('/api/studs/export.xlsx').data), data_only=True)
+    assert book['Без участка'].cell(2, 11).value == 'Поставщик/Китай'       # выгрузка — тот же источник
+    rec = save(uzk, category='torn', probable_source='').get_json()['record']
+    assert rec['probable_source'] is None and rec['probable_source_label'] == 'Цех сборки'
+
+
+def test_probable_source_window_and_catalog(client):
+    cat = client.get('/api/studs/catalog').get_json()
+    assert cat['probable_sources'] == st.PROBABLE_SOURCES
+    for line in ('FL', ''):                                          # подсказка окна — то же правило, что в выгрузке
+        assert cat['auto_sources'][line] == {c: stud_export.probable_source(c, line) for c in ('', *st.CATEGORIES)}
+    page = client.get('/studs').get_data(as_text=True)
+    assert '<label class="lbl" for="revPsrc">Предполагаемый источник</label><select id="revPsrc">' in page
+    js = (ROOT / 'app' / 'static' / 'studs.js').read_text(encoding='utf-8')
+    assert "SRC_ORDER = [" + ', '.join(f"'{k}'" for k in st.PROBABLE_SOURCES) + ']' in js     # порядок — как в реестре
+    assert "CAT_ORDER = [" + ', '.join(f"'{k}'" for k in st.CATEGORIES) + ']' in js
+    assert "$('revCat').addEventListener('change', showAutoSource);" in js and "probable_source: $('revPsrc').value" in js
+
+
+def test_probable_source_migration_keeps_records(app, client):
+    """0040 только добавляет колонку: повтор безвреден, записи и выбранный источник не меняются."""
+    rid = _post_record(client).get_json()['record']['id']
+    client.patch(f'/api/studs/records/{rid}', json={'category': 'missing', 'probable_source': 'paint'})
+    mod = _migration('0040_stud_probable_source')
+    ran = []
+    with _db(app) as con:
+        before = [tuple(r) for r in con.execute('SELECT * FROM stud_defect')]
+        mod.op = SimpleNamespace(get_bind=lambda: SimpleNamespace(exec_driver_sql=con.execute), execute=ran.append)
+        mod.upgrade()
+        mod.downgrade()
+        assert ran == [] and [tuple(r) for r in con.execute('SELECT * FROM stud_defect')] == before
+
+
+def test_records_say_how_many_there_are(client):
+    """Загружены не все записи — журнал говорит, сколько их всего; фильтр периода действует и на это число."""
+    for no in (4021, 4030, 4032):
+        assert _post_record(client, stud_no=no).get_json()['status'] == 'success'
+    q = lambda s: client.get('/api/studs/records?' + s).get_json()  # noqa: E731
+    r = q('status=all&limit=2')
+    assert len(r['records']) == 2 and r['total'] == 3
+    assert q('status=all')['total'] == 3 and q('q=300&limit=1')['total'] == 1
+    assert q('date_to=2020-01-01&limit=1') == {'status': 'success', 'records': [], 'total': 0}
+
+
 def test_defect_type_required_and_chosen_before_photo(client):
     """Вид дефекта оператор выбирает до фото: без него (или с чужим кодом) запись не принимается;
     с ним — сразу в записи и в «Журнале», но «не разобрано», пока ИТО/УЗК не проверили по фото."""
@@ -395,7 +470,7 @@ def test_review_by_uzk_and_forbidden_for_production(client, register_client):
 
 
 
-# ── источник: участок оператора (FL / TRIM) ─────────────────────────────────
+# ── источник: участок оператора (BS / GA, в базе — FL / TRIM) ───────────────
 
 def _uid(app, login):
     with _db(app) as con:
@@ -403,7 +478,7 @@ def _uid(app, login):
 
 
 def test_source_is_operator_line(app, register_client):
-    """Источник записи — участок оператора: FL или TRIM, ставит админ на «Пользователях». Новая запись
+    """Источник записи — участок оператора: BS или GA (в базе — FL и TRIM), ставит админ на «Пользователях». Новая запись
     запоминает участок на момент записи; запись, сделанная до участка, показывает текущий участок оператора;
     разбор источник не меняет."""
     admin = register_client(login=app.config['ADMIN_EMAIL'])
@@ -414,32 +489,32 @@ def test_source_is_operator_line(app, register_client):
     assert admin.put(f'/api/admin/users/{uid}', json={'stud_line': 'FL'}).status_code == 200
     users = {u['UniqueID']: u for u in admin.get('/api/admin/users').get_json()['users']}
     assert users[uid]['stud_line'] == 'FL'
-    assert admin.get('/api/admin/users').get_json()['stud_lines'] == {'FL': 'FL', 'TRIM': 'TRIM'}
+    assert admin.get('/api/admin/users').get_json()['stud_lines'] == {'FL': 'BS', 'TRIM': 'GA'}
     new = _post_record(op, vin='MXMDB21B9TK193363').get_json()['record']
-    assert new['source_label'] == 'FL'
+    assert new['source_label'] == 'BS'
     with _db(app) as con:
         assert con.execute('SELECT source FROM stud_defect WHERE id=?', (new['id'],)).fetchone()[0] == 'FL'
         assert con.execute('SELECT source FROM stud_defect WHERE id=?', (old['id'],)).fetchone()[0] is None
     recs = {r['id']: r for r in op.get('/api/studs/records').get_json()['records']}
-    assert recs[old['id']]['source_label'] == 'FL'                  # старая — по текущему участку оператора
+    assert recs[old['id']]['source_label'] == 'BS'                  # старая — по текущему участку оператора
     assert admin.put(f'/api/admin/users/{uid}', json={'stud_line': 'TRIM'}).status_code == 200
     recs = {r['id']: r for r in op.get('/api/studs/records').get_json()['records']}
-    assert recs[new['id']]['source_label'] == 'FL' and recs[old['id']]['source_label'] == 'TRIM'
+    assert recs[new['id']]['source_label'] == 'BS' and recs[old['id']]['source_label'] == 'GA'
     uzk = register_client(department='ОТК')
     rev = uzk.patch(f'/api/studs/records/{new["id"]}', json={'category': 'bent', 'source': 'body'}).get_json()
-    assert rev['status'] == 'success' and rev['record']['source_label'] == 'FL'      # разбор источник не трогает
+    assert rev['status'] == 'success' and rev['record']['source_label'] == 'BS'      # разбор источник не трогает
     assert admin.put(f'/api/admin/users/{uid}', json={'stud_line': None}).status_code == 200
     assert {r['id']: r for r in op.get('/api/studs/records').get_json()['records']}[old['id']]['source_label'] == ''
 
 
 def test_stud_line_admin_only_and_validated(app, register_client):
-    """Участок шпилек ставит только админ (как роль на участке), значения — FL или TRIM."""
+    """Участок шпилек ставит только админ (как роль на участке), значения — BS или GA."""
     admin = register_client(login=app.config['ADMIN_EMAIL'])
     op = register_client(department='Производство', login='op-line@weldteam.kz')
     uid = _uid(app, 'op-line@weldteam.kz')
     assert op.put(f'/api/admin/users/{uid}', json={'stud_line': 'FL'}).status_code == 403
     r = admin.put(f'/api/admin/users/{uid}', json={'stud_line': 'PAINT'})
-    assert r.status_code == 400 and 'FL' in r.get_json()['message']
+    assert r.status_code == 400 and 'BS или GA' in r.get_json()['message']
     with _db(app) as con:
         assert con.execute('SELECT stud_line FROM worker WHERE UniqueID=?', (uid,)).fetchone()[0] is None
 
@@ -456,39 +531,36 @@ def test_old_review_sources_are_not_shown(app, client):
 
 def test_journal_review_form_has_no_source_choice(app, client):
     page = client.get('/studs').get_data(as_text=True)
-    assert 'id="revSrc"' not in page and '<th data-col="src">Источник</th>' in page
+    assert 'id="revSrc"' not in page and '<th data-col="line">GA / BS</th>' in page
     with open(os.path.join(app.static_folder, 'studs.js'), encoding='utf-8') as f:
         js = f.read()
-    assert "['Источник', rec.source_label ||" in js and "source: $('revSrc')" not in js
+    assert "['GA / BS', rec.source_label ||" in js and "source: $('revSrc')" not in js
 
 
 # ── удаление ─────────────────────────────────────────────────────────────────
 
-def test_delete_rules(app, client, register_client):
+def test_only_admin_deletes_records(app, client, register_client):
+    """Операторам удалять записи нельзя, даже свою и сразу (задача 2026-12-22); не-админам других отделов — тоже."""
     prod = register_client(department='Производство')
     rid = _post_record(prod).get_json()['record']['id']
-    other = register_client(department='Производство')
-    assert other.delete(f'/api/studs/records/{rid}').status_code == 403          # чужая
     with _db(app) as con:
-        con.execute("UPDATE stud_defect SET created_at='2020-01-01T08:00:00' WHERE id=?", (rid,))
-    assert prod.delete(f'/api/studs/records/{rid}').status_code == 403           # окно прошло
+        photo = con.execute('SELECT photo FROM stud_defect WHERE id=?', (rid,)).fetchone()['photo']
+    path = Path(app.config['DB_PATH']).parent / 'uploads' / 'studs' / 'photos' / photo
+    for who in (prod, register_client(department='Производство'), register_client(department='ОТК'), client):
+        r = who.delete(f'/api/studs/records/{rid}')
+        assert r.status_code == 403 and 'только администратор' in r.get_json()['message']
+        assert who.delete('/api/studs/records/999999').status_code == 403
+    assert path.is_file()
     admin = register_client(department='WeldTeam', login=ADMIN_EMAIL)
     assert admin.delete(f'/api/studs/records/{rid}').get_json()['status'] == 'success'
-
-    rid2 = _post_record(prod, stud_no=4022).get_json()['record']['id']
-    with _db(app) as con:
-        photo = con.execute('SELECT photo FROM stud_defect WHERE id=?', (rid2,)).fetchone()['photo']
-    path = Path(app.config['DB_PATH']).parent / 'uploads' / 'studs' / 'photos' / photo
-    assert path.is_file()
-    assert prod.delete(f'/api/studs/records/{rid2}').get_json()['status'] == 'success'   # своя, в окне
-    assert not path.exists()
+    assert not path.exists() and admin.delete(f'/api/studs/records/{rid}').status_code == 404
 
 
-def test_reviewed_record_not_deletable_by_author(client, register_client):
-    prod = register_client(department='Производство')
-    rid = _post_record(prod).get_json()['record']['id']
-    client.patch(f'/api/studs/records/{rid}', json={'category': 'bent'})
-    assert prod.delete(f'/api/studs/records/{rid}').status_code == 403
+def test_delete_button_is_for_admin_only(app):
+    with open(os.path.join(app.static_folder, 'studs.js'), encoding='utf-8') as f:
+        js = f.read()
+    assert 'const canDelete = () => !!(C && C.is_admin);' in js and 'own_delete' not in js
+    assert "$('revDelete').hidden = !canDelete();" in js and '${canDelete() ? `<button' in js
 
 
 # ── картинки схем ────────────────────────────────────────────────────────────

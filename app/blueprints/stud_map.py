@@ -1,6 +1,6 @@
-"""«Аналитика» → «Шпильки»: панель «Карта дефектов шпилек» — та же, что сейчас в PROD (неделя, категория
-дефекта, итоги, виды дефектов, станции, по неделям с таблицей, дефектные шпильки на кузове, карточка
-шпильки); новая только 3D над ней — по CAD (/studs/3d?ctx=analytics — app/blueprints/stud_map3d.py).
+"""«Аналитика» → «Шпильки»: 3D по CAD (/studs/3d?ctx=analytics — app/blueprints/stud_map3d.py), под ней панель
+«Карта дефектов шпилек»: сверху и снизу — как у прежней карты (неделя, категория дефекта, итоги; дефектные
+шпильки на кузове, карточка шпильки), между ними — GA и BS, как слайды еженедельной презентации.
 
 Данные панели — как у прежней карты:
 * записи журнала «Шпильки» (stud_defect) одним списком (model, week, date, category, studs, stud_no,
@@ -132,13 +132,15 @@ def panel_data():
     brands = [{'key': b, 'label': b + ' ' + ' + '.join(labels[m] for m in ms), 'models': list(ms)} for b, ms in BRANDS]
     return {'rows': out, 'models': models, 'stationStuds': station_studs, 'studs': card, 'start': start,
             'brands': brands, 'labels': labels, 'short': {m: SHORT.get(m, m) for m in labels},
-            'sources': st.SOURCES,             # «Откуда дефект»: источник — участок оператора FL / TRIM
+            'sources': st.SOURCES,             # участок записи: код TRIM / FL → подпись GA / BS
+            'volumes': studs_bp._volumes(get_db()),   # объём производства по неделям — для процентов
+            'today': dt.date.today().isoformat(),
             'weeks': _weeks([r['day'] for r in rows]), 'today_week': sm3.week_key(dt.date.today())}
 
 
 def _weeks(days, today=None):
     """Недели подряд (2026-W47 …) от первой записи до текущей — окна графиков «по неделям» и повторов
-    берут из них последние 5, 3 и 2 недели, в том числе недели без записей."""
+    берут из них последние 9, 3 и 2 недели, в том числе недели без записей."""
     today = today or dt.date.today()
     start = min(days) if days else today
     start = max(start, today - dt.timedelta(weeks=MAX_WEEKS))

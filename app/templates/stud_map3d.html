@@ -11,7 +11,7 @@
 <script>window.STUDMAP_ROOT='/studs/3d/data/';window.STUDMAP_INDEX={{ index|tojson }};window.STUDMAP_CTX={{ ctx|tojson }};window.STUDMAP_DEFQ={{ defq|tojson }};</script>
 <script src="/static/studmap3d-loader.js?v=4"></script>
 <script type="importmap">{"imports":{"three":"/studs/3d/js/vendor/three-r180/three.module.min.js","three/addons/":"/studs/3d/js/vendor/three-r180/addons/"}}</script>
-<script type="module" src="/studs/3d/js/studmap3d.js?v=16"></script>
+<script type="module" src="/studs/3d/js/studmap3d.js?v=17"></script>
 {% endif %}
 <style>
 /* VOICE: precise, calm workshop instrument — every mark on screen is data
@@ -122,7 +122,11 @@ html.ctx-record body{height:100%;display:flex}html.ctx-record .stage{height:auto
 /* «Аналитика»: кнопка «№» — номера шпилек на 3D показать / скрыть (выбор запоминается) */
 .lbb{display:none;top:64px;font:700 18px/1 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 html.ctx-analytics .lbb{display:block}.lbb.off{color:var(--mute);text-decoration:line-through}
-html.ctx-analytics .prog{top:116px}
+/* под ней — «только дефектные»: шпильки без дефектов на 3D убрать / вернуть (выбор запоминается) */
+.odb{display:none;top:116px;place-items:center;padding:0}html.ctx-analytics .odb{display:grid}.odb svg{display:block}
+.odb.on{background:var(--stud);border-color:var(--stud)}.odb.on .g{display:none}.odb.on .d{fill:#fff}
+html.only-def .legend .h0{display:none}
+html.ctx-analytics .prog{top:168px}
 /* «Записать»: выбрано несколько шпилек — внизу карты «Записать (N)» (во весь экран; без него — карточка записи на странице) */
 .pick{position:absolute;left:8px;right:8px;bottom:8px;z-index:4;display:none;align-items:center;gap:8px;padding:6px;border-radius:10px;border:1px solid var(--stud);background:var(--ov);box-shadow:0 2px 10px rgba(0,0,0,.18)}
 html.fs .pick:not([hidden]){display:flex}
@@ -142,6 +146,7 @@ html.ctx-record .readout{display:none}
     </div>
     <button class="fsb" id="fsBtn" type="button" aria-label="Во весь экран">⛶</button>
     <button class="fsb lbb" id="lbBtn" type="button" aria-pressed="true" aria-label="Скрыть номера шпилек" title="Скрыть номера шпилек">№</button>
+    <button class="fsb odb" id="odBtn" type="button" aria-pressed="false" aria-label="Показать только дефектные шпильки" title="Показать только дефектные шпильки"><svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path class="g" fill="#b9bec4" d="M3 6h4v11h1.5v2.5h-7V17H3zM17 6h4v11h1.5v2.5h-7V17H17z"/><path class="d" fill="#d9301c" d="M9.5 3h5v13H17v3.5H7V16h2.5z"/></svg></button>
     <div class="pick" id="pick" hidden><span id="pickTxt"></span><button class="btn pri" id="pickGo" type="button">Записать</button><button class="btn x" id="pickClr" type="button" aria-label="Снять выбор" title="Снять выбор">✕</button></div>
     <div class="legend"><span><i class="dot" style="background:var(--stud)"></i>Шпилька с номером</span><span>Шпильки с другой стороны листа — в виде «Снизу» / «Сверху»</span></div>
     <div class="readout" id="ro"></div>

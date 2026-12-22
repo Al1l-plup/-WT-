@@ -42,6 +42,7 @@
   let pendingPhoto = null;
   let sending = false;
   let logRows = [];
+  let logSnap = null;        // запомнить поля фильтра, изменённые не человеком (период, сброс)
   let revRec = null;
   let lastLogId = null;      // строка журнала, из которой открыли запись: подсвечена после закрытия окна
 
@@ -69,6 +70,8 @@
   }
   function say(el, type, html) { el.innerHTML = html ? `<div class="alert alert-${type}">${html}</div>` : ''; }
   const fmtTime = ts => (ts || '').replace('T', ' ').slice(0, 16);
+  // «Дата выявления» журнала на компьютере: «22.12.2026 14:05»
+  const fmtDay = ts => { const t = fmtTime(ts); return t.length >= 16 ? `${t.slice(8, 10)}.${t.slice(5, 7)}.${t.slice(0, 4)} ${t.slice(11, 16)}` : t; };
   // в строке журнала на телефоне: «05.12 14:30» — год и так понятен, место нужно станции
   const fmtShort = ts => { const t = fmtTime(ts); return t.length >= 16 ? `${t.slice(8, 10)}.${t.slice(5, 7)} ${t.slice(11, 16)}` : t; };
   // телефон: журнал — плотные строки, фильтры под кнопкой; то же условие, что в CSS studs.html и у «Дефектов»
@@ -653,6 +656,7 @@
   // Вид дефекта — кнопками до фото: без него фото не сделать; выбрал → фото → запись сразу уходит.
   // Порядок — «Отсутствует», сразу за ней «Непровар», дальше остальные; подписи — из справочника сервера (C.categories).
   const CAT_ORDER = ['missing', 'stick', 'broken', 'torn', 'bent', 'shifted'];
+  const SRC_ORDER = ['body', 'supplier', 'paint', 'other', 'assembly'];   // предполагаемый источник — как в списке реестра цеха
   function renderCats() {
     const cats = (C && C.categories) || {};
     const codes = [...CAT_ORDER.filter(k => cats[k]), ...Object.keys(cats).filter(k => !CAT_ORDER.includes(k))];
@@ -745,19 +749,14 @@
     } catch { /* оффлайн — список подтянется позже */ }
   }
 
-  function canDelete(r) {
-    if (!C) return false;
-    if (C.is_admin) return true;
-    if (r.created_by !== C.uid || r.reviewed_at) return false;
-    return Date.now() - new Date(r.created_at).getTime() < C.own_delete_minutes * 60000;
-  }
+  const canDelete = () => !!(C && C.is_admin);   // записи удаляет только администратор
 
   function renderCarRecords() {
     const card = $('carRecordsCard');
     card.hidden = !S.vinKey || !carRecords.length;
     $('carRecords').innerHTML = carRecords.map(r =>
       `<li><span><b>${esc(r.stud_label)}</b> ·${esc(fmtTime(r.created_at))} · ${esc(r.operator || '')}</span>
-         ${canDelete(r) ? `<button class="btn btn-ghost btn-sm" type="button" data-del="${r.id}">Удалить</button>` : ''}</li>`).join('');
+         ${canDelete() ? `<button class="btn btn-ghost btn-sm" type="button" data-del="${r.id}">Удалить</button>` : ''}</li>`).join('');
   }
 
   async function deleteRecord(id, after) {
@@ -773,29 +772,57 @@
 
   // ── журнал ─────────────────────────────────────────────────────────────────
 
-  const LOG_LIMIT = 300;   // последних записей за запрос; фильтр в шапке таблицы ищет среди них
-  // Шапка таблицы на компьютере (как в «Дефектах», static/col-filter.js): клик по заголовку — сортировка,
-  // ▾ — фильтр значений колонки. Работает по уже загруженным строкам; поля над таблицей — запрос к серверу.
-  // val — значение для галочек и сортировки; sort — свой ключ сортировки (время — до минуты, фильтр — по дню).
+  // Устроен как доска «Дефекты»: записи за период загружены целиком, вкладки, поиск, ▾-фильтры и сортировка
+  // работают по ним сразу, без запроса к серверу. Столбцы — реестр цеха (Excel), порядок тот же.
+  const LOG_LOAD = 5000;   // последних записей за запрос (RECORDS_MAX в blueprints/studs.py)
+  const LOG_PAGE = 300;    // строк на экране сразу, дальше — «Показать ещё»: телефон не рисует тысячи строк
+  const LOG_TABS = {
+    new: r => !r.reviewed_at,
+    all: () => true,
+    ga: r => r.line === 'TRIM',
+    bs: r => r.line === 'FL',
+    done: r => !!r.reviewed_at,
+    none: r => !r.line,
+  };
+  // val — значение для галочек, сортировки и поиска; sort — свой ключ сортировки (время — до минуты, фильтр — по дню)
   const LOG_COLS = [
-    { k: 'when', val: r => (r.created_at || '').slice(0, 10), sort: r => r.created_at || '' },
+    { k: 'line', val: r => r.source_label || '' },
     { k: 'vin', val: r => r.vin || '' },
-    { k: 'model', val: r => r.scheme_title || r.scheme_code || '' },
-    { k: 'stud', val: r => r.stud_label || '', num: true },
-    { k: 'station', val: r => r.station || '' },
-    { k: 'op', val: r => r.operator || '' },
-    { k: 'photo', val: r => r.has_photo ? 'есть' : 'нет' },
+    { k: 'model', val: r => r.model || '' },
+    { k: 'when', val: r => (r.created_at || '').slice(0, 10), sort: r => r.created_at || '' },
+    { k: 'week', val: r => r.week || '' },
     { k: 'cat', val: r => r.category ? (r.category_label || r.category) : '' },
-    { k: 'src', val: r => r.source_label || '' },
+    { k: 'photo', val: r => r.has_photo ? 'есть' : 'нет' },
+    { k: 'psrc', val: r => r.probable_source_label || '' },
+    { k: 'station', val: r => r.station_label || '' },
+    { k: 'qty', val: () => '1', num: true },          // запись — одна шпилька
+    { k: 'op', val: r => r.operator || '' },
+    { k: 'stud', val: r => r.stud_label || '', num: true },
   ];
+  const LOG_SPAN = LOG_COLS.length + 1;                // и колонка «№»
   const logCol = k => LOG_COLS.find(c => c.k === k);
+  const colName = k => document.querySelector(`table.sp-log thead tr:first-child th[data-col="${k}"]`).dataset.name;
+  let LTAB = 'new';
   let LSORT = { col: null, dir: 1 };   // dir: 1 — по возрастанию, -1 — по убыванию
   let LFILT = {};                      // колонка → Set выбранных значений (нет ключа — выбраны все)
+  let logTotal = 0;                    // подходит записей на сервере: больше загруженных — журнал об этом говорит
+  let logShown = LOG_PAGE;
+
+  const tabRows = () => logRows.filter(LOG_TABS[LTAB]);
+
+  // поиск — по всему, что видно в строке и в её подсказках: дата и так («22.12.2026»), и как в базе
+  function logHay(r) {
+    const d = r.created_at || '';
+    return LOG_COLS.map(c => c.k === 'photo' || c.k === 'qty' ? '' : c.val(r))
+      .concat(fmtTime(d), `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}`, r.scheme_title || '', r.view_title || '', r.comment || '')
+      .join('\n').toLowerCase();
+  }
 
   function viewRows() {
-    if (!window.ColFilter) return logRows;
-    let rows = logRows.filter(r => LOG_COLS.every(c => !LFILT[c.k] || LFILT[c.k].has(String(c.val(r)))));
-    const c = LSORT.col && logCol(LSORT.col);
+    let rows = tabRows().filter(r => LOG_COLS.every(c => !LFILT[c.k] || LFILT[c.k].has(String(c.val(r)))));
+    const q = $('fQ').value.trim().toLowerCase();
+    if (q) rows = rows.filter(r => logHay(r).includes(q));
+    const c = window.ColFilter && LSORT.col && logCol(LSORT.col);
     if (c) {
       const key = c.sort || c.val;
       rows = rows.slice().sort((a, b) => ColFilter.compare(key(a), key(b), c.num, LSORT.dir));
@@ -805,22 +832,24 @@
 
   function logColValues(k) {
     const c = logCol(k);
-    return [...new Set(logRows.map(r => String(c.val(r))))].sort((a, b) => ColFilter.compare(a, b, c.num, 1));
+    return [...new Set(tabRows().map(r => String(c.val(r))))].sort((a, b) => ColFilter.compare(a, b, c.num, 1));
   }
 
   // строка ▾ под заголовками — один раз; стрелка сортировки и подсветка ▾ — при каждом выводе
   function renderLogHead() {
     const head = document.querySelector('table.sp-log thead');
+    const cols = [...head.rows[0].cells].filter(th => th.dataset.col);   // первая колонка — «№», не сортируется
     if (!head.querySelector('tr.lfr')) {
+      cols.forEach(th => { th.dataset.name = th.textContent.replace(/\u00ad/g, '').trim(); });   // без мягких переносов
       const tr = document.createElement('tr');
       tr.className = 'lfr';
-      tr.innerHTML = [...head.rows[0].cells].map(th =>
+      tr.innerHTML = '<th class="rn"></th>' + cols.map(th =>
         `<th data-col="${th.dataset.col}"><button type="button" class="lfbtn" data-col="${th.dataset.col}" ` +
-        `title="Фильтр: поиск + галочки" aria-label="Фильтр колонки «${esc(th.textContent.trim())}»">▾</button></th>`).join('');
+        `title="Фильтр: поиск + галочки" aria-label="Фильтр колонки «${esc(th.dataset.name)}»">▾</button></th>`).join('');
       head.appendChild(tr);
-      [...head.rows[0].cells].forEach(th => { th.title = 'Клик — сортировка (▲ возр / ▼ убыв / ещё раз — сброс)'; });
+      cols.forEach(th => { th.title = 'Клик — сортировка (▲ возр / ▼ убыв / ещё раз — сброс)'; });
     }
-    [...head.rows[0].cells].forEach(th => {
+    cols.forEach(th => {
       let arr = th.querySelector('.sarr');
       const on = LSORT.col === th.dataset.col;
       if (on && !arr) { arr = document.createElement('span'); arr.className = 'sarr'; th.insertBefore(arr, th.querySelector('.cr-h')); }
@@ -850,91 +879,147 @@
     if (!window.PageState) return;
     const filt = {};
     Object.entries(LFILT).forEach(([k, set]) => { filt[k] = [...set]; });
-    PageState.save('studs-log-table', { sort: LSORT, filt });
+    PageState.save('studs-log-view', { tab: LTAB, sort: LSORT, filt });
   }
   function restoreLogView() {
-    const s = window.PageState && PageState.load('studs-log-table');
+    const s = window.PageState && PageState.load('studs-log-view');
     if (!s) return;
+    if (LOG_TABS[s.tab]) LTAB = s.tab;
     if (s.sort && logCol(s.sort.col)) LSORT = { col: s.sort.col, dir: s.sort.dir === -1 ? -1 : 1 };
     Object.entries(s.filt || {}).forEach(([k, arr]) => { if (logCol(k) && Array.isArray(arr)) LFILT[k] = new Set(arr.map(String)); });
   }
 
   function logViewChanged() {
     saveLogView();
-    updateFilterCount();
+    logShown = LOG_PAGE;
     renderLog();
   }
 
+  // «Сбросить все фильтры» — даты, поиск, ▾-фильтры и сортировка; вкладка остаётся (как в «Дефектах»)
   function clearLogView() {
+    const dated = $('fFrom').value || $('fTo').value;
+    $('fFrom').value = $('fTo').value = $('fQ').value = '';
+    if (logSnap) logSnap();
     LFILT = {};
     LSORT = { col: null, dir: 1 };
     logViewChanged();
+    if (dated) loadLog();
   }
 
-  function logQuery(extra) {
-    const p = new URLSearchParams();
-    p.set('status', $('fStatus').value);
-    p.set('limit', String(LOG_LIMIT));
-    if ($('fScheme').value) p.set('scheme', $('fScheme').value);
-    if ($('fQ').value.trim()) p.set('q', $('fQ').value.trim());
+  // дата по местному времени (toISOString — UTC: до 5 утра «сегодня» было бы вчера); периоды — как в «Дефектах»
+  const isoLocal = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  function setPeriod(p) {
+    const to = new Date(), from = new Date();
+    if (p === 'week') from.setDate(from.getDate() - 6);
+    else if (p === 'month') from.setMonth(from.getMonth() - 1);
+    $('fFrom').value = isoLocal(from);
+    $('fTo').value = isoLocal(to);
+    if (logSnap) logSnap();
+    loadLog();
+  }
+
+  function logQuery() {
+    const p = new URLSearchParams({ status: 'all', limit: String(LOG_LOAD) });
     if ($('fFrom').value) p.set('date_from', $('fFrom').value);
     if ($('fTo').value) p.set('date_to', $('fTo').value);
-    Object.entries(extra || {}).forEach(([k, v]) => p.set(k, v));
     return '/api/studs/records?' + p.toString();
   }
 
+  let logAsk = 0;   // ответ на прежний период, пришедший позже нового, не показываем
   async function loadLog() {
-    const body = $('logBody');
+    const ask = ++logAsk;
     try {
       const r = await fetch(logQuery()).then(readJson);
+      if (ask !== logAsk) return;
       if (r.status !== 'success') throw new Error(r.message);
       logRows = r.records;
-      const more = $('logMore');
-      more.hidden = logRows.length < LOG_LIMIT;
-      more.textContent = `Показаны последние ${LOG_LIMIT} записей — фильтр в шапке таблицы ищет только среди них. ` +
-        'Более ранние — задайте «С даты / По дату» или модель.';
+      logTotal = r.total;
+      logShown = LOG_PAGE;
       renderLog();
-      if ($('fStatus').value === 'new' && !$('fScheme').value && !$('fQ').value.trim() && !$('fFrom').value && !$('fTo').value) setNewCount(logRows.length);
+      if (!$('fFrom').value && !$('fTo').value) setNewCount(logRows.filter(LOG_TABS.new).length);
     } catch {
-      body.innerHTML = '<tr class="empty-row"><td colspan="9">Не удалось загрузить журнал. <button class="btn btn-ghost btn-sm" type="button" id="logRetry">↻ Повторить</button></td></tr>';
+      if (ask !== logAsk) return;
+      $('logBody').innerHTML = `<tr class="empty-row"><td colspan="${LOG_SPAN}">Не удалось загрузить журнал. <button class="btn btn-ghost btn-sm" type="button" id="logRetry">↻ Повторить</button></td></tr>`;
     }
   }
 
+  function renderLogTabs() {
+    if (LTAB === 'none' && !logRows.some(LOG_TABS.none)) LTAB = 'all';   // всем задали BS / GA — вкладки больше нет
+    document.querySelectorAll('#logTabs .dtab').forEach(b => {
+      const n = logRows.filter(LOG_TABS[b.dataset.tab]).length, on = b.dataset.tab === LTAB;
+      b.querySelector('.cnt').textContent = n;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+      if (b.dataset.tab === 'none') b.hidden = !n;
+    });
+  }
+
+  // итог под фильтрами: сколько дефектов в списке и каких видов
+  function renderLogSum(rows) {
+    const f = $('fFrom').value, t = $('fTo').value, day = d => d.split('-').reverse().join('.');
+    const period = !f && !t ? 'за всё время' : f === t ? 'за ' + day(f) : [f && 'с ' + day(f), t && 'по ' + day(t)].filter(Boolean).join(' ');
+    const cnt = {};
+    rows.forEach(r => { cnt[r.category || ''] = (cnt[r.category || ''] || 0) + 1; });
+    const parts = [...CAT_ORDER, ''].filter(k => cnt[k]).map(k => `${esc(C.categories[k] || 'категория не указана')} — <b>${cnt[k]}</b>`);
+    const all = tabRows().length;
+    $('logSum').hidden = false;
+    $('logSum').innerHTML = `Дефектов ${period}: <b>${rows.length}</b>${rows.length < all ? ` из ${all}` : ''}${parts.length ? ` (${parts.join(' · ')})` : ''}`;
+  }
+
+  function renderLogMore(n) {
+    const parts = [];
+    if (n > logShown) parts.push(`<button class="btn btn-ghost btn-sm" type="button" id="logNext">Показать ещё ${Math.min(LOG_PAGE, n - logShown)}</button><span>Показано ${logShown} из ${n}</span>`);
+    if (logTotal > logRows.length) parts.push(`<span>Загружены последние ${logRows.length} записей из ${logTotal}, числа на вкладках — по ним. Более ранние — задайте «С даты / По дату».</span>`);
+    $('logMore').hidden = !parts.length;
+    $('logMore').innerHTML = parts.join('');
+  }
+
   function renderLog() {
-    const body = $('logBody');
+    const body = $('logBody'), rows = viewRows();
     renderLogHead();
-    if (!logRows.length) {
-      body.innerHTML = `<tr class="empty-row"><td colspan="9">${$('fStatus').value === 'new' ? 'Все записи разобраны' : 'Записей нет'}</td></tr>`;
-      return;
-    }
-    const rows = viewRows();
+    renderLogTabs();
+    renderLogSum(rows);
+    renderLogMore(rows.length);
+    updateFilterCount(rows.length);
     if (!rows.length) {
-      body.innerHTML = '<tr class="empty-row"><td colspan="9">Под фильтр таблицы ничего не попало. ' +
-        '<button class="btn btn-ghost btn-sm" type="button" id="logClearCols">✕ Сбросить фильтры таблицы</button></td></tr>';
+      const filtered = tabRows().length > 0;
+      body.innerHTML = `<tr class="empty-row"><td colspan="${LOG_SPAN}">` + (filtered
+        ? 'Под фильтры ничего не попало. <button class="btn btn-ghost btn-sm" type="button" id="logClearCols">✕ Сбросить все фильтры</button>'
+        : LTAB === 'new' && logRows.length ? 'Все записи разобраны' : 'Записей нет') + '</td></tr>';
       return;
     }
     // .lng — на компьютере, .sht — в строке телефона (studs.html); фото на телефоне — только в окне записи
     const compact = compactMQ.matches;
-    body.innerHTML = rows.map(r => `<tr data-id="${r.id}" tabindex="0" aria-haspopup="dialog"${r.id === lastLogId ? ' class="board-row-active"' : ''}>
-      <td data-col="when"><span class="lng">${esc(fmtTime(r.created_at))}</span><span class="sht">${esc(fmtShort(r.created_at))}</span></td>
+    // № — место строки в том порядке, что сейчас на экране: сортировка и фильтр нумеруют заново
+    body.innerHTML = rows.slice(0, logShown).map((r, i) => `<tr data-id="${r.id}" tabindex="0" aria-haspopup="dialog"${r.id === lastLogId ? ' class="board-row-active"' : ''}>
+      <td class="rn">${i + 1}</td>
+      <td data-col="line">${esc(r.source_label || '—')}</td>
       <td data-col="vin" title="${esc(r.vin)}"><span style="font-family:ui-monospace,Consolas,monospace">${esc(r.vin)}</span></td>
-      <td data-col="model"><span class="lng">${esc(r.scheme_title || r.scheme_code)}</span><span class="sht">${esc(r.scheme_code || r.scheme_title)}</span></td>
-      <td data-col="stud"><b>${esc(r.stud_label)}</b><span class="lng text-muted text-sm"> ${esc(r.view_title || '')}</span></td>
-      <td data-col="station" title="${esc(r.station || '')}">${esc(r.station || '—')}</td>
-      <td data-col="op">${esc(r.operator || '—')}</td>
+      <td data-col="model" title="${esc(r.scheme_title || '')}">${esc(r.model)}</td>
+      <td data-col="when"><span class="lng">${esc(fmtDay(r.created_at))}</span><span class="sht">${esc(fmtShort(r.created_at))}</span></td>
+      <td data-col="week" title="${esc(r.week)}">${esc(r.week.slice(5))}</td>
+      <td data-col="cat"${r.reviewed_at ? '' : ' title="не разобрано"'}>${r.reviewed_at ? '' : '<i class="sp-new"></i>'}${r.category ? esc(r.category_label) : '—'}</td>
       <td data-col="photo">${r.has_photo && !compact ? `<img class="sp-thumb" loading="lazy" src="/api/studs/records/${r.id}/photo" alt="Фото шпильки ${esc(r.stud_label)}">` : (r.has_photo ? '📷' : '—')}</td>
-      <td data-col="cat"${r.reviewed_at ? '' : ' title="не разобрано"'}>${r.reviewed_at ? '' : '<i class="sp-new"></i>'}${r.category ? esc(r.category_label) : '—'}${r.reviewed_at ? '' : ' <span class="lng badge bw">не разобрано</span>'}</td>
-      <td data-col="src">${esc(r.source_label || '—')}</td></tr>`).join('');
+      <td data-col="psrc"${r.probable_source ? '' : ' class="auto" title="Поставлен сайтом по категории дефекта — выбрать другой можно в окне записи"'}>${esc(r.probable_source_label)}</td>
+      <td data-col="station" title="${esc(r.station_label || '')}">${esc(r.station_label || '—')}</td>
+      <td data-col="qty">1</td>
+      <td data-col="op">${esc(r.operator || '—')}</td>
+      <td data-col="stud" title="${esc(r.view_title || '')}"><b>${esc(r.stud_label)}</b></td></tr>`).join('');
   }
 
-  // «Фильтры · N» на телефоне: сколько условий сужают список (поиск виден и так), вместе с фильтрами шапки таблицы
-  function updateFilterCount() {
-    const cols = Object.keys(LFILT).length;
-    const n = ['fStatus', 'fScheme', 'fFrom', 'fTo'].filter(id => $(id).value && !(id === 'fStatus' && $(id).value === 'all')).length + cols;
+  // «Фильтры · N» на телефоне: сколько условий сужают список (поиск и вкладка видны и так)
+  function updateFilterCount(shown) {
+    const cols = Object.keys(LFILT).length, dated = $('fFrom').value || $('fTo').value ? 1 : 0;
+    const n = cols + dated + (LSORT.col ? 1 : 0);
     $('fCount').textContent = n ? '· ' + n : '';
-    const clear = $('fColClear');
-    clear.hidden = !cols && !LSORT.col;
-    clear.textContent = cols ? `✕ Сбросить фильтры таблицы (${cols})` : '✕ Сбросить сортировку таблицы';
+    const clear = $('fClearAll');
+    clear.textContent = cols ? `✕ Сбросить все фильтры (${cols})` : '✕ Сбросить все фильтры';
+    clear.disabled = !(n || $('fQ').value.trim());
+    // телефон: сортировка и фильтры столбцов — в этом же окне, шапка таблицы там занята шириной колонок
+    $('fSort').innerHTML = '<option value="">— новые сверху —</option>' + LOG_COLS.flatMap(c => [1, -1].map(d =>
+      `<option value="${c.k}:${d}"${LSORT.col === c.k && LSORT.dir === d ? ' selected' : ''}>${esc(colName(c.k))} ${d === 1 ? '▲' : '▼'}</option>`)).join('');
+    $('fColBtns').innerHTML = LOG_COLS.map(c => `<button type="button" class="btn btn-ghost${LFILT[c.k] ? ' on' : ''}" data-col="${c.k}">${esc(colName(c.k))}${LFILT[c.k] ? ' · ' + LFILT[c.k].size : ''} <span aria-hidden="true">▾</span></button>`).join('');
+    $('fToggle').title = `В списке: ${shown}`;
   }
 
   function setFiltersOpen(open) {
@@ -967,14 +1052,14 @@
     }
   }
 
-  // «Объём производства»: кузовов за неделю по TRIM и FL (/api/studs/volumes) — для процента в выгрузке
+  // «Объём производства»: кузовов за неделю по GA и BS (/api/studs/volumes) — для процента дефектности в «Аналитике» и в выгрузке
   async function openVolumes() {
     const btn = $('volOpen');
     btn.disabled = true;
     try {
       const r = await fetch('/api/studs/volumes').then(readJson);
       if (r.status !== 'success') throw new Error();
-      const cell = (w, line) => `<td><input type="text" inputmode="numeric" maxlength="5" autocomplete="off" data-week="${esc(w.week)}" data-line="${line}" value="${w[line] || ''}" aria-label="${line}, ${esc(w.week.slice(5))}"></td>`;
+      const cell = (w, line) => `<td><input type="text" inputmode="numeric" maxlength="5" autocomplete="off" data-week="${esc(w.week)}" data-line="${line}" value="${w[line] || ''}" aria-label="${esc(C.sources[line])}, ${esc(w.week.slice(5))}"></td>`;
       $('volBody').innerHTML = r.weeks.map(w => `<tr><td>${esc(w.week.slice(5))} <small class="text-muted">${esc(w.week.slice(0, 4))}</small></td>${cell(w, 'TRIM')}${cell(w, 'FL')}</tr>`).join('');
       say($('volStatus'), 'info', '');
       $('volDlg').showModal();
@@ -1025,24 +1110,32 @@
     $('revTitle').textContent = `Шпилька ${rec.stud_label} ·${rec.scheme_title || rec.scheme_code}`;
     $('revPhoto').src = rec.has_photo ? `/api/studs/records/${rec.id}/photo` : '';
     $('revPhoto').hidden = !rec.has_photo;
-    const info = [['Когда', fmtTime(rec.created_at)], ['VIN', rec.vin], ['Вид', rec.view_title], ['Артикул', rec.part],
-      ['Станция', rec.station || '—'], ['Оператор', rec.operator || '—'],
-      ['Источник', rec.source_label || '— (у оператора не задан участок FL / TRIM)']];
+    const info = [['GA / BS', rec.source_label || '— (у оператора не задано BS / GA)'], ['VIN код', rec.vin],
+      ['Модель', `${rec.model} · ${rec.scheme_title || rec.scheme_code}`], ['Дата выявления', `${fmtDay(rec.created_at)} · ${rec.week.slice(5)}`],
+      ['Расположение', rec.station_label || '—'],
+      ['Исполнитель', rec.operator || '—'], ['Вид', rec.view_title], ['Артикул', rec.part]];
     if (rec.reviewed_at) info.push(['Разобрал', `${rec.reviewer || '—'} · ${fmtTime(rec.reviewed_at)}`]);
     $('revInfo').innerHTML = info.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v || '—')}</dd>`).join('');
-    const opts = (map, cur) => '<option value="">— не выбрано —</option>' +
-      Object.entries(map).map(([k, v]) => `<option value="${esc(k)}"${k === cur ? ' selected' : ''}>${esc(v)}</option>`).join('');
-    $('revCat').innerHTML = opts(C.categories, rec.category);
+    const opts = (map, cur, order) => '<option value="">— не выбрано —</option>' +
+      order.filter(k => map[k]).map(k => [k, map[k]]).map(([k, v]) => `<option value="${esc(k)}"${k === cur ? ' selected' : ''}>${esc(v)}</option>`).join('');
+    $('revCat').innerHTML = opts(C.categories, rec.category, CAT_ORDER);
+    $('revPsrc').innerHTML = opts(C.probable_sources, rec.probable_source, SRC_ORDER);
+    showAutoSource();
     $('revComment').value = rec.comment || '';
     const can = C.can_review;
-    ['revCat', 'revComment'].forEach(id => { $(id).disabled = !can; });
+    ['revCat', 'revPsrc', 'revComment'].forEach(id => { $(id).disabled = !can; });
     $('revSave').hidden = !can;
-    $('revDelete').hidden = !canDelete(rec);
-    say($('revStatus'), 'info', can ? '' : 'Категорию ставят ИТО и УЗК.');
+    $('revDelete').hidden = !canDelete();
+    say($('revStatus'), 'info', can ? '' : 'Категорию и источник ставят ИТО и УЗК.');
     if (!dlg.open) {
       dlg.showModal();
       history.pushState({ studsDlg: 1 }, '');
     }
+  }
+
+  // источник не выбран — первая строка списка говорит, какой поставит сайт; зависит от категории
+  function showAutoSource() {
+    $('revPsrc').options[0].textContent = 'По категории: ' + C.auto_sources[revRec.line === 'FL' ? 'FL' : ''][$('revCat').value];
   }
 
   const closeDialogs = () => ['revDlg', 'volDlg'].forEach(id => { if ($(id).open) $(id).close(); });
@@ -1059,7 +1152,7 @@
     try {
       const res = await fetch('/api/studs/records/' + revRec.id, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ category: $('revCat').value, comment: $('revComment').value }),
+        body: JSON.stringify({ category: $('revCat').value, probable_source: $('revPsrc').value, comment: $('revComment').value }),
       }).then(readJson);
       if (res.status !== 'success') { say($('revStatus'), 'danger', esc(res.message || 'Не сохранено')); return; }
       toast('Сохранено');
@@ -1145,6 +1238,7 @@
     $('tabLog').hidden = !log;
     $('tabRecBtn').setAttribute('aria-selected', String(!log));
     $('tabLogBtn').setAttribute('aria-selected', String(log));
+    document.querySelector('.sp').classList.toggle('wide', log);
     if (log) loadLog();
   }
 
@@ -1254,13 +1348,28 @@
       if (b) deleteRecord(+b.dataset.del, () => { renderCarRecords(); refreshMarks(); });
     });
 
-    ['fStatus', 'fScheme', 'fFrom', 'fTo'].forEach(id => $(id).addEventListener('change', () => { updateFilterCount(); loadLog(); }));
+    ['fFrom', 'fTo'].forEach(id => $(id).addEventListener('change', loadLog));
+    document.querySelectorAll('.fper').forEach(b => b.addEventListener('click', () => setPeriod(b.dataset.p)));
+    ['logRefresh', 'logRefresh2'].forEach(id => $(id).addEventListener('click', loadLog));
+    $('logTabs').addEventListener('click', e => {
+      const b = e.target.closest('.dtab');
+      if (!b) return;
+      LTAB = b.dataset.tab;
+      logViewChanged();
+    });
+    $('fSort').addEventListener('change', () => {
+      const [col, dir] = $('fSort').value.split(':');
+      LSORT = col ? { col, dir: +dir } : { col: null, dir: 1 };
+      logViewChanged();
+    });
+    $('fColBtns').addEventListener('click', e => { const b = e.target.closest('[data-col]'); if (b) openLogFilter(b.dataset.col, b); });
+    $('logMore').addEventListener('click', e => { if (e.target.id === 'logNext') { logShown += LOG_PAGE; renderLog(); } });
     $('fToggle').addEventListener('click', () => setFiltersOpen(!$('logFilters').classList.contains('open')));
     $('colReset').addEventListener('click', () => { if (window.ColResize) ColResize.reset('studs-log'); toast('Ширина колонок — по умолчанию'); });
     compactMQ.addEventListener('change', () => { if (logRows.length) renderLog(); });   // фото-миниатюры — только на компьютере
     let qTimer = 0;
-    $('fQ').addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTimeout(loadLog, 350); });
-    $('fColClear').addEventListener('click', clearLogView);
+    $('fQ').addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTimeout(logViewChanged, 200); });
+    $('fClearAll').addEventListener('click', clearLogView);
     $('logExport').addEventListener('click', exportLog);
     // шапка таблицы: заголовок — сортировка (на телефоне заголовок тянут за ширину — не сортируем), ▾ — фильтр
     document.querySelector('table.sp-log thead').addEventListener('click', e => {
@@ -1277,6 +1386,8 @@
       const rec = logRows.find(r => r.id === +tr.dataset.id);
       if (rec) openReview(rec);
     });
+    // файла фото на сервере нет — слово вместо значка «битая картинка» (error не всплывает — ловим по пути вниз)
+    $('logBody').addEventListener('error', e => { if (e.target.matches('.sp-thumb')) e.target.replaceWith('нет файла'); }, true);
     $('logBody').addEventListener('keydown', e => {          // строка — как кнопка: Enter / пробел
       if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('tr[data-id]')) { e.preventDefault(); e.target.click(); }
     });
@@ -1288,6 +1399,7 @@
     $('volDlg').addEventListener('cancel', e => { e.preventDefault(); closeReview(); });
     $('volForm').addEventListener('submit', e => { e.preventDefault(); saveVolumes(); });
     $('revSave').addEventListener('click', saveReview);
+    $('revCat').addEventListener('change', showAutoSource);
     // окно записи закрыто: в журнале подсвечена строка, откуда пришли (на телефоне — среди десятков похожих)
     $('revDlg').addEventListener('close', () => {
       if ($('tabLog').hidden || !logRows.length) return;
@@ -1316,17 +1428,13 @@
       $('loadAlert').innerHTML = '<div class="alert alert-danger">Не удалось загрузить схемы. <button class="btn btn-ghost btn-sm" type="button" onclick="location.reload()">↻ Повторить</button></div>';
       return;
     }
-    $('fScheme').innerHTML = '<option value="">Все модели</option>' +
-      C.schemes.map(s => `<option value="${esc(s.code)}">${esc(s.title)}</option>`).join('');
-    // фильтры журнала переживают переход в другой раздел сайта (static/page-state.js);
-    // модель — после того, как список моделей заполнен
+    // фильтры журнала переживают переход в другой раздел сайта (static/page-state.js)
     if (window.PageState) {
-      const LOG_FILTERS = ['fStatus', 'fScheme', 'fQ', 'fFrom', 'fTo'];
+      const LOG_FILTERS = ['fQ', 'fFrom', 'fTo'];
       PageState.restoreFields('studs-log', LOG_FILTERS);
-      PageState.trackFields('studs-log', LOG_FILTERS);
+      logSnap = PageState.trackFields('studs-log', LOG_FILTERS);
       restoreLogView();
     }
-    updateFilterCount();
     // ширина колонок журнала на телефоне — своя у каждого (static/col-resize.js)
     if (window.ColResize) ColResize.attach(document.querySelector('table.sp-log'), { key: 'studs-log', enabled: compactMQ });
     $('volOpen').hidden = !C.can_review;
