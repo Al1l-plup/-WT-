@@ -1109,7 +1109,7 @@
     const dlg = $('revDlg');
     $('revTitle').textContent = `Шпилька ${rec.stud_label} ·${rec.scheme_title || rec.scheme_code}`;
     $('revPhoto').src = rec.has_photo ? `/api/studs/records/${rec.id}/photo` : '';
-    $('revPhoto').hidden = !rec.has_photo;
+    $('revPhotoBtn').hidden = !rec.has_photo;
     const info = [['GA / BS', rec.source_label || '— (у оператора не задано BS / GA)'], ['VIN код', rec.vin],
       ['Модель', `${rec.model} · ${rec.scheme_title || rec.scheme_code}`], ['Дата выявления', `${fmtDay(rec.created_at)} · ${rec.week.slice(5)}`],
       ['Расположение', rec.station_label || '—'],
@@ -1381,6 +1381,7 @@
     $('logBody').addEventListener('click', e => {
       if (e.target.id === 'logRetry') { loadLog(); return; }
       if (e.target.id === 'logClearCols') { clearLogView(); return; }
+      if (e.target.matches('.sp-thumb')) { PhotoZoom.open(e.target.src, e.target.alt); return; }   // маленькое фото — сразу крупно
       const tr = e.target.closest('tr[data-id]');
       if (!tr) return;
       const rec = logRows.find(r => r.id === +tr.dataset.id);
@@ -1392,6 +1393,7 @@
       if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('tr[data-id]')) { e.preventDefault(); e.target.click(); }
     });
     $('revClose').addEventListener('click', closeReview);
+    $('revPhotoBtn').addEventListener('click', () => PhotoZoom.open($('revPhoto').src, `Фото шпильки ${revRec.stud_label}`));
     $('revDlg').addEventListener('cancel', e => { e.preventDefault(); closeReview(); });
     window.addEventListener('popstate', closeDialogs);
     $('volOpen').addEventListener('click', openVolumes);

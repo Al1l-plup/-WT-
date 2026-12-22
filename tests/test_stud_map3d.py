@@ -368,3 +368,17 @@ def test_side_column_only_search_and_colour(app, client):
     with open(os.path.join(app.static_folder, 'studmap3d.js'), encoding='utf-8') as f:
         js = f.read()
     assert "if(!sel){c.hidden=true;c.innerHTML='';return}c.hidden=false;" in js and 'Нажмите на шпильку: увидите' not in js
+
+
+def test_total_studs_on_map(app, client):
+    """Сколько шпилек у модели — на самой карте (просьба 2026-12-22): всего, а на участке — сколько из них.
+    Число считается из studs.json модели, в коде его нет; меняется вместе с участком и моделью."""
+    _model(app, 'A13T')
+    html = client.get('/studs/3d').get_data(as_text=True)
+    assert html.index('id="pick"') < html.index('id="total"') < html.index('class="legend"')
+    assert 'html.fs .pick:not([hidden])~.bl{' in html                       # кнопка «Записать (N)» число не закрывает
+    with open(os.path.join(app.static_folder, 'studmap3d.js'), encoding='utf-8') as f:
+        js = f.read()
+    assert 'all=STUDS.studs.length,n=STUDS.studs.filter(s=>s.station===station).length' in js
+    assert 'station?`${station}: ${n} из ${all}`:`Всего шпилек: ${all}`' in js
+    assert 'renderStn();renderTotal();' in js[js.index('function applyStation'):js.index('function renderLayers')]

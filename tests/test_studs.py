@@ -1,6 +1,7 @@
 """Вкладка «Шпильки»: каталог, VIN, запись оператора, разбор ИТО/УЗК, удаление, картинки схем, права."""
 import io
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -427,6 +428,21 @@ def test_probable_source_migration_keeps_records(app, client):
         mod.upgrade()
         mod.downgrade()
         assert ran == [] and [tuple(r) for r in con.execute('SELECT * FROM stud_defect')] == before
+
+
+def test_photo_opens_large_and_zooms(client):
+    """Фото дефекта (просьба 2026-12-22) открывается крупно из окна записи и из таблицы: пальцами, колесом, закрыть — ✕ и Esc.
+    Скрипт — до studs.js: «назад» закрывает сначала фото, карточка под ним остаётся."""
+    page = client.get('/studs').get_data(as_text=True)
+    assert page.index('/static/photo-zoom.js?v=') < page.index('/static/studs.js?v=')
+    assert 'id="revPhotoBtn" aria-label="Открыть фото крупно"' in page
+    assert re.search(r'\.pz\{[^}]*touch-action:none', page)                    # страница под фото не увеличивается
+    assert re.search(r'\.pz-x\{[^}]*width:48px;height:48px', page)                   # кнопка — под палец
+    js = (ROOT / 'app' / 'static' / 'studs.js').read_text(encoding='utf-8')
+    assert "e.target.matches('.sp-thumb')) { PhotoZoom.open(" in js and "$('revPhotoBtn').addEventListener('click', () => PhotoZoom.open(" in js
+    zoom = client.get('/static/photo-zoom.js').get_data(as_text=True)
+    for part in ("addEventListener('wheel'", 'passive: false', "addEventListener('cancel'", 'e.stopImmediatePropagation()', 'Закрыть фото'):
+        assert part in zoom, part
 
 
 def test_records_say_how_many_there_are(client):

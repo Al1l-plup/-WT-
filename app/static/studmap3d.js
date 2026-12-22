@@ -207,6 +207,11 @@ function renderStn(){
 $('#stn').addEventListener('click',e=>{const b=e.target.closest('[data-st]');if(!b)return;const k=b.dataset.st;
   goHash(k)});
 addEventListener('hashchange',()=>{if(parseHash().model!==MODEL){location.reload();return}applyStation(hashSt())});
+// how many studs the model has and how many of them are on the chosen station — counted from studs.json
+function renderTotal(){
+  const all=STUDS.studs.length,n=STUDS.studs.filter(s=>s.station===station).length;
+  $('#total').hidden=!all;$('#total').textContent=station?`${station}: ${n} из ${all}`:`Всего шпилек: ${all}`;
+}
 let side='';
 // "Sides" of a station: studs that cannot be seen from one place. Split first by car side (two arches / body sides:
 // separate assemblies left and right), then by stud direction (top/bottom of the floor, engine side/cabin side of the dash).
@@ -272,7 +277,7 @@ function applyStation(st,instant){
   for(const a of ASM){asmOn[a.k]=need.includes(a.k);if(groups[a.k])groups[a.k].visible=asmOn[a.k]}
   need.forEach(ensureModel);
   $('#lbl').checked=labelsOn;$('#xray').checked=!!st;ptsMat.depthTest=!st;
-  renderAsm();renderStn();renderSides();sel=null;occPending=true;refresh();renderCard();status();changed();
+  renderAsm();renderStn();renderTotal();renderSides();sel=null;occPending=true;refresh();renderCard();status();changed();
   if(st&&stationSides(st).length){showSide('0',instant);return}
   const one=st&&STUDS.stations[st].view;                                  // all studs seen from one standard view
   if(one&&VIEWS[one]){const box=new THREE.Box3();for(const m of M)if(m.kind==='reg'&&m.rec.station===st)box.expandByPoint(m.base);box.expandByScalar(250);
