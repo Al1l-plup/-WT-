@@ -7,9 +7,10 @@
 import json
 import uuid
 
-from flask import Blueprint, current_app, jsonify, render_template, request
+from flask import Blueprint, current_app, jsonify, render_template, request, session
 
 from app.audit import (
+    RIGHTS_COLUMNS,
     create_restore_point,
     editable_tables,
     max_change_id,
@@ -70,7 +71,6 @@ def _natural_order(expr: str, direction: str) -> str:
 def _author() -> str:
     from urllib.parse import unquote
 
-    from flask import session
     if session.get('uname'):  # авторизованный пользователь — автор из входа
         return session['uname']
     data = request.get_json(silent=True) or {}
@@ -86,6 +86,32 @@ def _require_table(db, name: str):
         return None
     pk, cols = table_meta(db, name)
     return pk, public_columns(name, cols)
+
+
+# Записи журнала «Шпильки»: удаляют только те, кому администратор дал «Удаление записей», и не в обход — Редактором
+_STUD_RECORDS = ('stud_defect', 'stud_china', 'stud_history', 'stud_photo')
+
+
+def _no_right(table: str, cols=(), deleting=False):
+    """Ответ 403, если правка таблицы обходит личные права (их даёт администратор на «Пользователях»), иначе None."""
+    if not session.get('is_admin') and RIGHTS_COLUMNS.get(table, frozenset()) & set(cols):
+        msg = 'Права и логин меняет только администратор на странице «Пользователи»'
+    elif deleting and table in _STUD_RECORDS and not session.get('stud_delete'):
+        msg = 'Удалять записи шпилек нельзя: доступ даёт администратор на странице «Пользователи»'
+    elif table == 'stud_volume' and not session.get('stud_tools'):
+        msg = 'Объём производства: доступ даёт администратор на странице «Пользователи»'
+    else:
+        return None
+    return jsonify({'status': 'error', 'message': msg}), 403
+
+
+def _no_undo_right(db, where: str, value):
+    """То же для отката истории: отменить добавление записи — значит удалить её."""
+    for table, op in db.execute(f'SELECT DISTINCT table_name, op FROM change_log WHERE {where}', (value,)):
+        denied = _no_right(table, deleting=op == 'INSERT')
+        if denied:
+            return denied
+    return None
 
 
 def _fk_map(db, table: str) -> dict:
@@ -171,6 +197,9 @@ def insert_row(name):
     bad = [c for c in values if c not in cols]
     if bad:
         return jsonify({'status': 'error', 'message': f'Неизвестные колонки: {bad}'}), 400
+    denied = _no_right(name, values)
+    if denied:
+        return denied
     keys = list(values)
     try:
         _validate_business(db, name, values)
@@ -208,6 +237,9 @@ def update_row(name, pk_val):
     bad = [c for c in values if c not in cols]
     if bad:
         return jsonify({'status': 'error', 'message': f'Неизвестные колонки: {bad}'}), 400
+    denied = _no_right(name, values)
+    if denied:
+        return denied
     if not values:
         return jsonify({'status': 'error', 'message': 'Нет полей для обновления'}), 400
     try:
@@ -238,6 +270,9 @@ def delete_row(name, pk_val):
     if not meta:
         return jsonify({'status': 'error', 'message': 'Таблица недоступна'}), 404
     pk, _cols = meta
+    denied = _no_right(name, deleting=True)
+    if denied:
+        return denied
     try:
         since, batch = max_change_id(db), uuid.uuid4().hex
         removed = []
@@ -269,6 +304,9 @@ def batch_apply(name):
         bad = [c for c in ch.get('values', {}) if c not in cols]
         if bad:
             return jsonify({'status': 'error', 'message': f'Неизвестные колонки: {bad}'}), 400
+        denied = _no_right(name, ch.get('values', {}), deleting=ch.get('op') == 'delete')
+        if denied:
+            return denied
     try:
         since, batch = max_change_id(db), uuid.uuid4().hex
         counts = {'insert': 0, 'update': 0, 'delete': 0}
@@ -787,6 +825,9 @@ def history():
 @bp.route('/api/admin/history/<int:change_id>/revert', methods=['POST'])
 def revert(change_id):
     db = get_db()
+    denied = _no_undo_right(db, 'id=?', change_id)
+    if denied:
+        return denied
     try:
         ok = revert_change(db, change_id, author=_author())
         if not ok:
@@ -800,6 +841,9 @@ def revert(change_id):
 @bp.route('/api/admin/history/batch/<batch_id>/revert', methods=['POST'])
 def revert_batch_ep(batch_id):
     db = get_db()
+    denied = _no_undo_right(db, 'batch_id=?', batch_id)
+    if denied:
+        return denied
     try:
         n = revert_batch(db, batch_id, author=_author())
         if not n:
@@ -838,6 +882,9 @@ def add_restore_point():
 @bp.route('/api/admin/restore-points/<int:rp_id>/rollback', methods=['POST'])
 def rollback_restore_point(rp_id):
     db = get_db()
+    denied = _no_undo_right(db, 'id > (SELECT last_change_id FROM restore_point WHERE id=?)', rp_id)
+    if denied:
+        return denied
     try:
         n = rollback_to(db, rp_id, author=_author())
         return jsonify({'status': 'success', 'message': f'Откачено изменений: {n}', 'reverted': n})

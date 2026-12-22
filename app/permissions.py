@@ -97,6 +97,11 @@ def area_for_endpoint(endpoint: str | None) -> str | None:
     return _BP_AREA.get(endpoint.split('.', 1)[0])
 
 
+# Право на эти действия личное, его даёт администратор (worker.stud_tools, worker.stud_delete), и проверяет сам эндпоинт
+# (app/blueprints/studs.py). Отделу достаточно видеть раздел: иначе у ОТО (чтение) выданный доступ не действовал бы.
+_PERSONAL = {'studs.volumes_save', 'studs.history_load', 'studs.record_delete', 'studs.history_delete', 'studs.china_delete'}
+
+
 def can_access(dept: str | None, is_admin: bool, endpoint: str | None, method: str) -> bool:
     """Разрешён ли данному пользователю (отдел + флаг админа) вызов эндпоинта."""
     if is_admin:
@@ -109,7 +114,7 @@ def can_access(dept: str | None, is_admin: bool, endpoint: str | None, method: s
     perm = DEPARTMENT_PERMS.get(dept, {}).get(area)
     if perm is None:
         return False                     # раздел недоступен отделу
-    if method.upper() in WRITE_METHODS and perm != 'w':
+    if method.upper() in WRITE_METHODS and perm != 'w' and endpoint not in _PERSONAL:
         return False                     # запись при праве «только чтение»
     return True
 

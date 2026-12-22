@@ -7,16 +7,20 @@ QR читается в телефоне (static/vendor/jsQR.js) — фото QR 
   схемы видов      — data/uploads/studs/views/<view_key>.<ext>      (A13T-top.jpg)
   вид шпилек       — data/uploads/studs/parts/<деталь>_<цвет>.<ext> (09170071_blue.png), для легенды.
 
-«Китайские шпильки» — записи без номера шпильки: только VIN и фото (таблица stud_china, в конце файла).
+«Шпильки поставщика» — такие же записи журнала, но без номера шпильки и с источником «Поставщик/Китай»: лежат в своей
+таблице (stud_china — в конце файла), в «Журнале», «Аналитике», выгрузке и отчёте — вместе со всеми.
 """
 import io
+import json
 import os
 import uuid
 from datetime import date, datetime, timedelta
+from itertools import chain
+from pathlib import Path
 
 from flask import Blueprint, current_app, jsonify, render_template, request, send_file, session
 
-from app import stud_export
+from app import stud_export, stud_history, stud_report
 from app import studs as st
 from app.blueprints import stud_map3d as sm3
 from app.db import get_db
@@ -31,6 +35,11 @@ _MAGIC = ((b'\xff\xd8\xff', '.jpg'), (b'\x89PNG\r\n\x1a\n', '.png'))
 
 def _ctx():
     return session.get('uid'), session.get('dept'), bool(session.get('is_admin'))
+
+
+# Кнопки журнала и удаление записей — администратору и тем, кому он дал доступ на «Пользователях» (session — auth.py)
+_NO_TOOLS = 'Нет доступа: его даёт администратор на странице «Пользователи»'
+_NO_DELETE = 'Удалять записи нельзя: доступ даёт администратор на странице «Пользователи»'
 
 
 def _err(msg, code=400):
@@ -128,11 +137,14 @@ def catalog():
         'schemes': schemes, 'studs': studs, 'parts': parts, 'model_tokens': tokens,
         'categories': st.CATEGORIES, 'sources': st.SOURCES, 'probable_sources': st.PROBABLE_SOURCES,
         # какой источник сайт ставит сам: участок записи ('FL' или остальные — '') → вид дефекта → подпись
+        'photos_max': st.PHOTOS_MAX,
         'auto_sources': {line: {c: stud_export.probable_source(c, line) for c in ('', *st.CATEGORIES)} for line in ('FL', '')},
+        'china_areas': [{'code': k, 'title': v} for k, v in st.CHINA_AREAS.items()],     # порядок кнопок важен
         # схема → модель 3D-карты (только модели, что лежат на сервере); у схемы без неё — А-лист
         'map3d': sm3.scheme_models(),
         'can_review': st.can_review(dept, is_admin),
         'can_manage': can_manage,
+        'can_tools': bool(session.get('stud_tools')), 'can_delete': bool(session.get('stud_delete')),
         'uid': uid, 'is_admin': is_admin,
     })
 
@@ -257,6 +269,7 @@ _RECORD_SQL = """
     SELECT d.id, d.created_at, d.created_by, d.vin, d.vin_key, d.scheme_code, d.stud_no,
            COALESCE(s.shop_no, CAST(d.stud_no AS TEXT)) AS stud_label, d.station,
            d.photo IS NOT NULL AND d.photo <> '' AS has_photo,
+           (SELECT COUNT(*) FROM stud_photo p WHERE p.defect_id = d.id) AS more_photos,
            d.category, d.source, d.probable_source, d.comment, d.reviewed_at,
            sc.title AS scheme_title, v.title AS view_title, s.part,
            TRIM(COALESCE(w.surname,'') || ' ' || COALESCE(w.name,'')) AS operator, w.stud_line AS operator_line,
@@ -294,6 +307,7 @@ def _row_out(r):
     if not d.get('station'):                 # запись без станции (сделана до того, как станцию стали выводить) — выводим её
         d['station'] = _station(d['scheme_code'], d['stud_label'], None)
     d['has_photo'] = bool(d['has_photo'])
+    d['photos'] = d['has_photo'] + d.pop('more_photos')      # сколько всего: 0, 1 или несколько из галереи
     d['category_label'] = st.CATEGORIES.get(d['category'] or '', d['category'] or '')
     # источник — участок оператора: записанный в записи, у старых записей — текущий у оператора.
     # line — код из базы (FL / TRIM), по нему делит листы выгрузка; source_label — подпись на экране (BS / GA)
@@ -305,6 +319,24 @@ def _row_out(r):
     # probable_source — код выбранного при разборе (None — не выбран), подпись — он или обычный для вида дефекта
     d['probable_source_label'] = stud_export.probable_source(d['category'], d['line'], d['probable_source'])
     return d
+
+
+def _history(db, date_from=None, date_to=None):
+    """Прошлые недели из реестра Excel (stud_history) — теми же полями, что записи журнала, новые сверху.
+    excel — запись не сайта: без разбора, у неё свой адрес и номер в своей таблице; фото — из столбца «Изображение»."""
+    titles = {r['code']: r['title'] for r in db.execute('SELECT code, title FROM stud_scheme')}
+    out = []
+    for h in stud_history.rows(db, date_from, date_to):
+        scheme = sm3.MODEL_SCHEME.get(h['model'])
+        station = _station(scheme, h['stud'], h['station'])
+        raw = h.pop('raw')
+        out.append({**h, 'excel': True, 'reg_no': raw['reg_no'], 'reviewed_at': raw['loaded_at'], 'scheme_code': scheme,
+                    'scheme_title': titles.get(scheme), 'stud_label': h['stud'], 'station': station, 'source': h['line'],
+                    'station_label': stud_export.STATION_LABEL.get(station, station), 'has_photo': bool(raw['photo']), 'photos': int(bool(raw['photo'])),
+                    'source_label': st.SOURCES[h['line']], 'week': stud_history.week_key(h['day']),
+                    'category_label': st.CATEGORIES.get(h['category'], raw['category'] or ''),
+                    'probable_source_label': stud_export.probable_source(h['category'], h['line'], h['probable_source'])})
+    return out[::-1]
 
 
 def _operator_line(db, uid):
@@ -319,7 +351,8 @@ def records():
     разбор его проверяет по фото) | all, scheme, vin (рабочий ключ),
     q — номер шпильки (номер цеха; «7035» находит и «7035?») или часть VIN,
     date_from/date_to (YYYY-MM-DD). Новые сверху; limit — не больше RECORDS_MAX, total — сколько записей
-    подходит всего (журнал говорит, если загружены не все)."""
+    подходит всего (журнал говорит, если загружены не все). Вместе с ними — шпильки поставщика (china: true) и
+    прошлые недели из Excel (excel: true); в «не разобранных» и по одной машине (vin — полный VIN) строк Excel нет."""
     where, args = [], []
     if request.args.get('status') == 'new':
         where.append('d.reviewed_at IS NULL')
@@ -355,7 +388,34 @@ def records():
     if total == limit:
         total = db.execute('SELECT COUNT(*) FROM stud_defect d LEFT JOIN stud s ON s.stud_no = d.stud_no' + cond,
                            args).fetchone()[0]
+    span = request.args.get('date_from'), request.args.get('date_to')
+    new, vin = request.args.get('status') == 'new', request.args.get('vin')
+    more = _china_rows(db, *span, vin=vin, new=new) + ([] if new or vin else _history(db, *span))
+    more = [r for r in more if request.args.get('scheme') in (None, '', r['scheme_code'])
+            and (not q or q.rstrip('?') == r['stud_label'] or st.vin_key(q) in r['vin_key'])]
+    if more:
+        total += len(more)
+        rows = sorted(rows + more, key=lambda r: r['created_at'], reverse=True)[:limit]
     return jsonify({'status': 'success', 'records': rows, 'total': total})
+
+
+@bp.route('/api/studs/days')
+def days():
+    """Сколько дефектов в каждый день — для «ленты недель» над журналом (static/week-strip.js), отдельно по вкладкам:
+    all, ga, bs, cn (шпильки поставщика), none (без GA / BS). Правила — те же, что у вкладок (LOG_TABS в
+    static/studs.js); строка прошлых недель из Excel идёт с её количеством. Дни без записей не перечислены."""
+    db = get_db()
+    rows = [{**dict(r), 'supplier': table == 'stud_china'} for table in ('stud_defect', 'stud_china') for r in db.execute(
+        f"""SELECT substr(d.created_at, 1, 10) AS day, d.source, w.stud_line AS operator_line, COUNT(*) AS qty
+            FROM {table} d LEFT JOIN worker w ON w.UniqueID = d.created_by GROUP BY 1, 2, 3""")]
+    for r in rows:
+        _set_line(r)
+    out = {}
+    for r in chain(rows, stud_history.rows(db)):
+        day = out.setdefault(r['day'], dict.fromkeys(('all', 'ga', 'bs', 'cn', 'none'), 0))
+        for tab in ('all', {'TRIM': 'ga', 'FL': 'bs'}.get(r['line'], 'none'), *(['cn'] if r['supplier'] else [])):
+            day[tab] += r['qty']
+    return jsonify({'status': 'success', 'today': date.today().isoformat(), 'days': out})
 
 
 def _volumes(db):
@@ -368,7 +428,8 @@ def _volumes(db):
 
 def _volume_weeks(db):
     """Недели журнала — те же, что столбцы выгрузки: от первой записи до текущей, свежие сверху."""
-    first = db.execute('SELECT MIN(created_at) FROM stud_defect').fetchone()[0]
+    first = db.execute('SELECT MIN(at) FROM (SELECT MIN(created_at) AS at FROM stud_defect '
+                       'UNION ALL SELECT MIN(created_at) FROM stud_china UNION ALL SELECT MIN(day) FROM stud_history)').fetchone()[0]
     today = date.today()
     return stud_export.weeks_between(date.fromisoformat(first[:10]) if first else today, today)[::-1]
 
@@ -376,6 +437,8 @@ def _volume_weeks(db):
 @bp.route('/api/studs/volumes')
 def volumes():
     """Объём производства (кузовов за неделю) по GA и BS (коды TRIM и FL) для окна «Объём производства»."""
+    if not session.get('stud_tools'):
+        return _err(_NO_TOOLS, 403)
     db = get_db()
     known = _volumes(db)
     return jsonify({'status': 'success', 'weeks': [
@@ -385,10 +448,10 @@ def volumes():
 @bp.route('/api/studs/volumes', methods=['PUT'])
 def volumes_save():
     """Сохранить изменённые клетки: {items: [{line, week, bodies}]}; bodies пустой — убрать число.
-    Всё или ничего: одна неверная клетка — не сохраняется ни одна. Права — как у разбора записей."""
-    uid, dept, is_admin = _ctx()
-    if not st.can_review(dept, is_admin):
-        return _err('Объём производства вводят ИТО, УЗК и WeldTeam', 403)
+    Всё или ничего: одна неверная клетка — не сохраняется ни одна."""
+    if not session.get('stud_tools'):
+        return _err(_NO_TOOLS, 403)
+    uid = _ctx()[0]
     db = get_db()
     weeks = set(_volume_weeks(db))
     items = (request.get_json(silent=True) or {}).get('items')
@@ -420,10 +483,19 @@ def volumes_save():
 
 @bp.route('/api/studs/export.xlsx')
 def records_export():
-    """Весь журнал одним файлом Excel в форме реестра цеха (app/stud_export.py): GA и BS — реестр,
-    WEEKLY ANALYSIS, DASHBOARD. Фильтры журнала не действуют: недельный анализ верен только по всем записям."""
+    """Журнал одним файлом Excel в форме реестра цеха (app/stud_export.py): GA и BS — реестр, WEEKLY ANALYSIS,
+    DASHBOARD. weeks — недели через запятую (2026-W51,2026-W52), нет — весь журнал. Остальные фильтры журнала не
+    действуют: недельный анализ верен только по всем записям недели."""
+    if not session.get('stud_tools'):
+        return _err(_NO_TOOLS, 403)
+    try:
+        weeks = stud_export.parse_weeks(request.args.get('weeks'))
+    except stud_export.BadWeeks as e:
+        return _err(str(e))
     db = get_db()
     photos = {r['id']: r['photo'] for r in db.execute("SELECT id, photo FROM stud_defect WHERE COALESCE(photo,'') <> ''")}
+    old = {r['id']: os.path.join(_dir('history'), r['photo'])
+           for r in db.execute('SELECT id, photo FROM stud_history WHERE photo IS NOT NULL')}
     folder = _dir('photos')
     recs = []
     for r in db.execute(_RECORD_SQL + ' ORDER BY d.id'):
@@ -433,19 +505,84 @@ def records_export():
                      'model': sm3.SCHEME_MODEL.get(d['scheme_code'], d['scheme_code']), 'category': d['category'],
                      'line': d['line'], 'probable_source': d['probable_source'], 'station': d['station'], 'stud': d['stud_label'],
                      'operator': d['operator'], 'photo': os.path.join(folder, os.path.basename(photo)) if photo else None})
+    recs += [{'id': h['id'], 'created_at': h['created_at'], 'vin_key': h['vin_key'], 'model': h['model'],
+              'category': h['category'], 'line': h['line'], 'probable_source': h['probable_source'], 'station': h['station'],
+              'stud': h['stud'], 'operator': h['operator'], 'photo': old.get(h['id']), 'qty': h['qty']} for h in _history(db)]
+    recs += [{**{k: c[k] for k in ('id', 'created_at', 'vin_key', 'model', 'category', 'line', 'probable_source', 'station', 'operator')},
+              'stud': None, 'photo': os.path.join(_dir('china'), os.path.basename(_china_photos(db, c['id'])[0]))} for c in _china_rows(db)]
+    if weeks and not any(stud_export.week_key(date.fromisoformat(r['created_at'][:10])) in weeks for r in recs):
+        return _err('За выбранные недели записей нет', 404)
     try:
-        data = stud_export.build(recs, volumes=_volumes(db))
+        data = stud_export.build(recs, volumes=_volumes(db), weeks=weeks)
     except Exception as e:  # noqa: BLE001
         return api_error(e)
     return send_file(io.BytesIO(data), as_attachment=True, max_age=0,
-                     download_name=f'Stud Defect Register {datetime.now():%Y-%m-%d}.xlsx',
+                     download_name=f'Stud Defect Register {stud_export.weeks_name(weeks) + " " if weeks else ""}{datetime.now():%Y-%m-%d}.xlsx',
                      mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+
+
+@bp.route('/api/studs/report')
+def report():
+    """Числа отчёта за день или неделю: days — от одного до семи дней одной недели через запятую
+    (app/stud_report.py); страницы PDF рисует app/static/studs-report.js."""
+    if not session.get('stud_tools'):
+        return _err(_NO_TOOLS, 403)
+    try:
+        days = stud_report.parse_days(request.args.get('days'), date.today())
+    except stud_report.BadDays as e:
+        return _err(str(e))
+    db = get_db()
+    span = (days[0].isoformat(), days[-1].isoformat() + 'T99')
+    rows = [_row_out(r) for r in db.execute(_RECORD_SQL + ' WHERE d.created_at >= ? AND d.created_at < ? ORDER BY d.id DESC', span)]
+    rows += _china_rows(db, days[0].isoformat(), days[-1].isoformat()) + _history(db, days[0].isoformat(), days[-1].isoformat())
+    return jsonify({'status': 'success', 'report': stud_report.build(rows, days, _volumes(db))})
+
+
+def _one_at_a_time(db):
+    """Проверка «уже записано» и сама запись — без чужой записи между ними: одно и то же, пришедшее дважды в один миг
+    (повтор после обрыва, двое у одной машины), иначе легло бы двумя строками. Отпускает commit или конец запроса."""
+    if not db.in_transaction:
+        db.execute('BEGIN IMMEDIATE')
+
+
+def _sent_photos():
+    """Фото из запроса (одно с камеры или несколько из галереи): {имя будущего файла: содержимое}, текст ошибки."""
+    files = [f for f in request.files.getlist('photo') if f.filename]
+    if not files:
+        return {}, 'Сделайте фото шпильки'
+    if len(files) > st.PHOTOS_MAX:
+        return {}, f'Можно не больше {st.PHOTOS_MAX} фото за раз'
+    photos = {}
+    for f in files:
+        data = f.read()
+        ext = _image_kind(data[:16])
+        if not ext:
+            if data[4:8] == b'ftyp':          # HEIC/HEIF из галереи: сайт и Excel его не откроют
+                return {}, 'Фото в формате HEIC сайт не открывает — снимите кнопкой «Сфотографировать»'
+            return {}, 'Фото не похоже на снимок (нужен JPG/PNG/WEBP)'
+        photos[f'{uuid.uuid4().hex}{ext}'] = data
+    return photos, None
+
+
+def _save_photos(kind, photos):
+    for name, data in photos.items():
+        with open(os.path.join(_dir(kind), name), 'wb') as out:
+            out.write(data)
+
+
+def _remove_photos(kind, names):
+    for name in names:
+        try:
+            os.remove(os.path.join(_dir(kind), os.path.basename(name)))
+        except OSError:
+            pass
 
 
 @bp.route('/api/studs/records', methods=['POST'])
 def record_create():
     """Новая запись: VIN (как прочитан), схема, номер шпильки, вид дефекта (category — код из
-    st.CATEGORIES, обязательно: оператор выбирает его до фото), фото шпильки (обязательно),
+    st.CATEGORIES, обязательно: оператор выбирает его до фото), фото шпильки — одно или несколько полей photo,
+    до st.PHOTOS_MAX (первое — в stud_defect.photo, остальные — в stud_photo),
     card_qr — сырой текст QR карты (если машину записали по QR). Разбор ИТО/УЗК (PATCH) вид
     дефекта может поправить; до разбора запись — «не разобрано» (reviewed_at пуст).
 
@@ -479,28 +616,24 @@ def record_create():
         return _err('Нет такой шпильки')
     if stud['scheme_code'] != scheme:
         return _err('Шпилька не с этой схемы — обновите страницу')
+    photos, bad = _sent_photos()
+    if bad:
+        return _err(bad)
+    _one_at_a_time(db)
     dup = db.execute('SELECT id FROM stud_defect WHERE vin_key=? AND stud_no=? AND created_at>=? '
                      'ORDER BY id DESC LIMIT 1', (key, stud_no, _ts_minus(st.DUPLICATE_WINDOW_MINUTES))).fetchone()
     if dup:
         return jsonify({'status': 'success', 'message': f'Шпилька {stud["label"]} на этой машине уже записана',
                         'duplicate': True, 'record': _record(db, dup['id'])})
-    f = request.files.get('photo')
-    if not f or not f.filename:
-        return _err('Сделайте фото шпильки')
-    head = f.stream.read(16)
-    f.stream.seek(0)
-    ext = _image_kind(head)
-    if not ext:
-        return _err('Фото не похоже на снимок (нужен JPG/PNG/WEBP)')
-    fname = f'{uuid.uuid4().hex}{ext}'
-    path = os.path.join(_dir('photos'), fname)
+    names = list(photos)
     try:
-        f.save(path)
+        _save_photos('photos', photos)
         now = _now()
         cur = db.execute('INSERT INTO stud_defect (created_at, created_by, vin, vin_key, scheme_code, stud_no, station, '
                          'category, source, photo, card_qr) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
                          (now, uid, raw_vin, key, scheme, stud_no, _station(scheme, stud['label'], stud['station']),
-                          category, _operator_line(db, uid), fname, card_qr))
+                          category, _operator_line(db, uid), names[0], card_qr))
+        db.executemany('INSERT INTO stud_photo (defect_id, photo) VALUES (?,?)', [(cur.lastrowid, n) for n in names[1:]])
         db.execute('INSERT OR IGNORE INTO stud_vin_prefix (prefix, scheme_code, created_at, created_by) VALUES (?,?,?,?)',
                    (st.vin_prefix(key), scheme, now, uid))
         if token:   # незнакомая модель из QR: выбор оператора запоминается — дальше схема откроется сама
@@ -511,16 +644,19 @@ def record_create():
                         'record': _record(db, cur.lastrowid)})
     except Exception as e:  # noqa: BLE001
         db.rollback()
-        try:
-            os.remove(path)
-        except OSError:
-            pass
+        _remove_photos('photos', names)
         return api_error(e)
 
 
 @bp.route('/api/studs/records/<int:rid>/photo')
-def record_photo(rid):
-    r = get_db().execute('SELECT photo FROM stud_defect WHERE id=?', (rid,)).fetchone()
+@bp.route('/api/studs/records/<int:rid>/photo/<int:n>')
+def record_photo(rid, n=0):
+    """Фото записи; n — какое по счёту из остальных (1 — второе фото)."""
+    db = get_db()
+    if n:
+        r = db.execute('SELECT photo FROM stud_photo WHERE defect_id=? ORDER BY id LIMIT 1 OFFSET ?', (rid, n - 1)).fetchone()
+    else:
+        r = db.execute('SELECT photo FROM stud_defect WHERE id=?', (rid,)).fetchone()
     if not r or not r['photo']:
         return _err('Фото не найдено', 404)
     p = os.path.join(_dir('photos'), os.path.basename(r['photo']))
@@ -563,33 +699,127 @@ def record_review(rid):
 
 @bp.route('/api/studs/records/<int:rid>', methods=['DELETE'])
 def record_delete(rid):
-    """Удалить ошибочную запись вместе с фото — только администратор: оператор свои записи не удаляет."""
-    if not _ctx()[2]:
-        return _err('Удалить запись может только администратор', 403)
+    """Удалить ошибочную запись вместе с фото. Нужен личный доступ «Удаление записей»: оператор свои записи не удаляет."""
+    if not session.get('stud_delete'):
+        return _err(_NO_DELETE, 403)
     db = get_db()
     r = db.execute('SELECT photo FROM stud_defect WHERE id=?', (rid,)).fetchone()
     if not r:
         return _err('Запись не найдена', 404)
+    names = [p['photo'] for p in (r, *db.execute('SELECT photo FROM stud_photo WHERE defect_id=?', (rid,))) if p['photo']]
     try:
+        db.execute('DELETE FROM stud_photo WHERE defect_id=?', (rid,))
         db.execute('DELETE FROM stud_defect WHERE id=?', (rid,))
         db.commit()
     except Exception as e:  # noqa: BLE001
         db.rollback()
         return api_error(e)
-    if r['photo']:
-        try:
-            os.remove(os.path.join(_dir('photos'), os.path.basename(r['photo'])))
-        except OSError:
-            pass
+    _remove_photos('photos', names)
     return jsonify({'status': 'success', 'message': 'Запись удалена'})
 
 
-# ── «Китайские шпильки»: фото по VIN ────────────────────────────────────────
-# Шпилька без номера цеха: оператор даёт только VIN и фото, вид дефекта ставят при разборе. Записи — в своей
-# таблице (stud_china), поэтому в проценты, «Аналитику» и выгрузку в Excel не попадают.
+# ── прошлые недели из реестра Excel ─────────────────────────────────────────
+
+@bp.route('/api/studs/history', methods=['POST'])
+def history_load():
+    """Реестр цеха (file, .xlsx) → записи прошлых недель, которых на сайте нет (app/stud_history.py). Без apply — только
+    сверка, база не меняется. apply=1 — добавить новые и те похожие, что отметил человек (add — JSON-список ref);
+    сверка идёт заново: между показом и нажатием на сайте могла появиться запись. Объём производства — только в
+    пустые клетки. Записи сайта не меняются, повторная загрузка того же файла ничего не добавляет. Фото из столбца
+    «Изображение» — добавленным строкам и тем, что загружены раньше, но ещё без фото."""
+    if not session.get('stud_tools'):
+        return _err(_NO_TOOLS, 403)
+    uid = _ctx()[0]
+    f = request.files.get('file')
+    if not f or not f.filename:
+        return _err('Выберите файл реестра')
+    try:
+        add = set(json.loads(request.form.get('add') or '[]'))
+    except (ValueError, TypeError):
+        return _err('Список отмеченных записей не читается — выберите файл ещё раз')
+    try:
+        rows, volumes, skipped = stud_history.read_register(f.stream)
+    except stud_history.BadRegister as e:
+        return _err(str(e))
+    db = get_db()
+    known = [{**_row_out(r), 'day': r['created_at'][:10], 'stud': r['stud_label']} for r in db.execute(_RECORD_SQL)]
+    known += [{**c, 'day': c['created_at'][:10], 'stud': ''} for c in _china_rows(db)]
+    known += [{**h, 'excel': h['raw']} for h in stud_history.rows(db)]
+    checked = stud_history.compare(rows, known, date.today())
+    have = _volumes(db)
+    volumes = {k: v for k, v in volumes.items() if k[1] < stud_history.week_key(_now()) and k[1] not in have[k[0]]}
+    fresh = [r for r in checked if r['status'] == 'new' or r['status'] == 'similar' and r['ref'] in add]
+    bare = [r for r in checked if r['status'] == 'loaded' and not r['match']['excel']['photo']]
+    shots = {ref: data for ref, data in stud_history.photos(f.stream, fresh + bare).items() if _image_kind(data[:16])}
+    if request.form.get('apply') == '1':
+        now = _now()
+        names = {ref: f'{uuid.uuid4().hex}{_image_kind(data[:16])}' for ref, data in shots.items()}
+        try:
+            _save_photos('history', {names[ref]: data for ref, data in shots.items()})
+            stud_history.save(db, fresh, now, uid, names)
+            db.executemany('UPDATE stud_history SET photo=? WHERE id=?',
+                           [(names[r['ref']], r['match']['id']) for r in bare if r['ref'] in names])
+            db.executemany('INSERT INTO stud_volume (line, week, bodies, updated_at, updated_by) VALUES (?,?,?,?,?)',
+                           [(line, week, n, now, uid) for (line, week), n in volumes.items()])
+            db.commit()
+        except Exception as e:  # noqa: BLE001
+            db.rollback()
+            _remove_photos('history', names.values())
+            return api_error(e)
+        parts = [f'записей: {len(fresh)}' if fresh or not names else '', f'фото: {len(names)}' if names else '',
+                 f'объём производства, недель: {len({w for _, w in volumes})}' if volumes else '']
+        return jsonify({'status': 'success', 'added': len(fresh), 'photos': len(names),
+                        'message': 'Добавлено ' + ' · '.join(p for p in parts if p)})
+
+    def side(r, vin, stud, station, category):
+        return {'day': r['day'], 'line': st.SOURCES.get(r['line'], ''), 'vin': vin, 'stud': stud or '', 'station': stud_export.STATION_LABEL.get(station, station) or '',
+                'category': st.CATEGORIES.get(category, '')}
+    similar = [{'ref': r['ref'], 'line': st.SOURCES[r['line']], 'reg_no': r['reg_no'], 'qty': r['qty'],
+                'excel': side(r, r['vin'] or '', r['stud'], r['station'], stud_history.category_code(r['category'])),
+                'site': side(r['match'], r['match']['vin'][-4:], r['match']['stud'], r['match']['station'], r['match']['category']),
+                'from_excel': bool(r['match'].get('excel'))} for r in checked if r['status'] == 'similar']
+    count = {s: sum(r['status'] == s for r in checked) for s in ('new', 'same', 'loaded', 'similar', 'later')}
+    return jsonify({'status': 'success', 'count': count, 'photos': len(shots), 'similar': similar, 'sources': st.SOURCES,
+                    'weeks': stud_history.by_week(checked), 'volumes': sorted({w for _, w in volumes}),
+                    'skipped': [f'{st.SOURCES[r["line"]]} №{r["reg_no"]}: {why}' for r, why in skipped]})
+
+
+@bp.route('/api/studs/history/<int:rid>/photo')
+def history_photo(rid):
+    r = get_db().execute('SELECT photo FROM stud_history WHERE id=?', (rid,)).fetchone()
+    p = os.path.join(_dir('history'), os.path.basename(r['photo'])) if r and r['photo'] else None
+    if not p or not os.path.isfile(p):
+        return _err('Фото не найдено', 404)
+    return send_file(p, max_age=86400)
+
+
+@bp.route('/api/studs/history/<int:rid>', methods=['DELETE'])
+def history_delete(rid):
+    """Убрать с сайта одну запись, загруженную из Excel, вместе с фото. Доступ — как у обычных записей."""
+    if not session.get('stud_delete'):
+        return _err(_NO_DELETE, 403)
+    db = get_db()
+    r = db.execute('SELECT photo FROM stud_history WHERE id=?', (rid,)).fetchone()
+    if not r:
+        return _err('Запись не найдена', 404)
+    try:
+        db.execute('DELETE FROM stud_history WHERE id=?', (rid,))
+        db.commit()
+    except Exception as e:  # noqa: BLE001
+        db.rollback()
+        return api_error(e)
+    _remove_photos('history', [r['photo']] if r['photo'] else [])
+    return jsonify({'status': 'success', 'message': 'Запись удалена'})
+
+
+# ── «Шпильки поставщика»: фото по VIN ────────────────────────────────────────
+# Обычная запись журнала (решение 2026-12-22): вкладки GA / BS, проценты, «Аналитика», Excel и отчёт — как у всех.
+# Отличия два: номера шпильки нет, источник всегда «Поставщик/Китай». Таблица своя (stud_china), потому что у
+# stud_defect номер и модель обязательны; участок кузова оператор выбирает сам — по номеру его не вывести.
 
 _CHINA_SQL = """
-    SELECT d.id, d.created_at, d.created_by, d.vin, d.vin_key, d.scheme_code, d.source, d.card_qr,
+    SELECT d.id, d.created_at, d.created_by, d.vin, d.vin_key, d.scheme_code, d.station, d.source, d.card_qr,
+           1 + (SELECT COUNT(*) FROM stud_photo p WHERE p.china_id = d.id) AS photos,
            d.category, d.comment, d.reviewed_at, sc.title AS scheme_title,
            TRIM(COALESCE(w.surname,'') || ' ' || COALESCE(w.name,'')) AS operator, w.stud_line AS operator_line,
            TRIM(COALESCE(rw.surname,'') || ' ' || COALESCE(rw.name,'')) AS reviewer
@@ -608,7 +838,10 @@ def _china_out(r):
     d['model'] = sm3.SCHEME_MODEL.get(d['scheme_code'], d['scheme_code']) or token or ''
     d['category_label'] = st.CATEGORIES.get(d['category'] or '', d['category'] or '')
     d['week'] = stud_export.week_key(datetime.fromisoformat(d['created_at']).date())
-    d['has_photo'] = d['china'] = True
+    d['station_label'] = d['station']
+    d['stud_no'], d['stud_label'] = None, ''
+    d['probable_source'], d['probable_source_label'] = 'supplier', st.PROBABLE_SOURCES['supplier']
+    d['has_photo'] = d['china'] = d['supplier'] = True
     return d
 
 
@@ -617,29 +850,23 @@ def _china(db, rid):
     return _china_out(r) if r else None
 
 
-@bp.route('/api/studs/china')
-def china_records():
-    """Записи «Китайские шпильки», новые сверху. Фильтры: vin (рабочий ключ), date_from/date_to (YYYY-MM-DD);
-    limit — не больше RECORDS_MAX, total — сколько записей подходит всего."""
-    where, args = [], []
-    for cond, value in (('d.vin_key = ?', st.vin_key(request.args.get('vin'))),
-                        ('d.created_at >= ?', request.args.get('date_from')),
-                        ('d.created_at < ?', request.args.get('date_to') and request.args['date_to'] + 'T99')):
+def _china_rows(db, date_from=None, date_to=None, vin=None, new=False):
+    """Шпильки поставщика теми же полями, что записи журнала, новые сверху; new — только не разобранные."""
+    where, args = ['d.reviewed_at IS NULL'] if new else [], []
+    for cond, value in (('d.vin_key = ?', st.vin_key(vin)), ('d.created_at >= ?', date_from),
+                        ('d.created_at < ?', date_to and date_to + 'T99')):
         if value:
             where.append(cond)
             args.append(value)
-    limit = max(1, min(request.args.get('limit', 300, type=int), RECORDS_MAX))
-    cond = ' WHERE ' + ' AND '.join(where) if where else ''
-    db = get_db()
-    rows = [_china_out(r) for r in db.execute(_CHINA_SQL + cond + ' ORDER BY d.id DESC LIMIT ?', (*args, limit))]
-    total = db.execute('SELECT COUNT(*) FROM stud_china d' + cond, args).fetchone()[0]
-    return jsonify({'status': 'success', 'records': rows, 'total': total})
+    return [_china_out(r) for r in db.execute(
+        _CHINA_SQL + (' WHERE ' + ' AND '.join(where) if where else '') + ' ORDER BY d.id DESC', args)]
 
 
 @bp.route('/api/studs/china', methods=['POST'])
 def china_create():
-    """Новая запись: VIN (как прочитан) и фото; scheme_code — если модель известна, card_qr — если был QR.
-    Фотографий одной машины может быть несколько. То же самое фото той же машины в течение
+    """Новая запись: VIN (как прочитан), station — участок кузова (st.CHINA_AREAS), category — вид дефекта (как у обычной
+    записи) и фото; scheme_code — если модель известна, card_qr — если был QR. Полей photo может быть несколько (до
+    st.PHOTOS_MAX) — все фото в одной записи. Те же фото той же машины, участка и вида дефекта в течение
     DUPLICATE_WINDOW_MINUTES — повтор отправки после обрыва связи, а не новая запись."""
     uid = _ctx()[0]
     raw_vin = (request.form.get('vin') or '').strip()
@@ -653,55 +880,60 @@ def china_create():
     scheme = (request.form.get('scheme_code') or '').strip() or None
     if scheme and not db.execute('SELECT 1 FROM stud_scheme WHERE code=?', (scheme,)).fetchone():
         return _err('Нет такой модели — обновите страницу')
-    f = request.files.get('photo')
-    if not f or not f.filename:
-        return _err('Сделайте фото шпильки')
-    data = f.read()
-    ext = _image_kind(data[:16])
-    if not ext:
-        return _err('Фото не похоже на снимок (нужен JPG/PNG/WEBP)')
-    folder = _dir('china')
-    for r in db.execute('SELECT id, photo FROM stud_china WHERE vin_key=? AND created_at>=?',
-                        (key, _ts_minus(st.DUPLICATE_WINDOW_MINUTES))).fetchall():
+    station = (request.form.get('station') or '').strip()
+    if station not in st.CHINA_AREAS:
+        return _err('Выберите участок')
+    category = (request.form.get('category') or '').strip()
+    if category not in st.CATEGORIES:
+        return _err('Выберите вид дефекта')
+    photos, bad = _sent_photos()
+    if bad:
+        return _err(bad)
+    _one_at_a_time(db)
+    for r in db.execute('SELECT id FROM stud_china WHERE vin_key=? AND station=? AND category=? AND created_at>=?',
+                        (key, station, category, _ts_minus(st.DUPLICATE_WINDOW_MINUTES))).fetchall():
         try:
-            with open(os.path.join(folder, r['photo']), 'rb') as old:
-                same = old.read() == data
+            old = [Path(_dir('china'), name).read_bytes() for name in _china_photos(db, r['id'])]
         except OSError:
-            same = False
-        if same:
+            continue
+        if old == list(photos.values()):
             return jsonify({'status': 'success', 'message': 'Это фото уже записано', 'duplicate': True,
                             'record': _china(db, r['id'])})
-    fname = f'{uuid.uuid4().hex}{ext}'
-    path = os.path.join(folder, fname)
+    names = list(photos)
     try:
-        with open(path, 'wb') as out:
-            out.write(data)
-        cur = db.execute('INSERT INTO stud_china (created_at, created_by, vin, vin_key, scheme_code, source, photo, card_qr) '
-                         'VALUES (?,?,?,?,?,?,?,?)',
-                         (_now(), uid, raw_vin, key, scheme, _operator_line(db, uid), fname, card_qr))
+        _save_photos('china', photos)
+        cur = db.execute('INSERT INTO stud_china (created_at, created_by, vin, vin_key, scheme_code, station, category, '
+                         'source, photo, card_qr) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                         (_now(), uid, raw_vin, key, scheme, station, category, _operator_line(db, uid), names[0], card_qr))
+        db.executemany('INSERT INTO stud_photo (china_id, photo) VALUES (?,?)', [(cur.lastrowid, n) for n in names[1:]])
         db.commit()
-        return jsonify({'status': 'success', 'message': 'Записано: китайская шпилька', 'record': _china(db, cur.lastrowid)})
+        return jsonify({'status': 'success', 'message': f'Записано: шпилька поставщика · {station}',
+                        'record': _china(db, cur.lastrowid)})
     except Exception as e:  # noqa: BLE001
         db.rollback()
-        try:
-            os.remove(path)
-        except OSError:
-            pass
+        _remove_photos('china', names)
         return api_error(e)
 
 
+def _china_photos(db, rid):
+    """Имена всех фото записи: первое — в stud_china, остальные — в stud_photo."""
+    return [r['photo'] for r in (*db.execute('SELECT photo FROM stud_china WHERE id=?', (rid,)),
+                                 *db.execute('SELECT photo FROM stud_photo WHERE china_id=? ORDER BY id', (rid,)))]
+
+
 @bp.route('/api/studs/china/<int:rid>/photo')
-def china_photo(rid):
-    r = get_db().execute('SELECT photo FROM stud_china WHERE id=?', (rid,)).fetchone()
-    p = r and os.path.join(_dir('china'), r['photo'])
-    if not p or not os.path.isfile(p):
+@bp.route('/api/studs/china/<int:rid>/photo/<int:n>')
+def china_photo(rid, n=0):
+    """Фото записи; n — какое по счёту из остальных (1 — второе фото)."""
+    p = [os.path.join(_dir('china'), name) for name in _china_photos(get_db(), rid)][n:n + 1]
+    if not p or not os.path.isfile(p[0]):
         return _err('Фото не найдено', 404)
-    return send_file(p, max_age=86400)
+    return send_file(p[0], max_age=86400)
 
 
 @bp.route('/api/studs/china/<int:rid>', methods=['PATCH'])
 def china_review(rid):
-    """Разбор по фото: вид дефекта и комментарий. Права — как у разбора обычных записей."""
+    """Разбор по фото: вид дефекта и комментарий; источник у шпильки поставщика один. Права — как у обычных записей."""
     uid, dept, is_admin = _ctx()
     if not st.can_review(dept, is_admin):
         return _err('Разбирают записи ИТО и УЗК', 403)
@@ -726,21 +958,19 @@ def china_review(rid):
 
 @bp.route('/api/studs/china/<int:rid>', methods=['DELETE'])
 def china_delete(rid):
-    """Удалить ошибочную запись вместе с фото — только администратор, как у обычных записей."""
-    if not _ctx()[2]:
-        return _err('Удалить запись может только администратор', 403)
+    """Удалить ошибочную запись вместе с фото. Доступ — как у обычных записей."""
+    if not session.get('stud_delete'):
+        return _err(_NO_DELETE, 403)
     db = get_db()
-    r = db.execute('SELECT photo FROM stud_china WHERE id=?', (rid,)).fetchone()
-    if not r:
+    names = _china_photos(db, rid)
+    if not names:
         return _err('Запись не найдена', 404)
     try:
+        db.execute('DELETE FROM stud_photo WHERE china_id=?', (rid,))
         db.execute('DELETE FROM stud_china WHERE id=?', (rid,))
         db.commit()
     except Exception as e:  # noqa: BLE001
         db.rollback()
         return api_error(e)
-    try:
-        os.remove(os.path.join(_dir('china'), r['photo']))
-    except OSError:
-        pass
+    _remove_photos('china', names)
     return jsonify({'status': 'success', 'message': 'Запись удалена'})

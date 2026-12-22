@@ -11,7 +11,7 @@ import subprocess
 
 import pytest
 
-TEMPLATES = sorted(pathlib.Path('app/templates').glob('*.html'))
+TEMPLATES = sorted(pathlib.Path('app/templates').glob('[!_]*.html'))      # «_…» — кусок страницы, вставляется через include
 STYLE = pathlib.Path('app/static/style.css').read_text(encoding='utf-8')
 
 

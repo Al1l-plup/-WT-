@@ -1,25 +1,27 @@
-"""«Аналитика» → «Шпильки»: 3D по CAD (/studs/3d?ctx=analytics — app/blueprints/stud_map3d.py), под ней панель
+"""Аналитика шпилек — в «Журнале», на месте таблицы (/studs#an): 3D по CAD (/studs/3d?ctx=analytics — app/blueprints/stud_map3d.py), под ней панель
 «Карта дефектов шпилек»: сверху и снизу — как у прежней карты (неделя, категория дефекта, итоги; дефектные
 шпильки на кузове, карточка шпильки), между ними — GA и BS, как слайды еженедельной презентации.
 
 Данные панели — как у прежней карты:
 * записи журнала «Шпильки» (stud_defect) одним списком (model, week, date, category, studs, stud_no,
-  location, body_no, mass) — панель считает их сама (app/static/stud_analytics.js — перенос панели прежней
+  location, body_no, car, mass) — панель считает их сама (app/static/stud_analytics.js — перенос панели прежней
   карты), раскраску шпилек отдаёт 3D (window.SM.setDefects);
 * шпилек по станциям («FRONT FLOOR · 47 шп.») и карточка шпильки (деталь, название, «Схема: …», фото) —
   из папки прежней карты data/stud_map/ на сервере (body.json, views.json, parts/), как сейчас в PROD.
   Папки нет — из файлов новой 3D (studs.json) и картинок «вида шпилек» раздела.
-Старый адрес /studs/map ведёт сюда. Доступ — как у раздела «Шпильки» (app/permissions.py).
+Прежние адреса /analytics/studs и /studs/map ведут туда же. Доступ — как у раздела «Шпильки» (app/permissions.py).
 """
 import datetime as dt
+import gzip
 import json
 import os
 import re
 from collections import Counter, defaultdict
 from urllib.parse import quote
 
-from flask import Blueprint, abort, current_app, redirect, render_template, send_from_directory
+from flask import Blueprint, abort, current_app, jsonify, redirect, request, send_from_directory
 
+from app import stud_export
 from app import studs as st
 from app.blueprints import stud_map3d as sm3
 from app.blueprints import studs as studs_bp
@@ -32,7 +34,6 @@ OLD_CATEGORY = {'stick': 'Непровар (SW)', 'missing': 'Отсутству
                 'torn': 'Сорвана (сварка ок)', 'shifted': 'Смещение'}
 UNKNOWN = 'Не указано'
 MASS_MIN = 10            # кузов с ≥10 дефектными шпильками за день — «массовое событие» (как у прежней карты)
-START_MODEL = 'A13T'     # прежняя карта открывается на Chery A13T
 _PHOTO = re.compile(r'[\w.-]+\.png')
 # бренды в графике «по неделям» (порядок столбика снизу вверх) и подписи моделей в таблицах
 BRANDS = (('Chery', ('A13T',)), ('Changan', ('CS55p',)), ('GWM', ('A01', 'P01')))
@@ -92,12 +93,19 @@ def _photos():
     return out
 
 
+def _car(r):
+    """Кузов записи: в Excel VIN — последние 4 знака, на сайте полный (как в отчёте PDF — app/stud_report.py). Нет VIN — ''."""
+    return (r['vin_key'] or '')[-4:]
+
+
 def panel_data():
     """Модели 3D (порядок кнопок), записи журнала, шпилек по станциям (для «· 47 шп.») и карточки шпилек."""
     index = sm3._index()
     have3d = sm3.scheme_models()
     rows = sm3.journal_rows(0)
-    per_day = Counter((r['vin_key'], r['day']) for r in rows)
+    per_day = Counter()
+    for r in rows:
+        per_day[r['model'], _car(r), r['day']] += r['qty']
     studs = {m: sm3.model_studs(m) for m in index['order']}
     old_stations, old_card = _old_map()
     photos = None
@@ -109,28 +117,37 @@ def panel_data():
         photos = _photos() if photos is None else photos
         card[m] = {no: [s.get('part') or '', '', (s.get('view') or '')[:1].upper() + (s.get('view') or '')[1:],
                         photos.get(s.get('part') or '', '')] for no, s in studs[m].items()}
+    # участок 3D у записи — как его рисует карта: по номеру шпильки, а без номера на ней — по участку записи (нет на 3D — '')
+    areas = {m: {sm3.station_name(s.get('station')): s.get('station') for s in studs[m].values()} for m in index['order']}
     out = []
     for r in rows:
-        model = r['model']
-        if not model:
-            continue                       # схема без модели карты
+        # схемы машины на сайте нет (шпилька поставщика) — модель, как в журнале, из QR
+        model = r['model'] or r['scheme_code'] or st.parse_card_qr(r.get('card_qr'))['model_token'] or 'Другая модель'
         no = sm3.map_no(r['label'])
         on_map = no in card.get(model, {}) or no in studs.get(model, {}) or (model not in have3d.values() and no)
         out.append({'model': model, 'week': r['week'], 'date': r['day'].isoformat(),
-                    'category': OLD_CATEGORY.get(r['category'] or '', UNKNOWN), 'studs': 1,
+                    'category': OLD_CATEGORY.get(r['category'] or '', UNKNOWN), 'studs': r['qty'],
                     'stud_no': no if on_map else None,
-                    'location': r['station'] or UNKNOWN, 'body_no': '…' + str(r['vin_key'])[-6:],
-                    'part': r.get('part') or '', 'mass': per_day[(r['vin_key'], r['day'])] >= MASS_MIN,
-                    'source': r.get('line')})
+                    'location': r['station'] or UNKNOWN,
+                    'area': (studs.get(model, {}).get(no) or {}).get('station') or areas.get(model, {}).get(r['station']) or '',
+                    'body_no': '…' + r['vin_key'][-6:] if r['vin_key'] else '',
+                    'car': _car(r), 'part': r.get('part') or '',
+                    'mass': bool(_car(r)) and per_day[model, _car(r), r['day']] >= MASS_MIN,
+                    'source': r.get('line'), 'supplier': bool(r.get('supplier')),
+                    # теми же словами, что в журнале: плитки и ▾ над таблицей фильтруют и графики
+                    'cat': st.CATEGORIES.get(r['category'] or '', r['category'] or ''),
+                    'psrc': stud_export.probable_source(r['category'], r.get('line'), r['probable_source'])})
     models = [{'id': m, 'brand': index['models'][m].get('brand', ''), 'title': index['models'][m].get('title', m)}
               for m in index['order']]
     station_studs = {m: old_stations.get(m) or dict(Counter(sm3.station_name(s.get('station')) or UNKNOWN
                                                             for s in studs[m].values()))
                      for m in index['order']}
-    start = START_MODEL if START_MODEL in index['order'] else (index['order'][0] if index['order'] else '')
     labels = {m: LABEL.get(m, m) for _b, ms in BRANDS for m in ms}
     brands = [{'key': b, 'label': b + ' ' + ' + '.join(labels[m] for m in ms), 'models': list(ms)} for b, ms in BRANDS]
-    return {'rows': out, 'models': models, 'stationStuds': station_studs, 'studs': card, 'start': start,
+    other = sorted({r['model'] for r in out} - set(labels))
+    if other:
+        brands.append({'key': 'Другие', 'label': 'Другие', 'models': other})
+    return {'rows': out, 'models': models, 'stationStuds': station_studs, 'studs': card,
             'brands': brands, 'labels': labels, 'short': {m: SHORT.get(m, m) for m in labels},
             'sources': st.SOURCES,             # участок записи: код TRIM / FL → подпись GA / BS
             'volumes': studs_bp._volumes(get_db()),   # объём производства по неделям — для процентов
@@ -153,14 +170,21 @@ def _weeks(days, today=None):
 
 
 @bp.route('/studs/map')
-def old_page():
-    return redirect('/analytics/studs', 301)
-
-
 @bp.route('/analytics/studs')
 def page():
-    data = panel_data()
-    return render_template('stud_map.html', data=data, total=len(sm3.journal_rows(0)))
+    """Прежние адреса карты и аналитики — теперь это журнал с открытой аналитикой."""
+    return redirect('/studs#an')
+
+
+@bp.route('/api/studs/analytics')
+def data():
+    """Данные аналитики — для studs.js, когда её открыли. Записей тысячи, а поля одни и те же: сжатый ответ меньше раз в двадцать."""
+    r = jsonify(panel_data())
+    if 'gzip' in request.headers.get('Accept-Encoding', ''):
+        r.set_data(gzip.compress(r.get_data(), 5))
+        r.headers['Content-Encoding'] = 'gzip'
+    r.vary.add('Accept-Encoding')
+    return r
 
 
 @bp.route('/analytics/studs/parts/<fname>')

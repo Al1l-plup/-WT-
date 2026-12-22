@@ -55,6 +55,9 @@ def _set_session(row) -> None:
     session['login'] = login
     session['role'] = 'admin' if is_admin else 'user'
     session['is_admin'] = is_admin
+    # личный доступ в «Журнале» шпилек: кнопки и удаление записей — даёт администратор на «Пользователях»
+    for right in ('stud_tools', 'stud_delete'):
+        session[right] = is_admin or bool(row[right])
     session['must_change'] = bool(row['must_change_password']) if 'must_change_password' in row.keys() else False
 
 

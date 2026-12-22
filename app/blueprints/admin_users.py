@@ -42,7 +42,7 @@ def list_users():
     db = get_db()
     rows = db.execute("""
         SELECT UniqueID, surname, name, father_name, position, department,
-               login, email, role, is_active, must_change_password, start_date, area_role, stud_line,
+               login, email, role, is_active, must_change_password, start_date, area_role, stud_line, stud_tools, stud_delete,
                CASE WHEN tg_chat_id IS NOT NULL AND tg_chat_id <> '' THEN 1 ELSE 0 END AS tg_connected
         FROM worker
         WHERE login IS NOT NULL AND login <> ''
@@ -229,6 +229,11 @@ def update_user(uid):
         if line is not None and line not in st.SOURCES:
             return jsonify({'status': 'error', 'message': 'Участок шпилек: ' + ' или '.join(st.SOURCES.values())}), 400
         db.execute('UPDATE worker SET stud_line=? WHERE UniqueID=?', (line, uid))
+
+    # Личный доступ в «Журнале» шпилек: кнопки (объём, Excel, PDF) и удаление записей. У админа есть всегда.
+    for right in ('stud_tools', 'stud_delete'):
+        if right in data:
+            db.execute(f'UPDATE worker SET {right}=? WHERE UniqueID=?', (1 if data[right] else 0, uid))
 
     try:
         db.commit()

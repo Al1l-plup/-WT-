@@ -25,6 +25,11 @@ AUDIT_EXCLUDE = {'change_log', 'restore_point', 'alembic_version', 'sqlite_seque
 SECRET_COLUMNS = {'worker': frozenset({'password', 'tg_link_code'})}
 
 
+# Права учётной записи: их меняет только администратор на «Пользователях». «Редактор» их не пишет, откат правок из
+# истории не возвращает — иначе снятый доступ или роль админа вернул бы любой, кому открыт «Редактор».
+RIGHTS_COLUMNS = {'worker': frozenset({'role', 'login', 'stud_tools', 'stud_delete'})}
+
+
 def public_columns(table: str, cols: list[str]) -> list[str]:
     """Колонки таблицы без секретных."""
     secret = SECRET_COLUMNS.get(table, frozenset())
@@ -126,13 +131,14 @@ def _apply_inverse(db: sqlite3.Connection, table: str, row_pk, op: str, before_j
     pk, _ = table_meta(db, table)
     q, pkq = _q(table), _q(pk)
     if op == 'UPDATE':
-        before = json.loads(before_json)
+        before = {k: v for k, v in json.loads(before_json).items() if k not in RIGHTS_COLUMNS.get(table, ())}
         sets = ', '.join(f'{_q(k)}=?' for k in before)
         db.execute(f'UPDATE {q} SET {sets} WHERE {pkq}=?', list(before.values()) + [row_pk])
     elif op == 'INSERT':
         db.execute(f'DELETE FROM {q} WHERE {pkq}=?', (row_pk,))
     elif op == 'DELETE':
-        before = json.loads(before_json)
+        before = {k: v for k, v in json.loads(before_json).items()
+                  if k == 'login' or k not in RIGHTS_COLUMNS.get(table, ())}
         keys = ', '.join(_q(k) for k in before)
         ph = ', '.join('?' * len(before))
         db.execute(f'INSERT INTO {q} ({keys}) VALUES ({ph})', list(before.values()))

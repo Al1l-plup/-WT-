@@ -1,6 +1,6 @@
 """«Шпильки → Журнал» устроен как доска «Дефекты», столбцы — реестр цеха (просьба 2026-12-22).
 
-Вкладки с числом записей, «С даты / По дату», «Сегодня / Неделя / Месяц», «Сбросить все фильтры», поиск по
+Вкладки с числом записей, лента недель (test_studs_weeks.py), «Сегодня / Неделя / Месяц», «Сбросить все фильтры», поиск по
 столбцам; клик по заголовку — сортировка (▲ / ▼ / сброс), ▾ — фильтр значений колонки (поиск + галочки +
 «Применить», общий static/col-filter.js; доску «Дефекты» не трогали — у неё пока свой такой же).
 """
@@ -17,7 +17,7 @@ def test_module_api_and_include_order():
     assert 'window.ColFilter = { open, close, compare }' in COLF
     col, js = STUDS.find('/static/col-filter.js?v='), STUDS.find('/static/studs.js?v=')
     assert -1 < col < js, 'col-filter.js подключается до studs.js'
-    assert '/static/studs.js?v=40' in STUDS, 'studs.js поменялся — подними ?v'
+    assert '/static/studs.js?v=66' in STUDS, 'studs.js поменялся — подними ?v'
 
 
 def test_every_log_column_can_be_sorted_and_filtered():
@@ -56,10 +56,12 @@ def test_board_like_defects():
     """Как в «Дефектах»: вкладки с числом записей, период, обновление, сброс всего, поиск по столбцам."""
     log = STUDS[STUDS.index('id="logCard"'):STUDS.index('id="imgCard"')]
     tabs = re.findall(r'class="dtab" data-tab="(\w+)"', log)
-    assert tabs == ['new', 'all', 'ga', 'bs', 'done', 'cn', 'none'] and log.count('<span class="cnt">0</span>') == len(tabs)
+    assert tabs == ['all', 'ga', 'bs', 'cn', 'none'] and log.count('<span class="cnt">0</span>') == len(tabs)
     assert re.findall(r"^    (\w+): (?:r|\(\)) =>", STUDS_JS[STUDS_JS.index('const LOG_TABS'):STUDS_JS.index('const LOG_COLS')], re.M) == tabs
     assert re.findall(r'data-p="(\w+)"', log) == ['today', 'week', 'month']
     assert 'placeholder="🔎 поиск по столбцам"' in log and 'id="logRefresh"' in log and 'id="fClearAll"' in log
+    # «Не разобранные» убраны: ни вкладки, ни числа на «Журнале», ни точки в строке
+    assert "let LTAB = 'all';" in STUDS_JS and 'азобр' not in log and 'newCount' not in STUDS + STUDS_JS and 'sp-new' not in STUDS + STUDS_JS
     # «Без GA / BS» — только пока такие записи есть
     assert "if (b.dataset.tab === 'none') b.hidden = !n;" in STUDS_JS
     clear = STUDS_JS[STUDS_JS.index('function clearLogView()'):STUDS_JS.index('const isoLocal')]
@@ -74,7 +76,8 @@ def test_header_click_sorts_only_on_computer():
 
 def test_filter_row_is_for_computer_and_touch_targets():
     compact = STUDS[STUDS.index('@media (max-width: 768px), (max-width: 950px) and (max-height: 500px)'):]
-    assert '.sp-log tr.lfr,.sp-fhint{display:none}' in compact
+    assert '.sp-log tr.lfr{display:none}' in compact
+    assert 'клик по заголовку — сортировка (' not in STUDS      # совет над таблицей убран (просьба 2026-12-22)
     assert '.sp-chips button,.lfbtn{min-height:44px}' in STUDS          # сенсорный экран шириной с компьютер
     assert '.cf-pop.mob .cf-search{font-size:16px;min-height:44px}' in STUDS
     # на телефоне сортировка и фильтр столбца — в окне «Фильтры»: заголовки там заняты шириной колонок
@@ -89,7 +92,7 @@ def test_filters_survive_navigation_and_count_on_phone():
     # даты, которые поставила кнопка периода или сброс, а не человек, — тоже запоминаются
     assert STUDS_JS.count('if (logSnap) logSnap();') == 2
     # «Фильтры · N» на телефоне считает и фильтры шапки — иначе строки «пропадают» без причины
-    assert 'const n = cols + dated + (own.some(c => c.k === LSORT.col) ? 1 : 0);' in STUDS_JS
+    assert 'const n = cols + dated + (!anOn && own.some(c => c.k === LSORT.col) ? 1 : 0);' in STUDS_JS
 
 
 def test_limit_is_explicit_and_explained():
@@ -97,10 +100,23 @@ def test_limit_is_explicit_and_explained():
     api = (ROOT / 'app' / 'blueprints' / 'studs.py').read_text(encoding='utf-8')
     assert 'const LOG_PAGE = 300;' in STUDS_JS and 'rows.slice(0, logShown)' in STUDS_JS
     assert 'const LOG_LOAD = 5000;' in STUDS_JS and 'RECORDS_MAX = 5000' in api
-    assert ': [logTotal, logRows.length];' in STUDS_JS and 'if (total > got)' in STUDS_JS and 'id="logMore"' in STUDS
+    assert 'const total = logTotal, got = logRows.length;' in STUDS_JS and 'if (total > got)' in STUDS_JS and 'id="logMore"' in STUDS
 
 
 def test_empty_values_sort_last_both_directions():
     # пустые — в конце при любом направлении (как на доске «Дефекты»)
     assert "if (a === '' || b === '') return a === b ? 0 : (a === '' ? 1 : -1);" in COLF
     assert "return (dir === -1 ? -1 : 1) * r;" in COLF
+
+
+def test_service_cards_are_folded_under_one_button():
+    """«Картинки схем и шпилек» и «Модели из QR» нужны редко — под «Дополнительно» внизу журнала, по умолчанию
+    свёрнуто (просьба 2026-12-22). Видят кнопку только WeldTeam и админ: внутри то, что правят они."""
+    tag = '<details class="sp-extra" id="logExtra" hidden>'          # без open — свёрнуто
+    box = STUDS[STUDS.index(tag):]
+    box = box[:box.index('</details>')]
+    assert '<summary>Дополнительно</summary>' in box
+    assert 'id="imgCard"' in box and 'id="tokenCard"' in box and 'id="logBody"' not in box
+    assert "$('logExtra').hidden = !C.can_manage;" in STUDS_JS
+    # подсказка на схеме без картинки ведёт туда, где загрузка теперь лежит
+    assert 'Журнал → «Дополнительно» → «Картинки схем»' in STUDS_JS

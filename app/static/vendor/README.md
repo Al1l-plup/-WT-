@@ -30,11 +30,11 @@ FDA7E946B8E0B5AB39B779206589E7A1079A22EB24EFB89D7223E03FDFB1F751  addons/utils/B
 784315B6959C85459EAB77F51776158CC381D7E7D77B919FF7C4935F088A7C5C  addons/libs/meshopt_decoder.module.js
 ```
 
-## Шрифты — `fonts/` (панель «Карта дефектов шпилек», /analytics/studs)
+## Шрифты — `fonts/` (аналитика шпилек, /studs#an)
 
 Те же файлы, что были у прежней карты шпилек (`app/static/stud-map/fonts/`, добавлены коммитом `4d8c138`,
 взяты из `b86fb92`): подмножества кириллица и латиница в woff2, имена — как в npm-пакетах `@fontsource/*`.
-Подключены в `app/templates/stud_map.html` (`@font-face`), из интернета ничего не грузится.
+Подключены в `app/static/stud_analytics.css` (`@font-face`), из интернета ничего не грузится.
 
 | Файлы | Шрифт | Лицензия |
 |---|---|---|

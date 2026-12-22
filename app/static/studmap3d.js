@@ -4,6 +4,8 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {buildBVH,bvhHit} from './studmap3d-bvh.js?v=2';
+import {WORST,worst,layout,hint,hintAt,topKind,inkOn} from './studmap3d-worst.js?v=3';
+import {FACES,zones,place,turn} from './studmap3d-cube.js?v=1';
 {
 if(window.STUDMAP_GO)window.STUDMAP_GO();
 const $=s=>document.querySelector(s);
@@ -16,16 +18,14 @@ const ASM=MI.assemblies||[];
 // on the site the same map sits in a frame: ctx 'record' («Шпильки» → «Записать»: tap a stud → the page records it)
 // or 'analytics' («Аналитика» → «Шпильки»: studs coloured by defects from the journal); the page talks to window.SM
 const CTX=window.STUDMAP_CTX||'',REC=CTX==='record';
-// «Китайские шпильки» (&empty=1): the bare body — no studs, numbers or fasteners, nothing to pick
-const EMPTY=!!window.STUDMAP_EMPTY;
 let DONE=new Set(),PICK=new Set();const changeCbs=[];const changed=()=>changeCbs.forEach(f=>{try{f()}catch(e){console.warn(e)}});
 // neutral body colours (no blue): silver or wet asphalt; studs are gold so they stand out on either
 const SHADE={asphalt:['#6a6f75','#71767c','#666b71','#6d7278','#63686e'],silver:['#b4b9bf','#bbc0c6','#aeb3b9','#b8bdc3','#b1b6bc']};
-const BODY={asphalt:{c:ASM.map((a,i)=>SHADE.asphalt[i%5]),hw:'#43474c',m:.3,r:.42},silver:{c:ASM.map((a,i)=>SHADE.silver[i%5]),hw:'#7e848b',m:.25,r:.5}};
+const BODY={asphalt:{c:ASM.map((a,i)=>SHADE.asphalt[i%5]),hw:'#43474c',m:.3,r:.42,sm:.85,sr:.32,e:.8},silver:{c:ASM.map((a,i)=>SHADE.silver[i%5]),hw:'#7e848b',m:.25,r:.5,sm:.8,sr:.34,e:.62}};
 let body='silver';try{body=localStorage.getItem('studmap-body2')||'silver'}catch(e){}if(!BODY[body])body='silver';
 const asmName=k=>(ASM.find(a=>a.k===k)||{}).n||k;
 const KIND={reg:{n:'Шпильки по реестру',o:'Шпилька по реестру',c:'#c9961e',s:0},stud:{n:'Крепёж из CAD (кандидаты)',o:'Крепёж из CAD',c:'#c9b86a',s:8},nut:{n:'Гайки из CAD',o:'Гайка из CAD',c:'#4fc1c6',s:7},weld:{n:'Точки контактной сварки',o:'Точка контактной сварки',c:'#e8452c',s:5},manual:{n:'Свои точки',o:'Своя точка',c:'#9aa8ff',s:10}};
-const layers={reg:!EMPTY,stud:false,nut:false,weld:false,manual:!EMPTY};
+const layers={reg:true,stud:false,nut:false,weld:false,manual:true};
 const catName=c=>String(c).split(' / ')[0];
 const pl=(n,a,b,c)=>{const m=n%10,h=n%100;return m===1&&h!==11?a:m>=2&&m<=4&&(h<12||h>14)?b:c};
 let STUDS={stations:{},studs:[],notes:{}},station='',labelsOn=true,onlyDef=false,occPending=true,moveT=0;const cadUsed=new Set();
@@ -53,7 +53,35 @@ const head=new THREE.DirectionalLight(0xffffff,1.7);scene.add(head,head.target);
 const sky=new THREE.DirectionalLight(0xffffff,.5);sky.position.set(-.3,-.2,1);scene.add(sky);
 const mats={},hwMat=new THREE.MeshStandardMaterial({color:0x3a3d41,metalness:.35,roughness:.45});
 for(const a of ASM)mats[a.k]=new THREE.MeshStandardMaterial({color:0x5b6066,metalness:.3,roughness:.42,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1});
-function applyBody(t){body=t;const B=BODY[t];ASM.forEach((a,i)=>{mats[a.k].color.set(B.c[i]);mats[a.k].metalness=B.m;mats[a.k].roughness=B.r});hwMat.color.set(B.hw);
+// The body shines (asked 2026-12-22): a small studio of light strips is reflected in the metal, so glints run over the panels
+// as the body turns, and now and then a band of light passes over it. Studs stay out of it: their colour must match the legend.
+// Not in «Записать»: there the map runs on the operators' phones and has to stay as light as it was.
+const SHINE=CTX!=='record',CALM=matchMedia('(prefers-reduced-motion:reduce)'),glint={x:{value:-1e6},w:{value:230},k:{value:.9}};
+function studio(){
+  const s=new THREE.Scene(),box=(x,y,z,w,d,h,v)=>{const m=new THREE.Mesh(new THREE.BoxGeometry(w,d,h),new THREE.MeshBasicMaterial());m.material.color.setScalar(v);m.position.set(x,y,z);s.add(m)};
+  s.add(new THREE.Mesh(new THREE.BoxGeometry(20,20,12),new THREE.MeshBasicMaterial({color:0x4c5157,side:THREE.BackSide})));
+  for(const y of [-6,-2,2,6])box(0,y,5.6,15,.55,.2,5);                    // strips on the ceiling, along the car
+  box(9.6,0,1.5,.2,9,1.6,3);box(-9.6,0,1.5,.2,9,1.6,3);box(0,9.6,1.6,9,.2,.7,2.6);box(0,-9.6,1.6,9,.2,.7,2.6);   // windows
+  box(0,0,-5.8,19,19,.2,.12);                                            // dark floor
+  const g=new THREE.PMREMGenerator(renderer),t=g.fromScene(s,.02).texture;g.dispose();s.traverse(o=>{o.geometry?.dispose();o.material?.dispose()});return t}
+if(SHINE){const env=studio(),shiny=m=>{m.envMap=env;m.onBeforeCompile=sh=>{Object.assign(sh.uniforms,{glX:glint.x,glW:glint.w,glK:glint.k});
+    sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nvarying float vGl;').replace('#include <begin_vertex>','#include <begin_vertex>\nvGl=position.x+position.y*.35+position.z*.5;');
+    sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nvarying float vGl;uniform float glX,glW,glK;')
+      // the lamp at the camera must not burn the panels that face it (seen from above the whole floor went white)
+      .replace('vec3 totalSpecular = reflectedLight.directSpecular','vec3 totalSpecular = reflectedLight.directSpecular / (1. + 3.2 * reflectedLight.directSpecular)')
+      .replace('#include <opaque_fragment>','float gB=(vGl-glX)/glW,gF=1.-abs(dot(normal,normalize(vViewPosition)));outgoingLight+=vec3(1.,.98,.94)*glK*exp(-gB*gB)*(.3+.7*gF);\n#include <opaque_fragment>')}};
+  Object.values(mats).forEach(shiny);shiny(hwMat)}
+// one pass of the band: from one end of the shown body to the other; again after a pause (on a phone — once, to spare the battery)
+let glT0=0,glNext=Infinity;const GL_MS=1500,GL_PAUSE=9000;
+function glintStep(now){
+  if(!glT0){if(now<glNext||document.hidden)return;glT0=now}
+  const k=(now-glT0)/GL_MS;dirty=true;
+  if(k>=1){glT0=0;glNext=coarse?Infinity:now+GL_PAUSE;glint.x.value=-1e6;return}
+  const [a,b]=glint.span;glint.x.value=a+(b-a)*k}
+function glintSoon(ms){if(!SHINE||CALM.matches||!cat)return;let a=Infinity,b=-Infinity;
+  for(const q of ASM){const B=cat.assemblies[q.k]?.bounds;if(!B)continue;for(let i=0;i<8;i++){const v=B[i&1][0]+B[i>>1&1][1]*.35+B[i>>2&1][2]*.5;a=Math.min(a,v);b=Math.max(b,v)}}
+  if(a<b){glint.span=[a-500,b+500];glNext=performance.now()+ms}}
+function applyBody(t){body=t;const B=BODY[t];ASM.forEach((a,i)=>{const m=mats[a.k];m.color.set(B.c[i]);m.metalness=SHINE?B.sm:B.m;m.roughness=SHINE?B.sr:B.r;m.envMapIntensity=B.e});hwMat.color.set(B.hw);
   document.querySelectorAll('[data-body]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.body===t));try{localStorage.setItem('studmap-body2',t)}catch(e){}req()}
 const groups={},pickMeshes=[],asmOn={};let tris=0,loaded=0,failed=0;
 
@@ -85,7 +113,14 @@ const STUD_L=17.7,Yax=new THREE.Vector3(0,1,0),qq=new THREE.Quaternion(),mx=new 
 const studGeo=(()=>{const f=new THREE.CylinderGeometry(4.6,4.6,1.6,20);f.translate(0,.8,0);
   const sh=new THREE.CylinderGeometry(3,3,15.2,14);sh.translate(0,1.6+7.6,0);const t=new THREE.CylinderGeometry(2.3,3,.9,14);t.translate(0,17.25,0);
   return mergeGeometries([f,sh,t])})();
-const studMat=new THREE.MeshStandardMaterial({color:0xffffff,metalness:.7,roughness:.28,emissive:0x3d2a00,emissiveIntensity:.5});
+// gold studs shine like metal; studs coloured by defects are matt — the colour must match the legend, not turn brown
+// (dark theme: gold is matt too — with nothing bright around it to reflect, shiny gold looks brown on a dark field)
+function studFinish(defects,dark){
+  return defects?{metalness:.05,roughness:.45}:dark?{metalness:.15,roughness:.4}:{metalness:.7,roughness:.28};
+}
+const studMat=new THREE.MeshStandardMaterial(MI.defects?{color:0xffffff}:{color:0xffffff,emissive:0x3d2a00,emissiveIntensity:.5});
+const paintTheme=()=>{Object.assign(studMat,studFinish(!!MI.defects,document.documentElement.dataset.theme==='dark'));req()};
+paintTheme();new MutationObserver(paintTheme).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
 const cStud=new THREE.Color('#d4a017'),cSel=new THREE.Color('#ffd34d'),cDone=new THREE.Color('#2ea043');   // done: already recorded for this car
 // Defects package (separate from the plain stud map): defects.json per model from the shop register — studs coloured
 // by how many defects have their number: none / 1 / 2–3 / 4+. The plain map has no defects.json and stays gold.
@@ -93,7 +128,10 @@ const DEFMODE=!!MI.defects;let DEF={studs:{},unnumbered:{},weeks:[]};
 const HEAT=[[0,'#b9ad8a','нет'],[1,'#f0b400','1'],[2,'#ff7a1a','2–3'],[4,'#d9301c','4 и больше']];
 const heat=n=>{let c=HEAT[0][1];for(const [t,h] of HEAT)if(n>=t)c=h;return c};
 const cHeat=HEAT.map(h=>new THREE.Color(h[1])),heatC=n=>{let c=cHeat[0];HEAT.forEach((h,i)=>{if(n>=h[0])c=cHeat[i]});return c};
-const studColor=m=>m===sel?cSel:DEFMODE?heatC(m.n):DONE.has(m.id)?cDone:cStud;
+// «Аналитика», кнопка «по виду дефекта»: цвет — вид, которого на шпильке больше (как плитки под картой), а не сколько дефектов
+let byKind=false;const kCol=new Map(),kindC=h=>kCol.get(h)||(kCol.set(h,new THREE.Color(h)),kCol.get(h));
+const defHex=m=>byKind&&m.n&&m.kd?m.kd[1]:heat(m.n);
+const studColor=m=>m===sel?cSel:DEFMODE?(byKind&&m.n&&m.kd?kindC(m.kd[1]):heatC(m.n)):DONE.has(m.id)?cDone:cStud;
 let studIM=null;
 function buildGlyphs(){
   if(studIM){scene.remove(studIM);studIM.dispose()}
@@ -176,7 +214,7 @@ function addModel(k,g){
   for(const [kind,list] of Object.entries(parts)){if(!list.length)continue;
     const merged=list.length>1?mergeGeometries(list,false):list[0];if(merged!==list[0])list.forEach(x=>x.dispose());
     const hw=kind==='hw',cg=creased(merged,hw?40:35);merged.dispose();cg.computeBoundingSphere();
-    const mesh=new THREE.Mesh(cg,hw?hwMat:mats[k]);mesh.matrixAutoUpdate=false;mesh.userData.asm=k;mesh.userData.hw=hw;mesh.visible=!(hw&&EMPTY);
+    const mesh=new THREE.Mesh(cg,hw?hwMat:mats[k]);mesh.matrixAutoUpdate=false;mesh.userData.asm=k;mesh.userData.hw=hw;
     mesh.raycast=bvhRaycast;queueBVH(mesh);
     grp.add(mesh);pickMeshes.push(mesh);tris+=cg.attributes.position.count/3}
   grp.visible=asmOn[k]!==false;groups[k]=grp;scene.add(grp);loaded++;occPending=true;moveT=0;status();req();
@@ -184,7 +222,7 @@ function addModel(k,g){
 const getJ=(w,f,opt)=>(window[w]||fetch(f).then(r=>{if(!r.ok)throw new Error(f);return r.json()})).catch(e=>{if(opt)return opt;throw e});
 Promise.all([getJ('STUDMAP_CAT',BASE+'catalog.json'),getJ('STUDMAP_STUDS',BASE+'studs.json',{stations:{},studs:[],notes:{}}),
   DEFMODE?getJ('STUDMAP_DEF',BASE+'defects.json',{studs:{},unnumbered:{},weeks:[]}):null]).then(([c,st,df])=>{
-  cat=c;STUDS=st;if(df)DEF=df;renderDefects();applyBody(body);buildMarkers();renderLayers();renderList();renderStn();applyStation(hashSt(),true);$('#load').hidden=true;status();window.SM.ready=true;changed();
+  cat=c;STUDS=st;if(df)DEF=df;renderDefects();applyBody(body);buildMarkers();renderLayers();renderList();renderStn();applyStation(hashSt(),true);$('#load').hidden=true;status();window.SM.ready=true;changed();glintSoon(1200);
 }).catch(e=>{$('#loadtxt').textContent='Не удалось загрузить данные ('+(e&&e.message||e)+'). Страницу нужно открывать через веб-сервер, а не как файл с диска.'});
 
 function renderAsm(){
@@ -202,7 +240,7 @@ function renderModels(){
   $('#ttl').textContent=(DEFMODE?'Дефекты шпилек · ':'Шпильки · ')+(MI.title||MODEL);document.title=(DEFMODE?'Дефекты шпилек ':'Карта шпилек ')+(MI.title||MODEL);
 }
 renderModels();
-$('#mdl').addEventListener('click',e=>{const b=e.target.closest('[data-m]');if(b&&b.dataset.m!==MODEL)location.hash=b.dataset.m});
+$('#mdl').addEventListener('click',e=>{const b=e.target.closest('[data-m]');if(b&&b.dataset.m!==MODEL)setTimeout(()=>{location.hash=b.dataset.m},240)});   // капля ползунка доезжает, потом 3D грузится заново
 function renderStn(){
   $('#stn').innerHTML=[['',matchMedia('(max-width:600px)').matches?'Всё':'Весь кузов'],...Object.entries(STUDS.stations).map(([k])=>[k,k])].map(([k,t])=>`<button type="button" class="chip" data-st="${esc(k)}" aria-pressed="${k===station}">${esc(t)}</button>`).join('');
 }
@@ -312,7 +350,7 @@ function renderCard(){
   <dl><dt>Узел</dt><dd>${esc(asmName(sel.asm))}</dd>${dims?`<dt>Размер</dt><dd>${dims}</dd>`:''}
   <dt>${sel.kind==='stud'?'Основание':'Точка'}</dt><dd>X ${f1(b.x)} · Y ${f1(b.y)} · Z ${f1(b.z)}</dd>
   ${sel.dir&&sel.kind==='stud'?`<dt>Ось</dt><dd>${[sel.dir.x,sel.dir.y,sel.dir.z].map(v=>v.toFixed(2).replace('-','−')).join(' · ')}</dd>`:''}</dl>
-  <form id="af"><div class="two"><label>Станция<input id="fst" value="${esc(a.station)}" autocomplete="off"></label><label>№ шпильки<input id="fno" value="${esc(a.no)}" autocomplete="off"></label></div>
+  <form id="af"><div class="two"><label>Участок<input id="fst" value="${esc(a.station)}" autocomplete="off"></label><label>№ шпильки<input id="fno" value="${esc(a.no)}" autocomplete="off"></label></div>
   <div class="btns"><button class="btn pri" type="submit">Сохранить</button>${sel.kind==='manual'?'<button class="btn" type="button" id="fdel">Удалить точку</button>':(sel.kind!=='weld'&&!a.no&&!a.station?'<button class="btn" type="button" id="fex">Это не шпилька</button>':'')}${a.station||a.no?'<button class="btn" type="button" id="fun">Снять привязку</button>':''}</div></form>`;
   $('#af').addEventListener('submit',e=>{e.preventDefault();const st=$('#fst').value.trim(),no=$('#fno').value.trim();if(st||no)S.assign[sel.id]={station:st,no};else delete S.assign[sel.id];save();refresh();renderList();renderCard()});
   $('#fun')?.addEventListener('click',()=>{delete S.assign[sel.id];save();refresh();renderList();renderCard()});
@@ -330,7 +368,9 @@ function defBlock(s,st){
 // side panel in the defects package: colour scale, studs with most defects, defects without a stud number
 function renderDefects(){
   if(!DEFMODE)return;
-  const lg=document.querySelector('.legend');if(lg)lg.innerHTML=HEAT.map(h=>`<span${h[0]?'':' class="h0"'}><i class="dot" style="background:${h[1]}"></i>${h[2]}</span>`).join('')+'<span>дефектов с номером шпильки</span>';
+  const lg=document.querySelector('.legend'),has=new Set(M.filter(m=>m.kind==='reg'&&m.n&&m.kd).map(m=>m.kd[0]));
+  if(lg&&byKind)lg.innerHTML=(DEF.kinds||[]).filter(k=>has.has(k[0])).map(k=>`<span><i class="dot" style="background:${k[1]}"></i>${esc(k[0])}</span>`).join('')+'<span>вид, которого на шпильке больше</span>';
+  else if(lg)lg.innerHTML=HEAT.map(h=>`<span${h[0]?'':' class="h0"'}><i class="dot" style="background:${h[1]}"></i>${h[2]}</span>`).join('')+'<span>дефектов с номером шпильки</span>';
   let box=$('#dtop');if(!box){box=document.createElement('div');box.id='dtop';$('#sf').parentElement.before(box)}
   const top=STUDS.studs.map(s=>[s,DEF.studs?.[s.no]?.total||0]).filter(x=>x[1]).sort((a,b)=>b[1]-a[1]||a[0].no.localeCompare(b[0].no,'ru',{numeric:true}));
   const un=Object.entries(DEF.unnumbered||{}).sort((a,b)=>b[1]-a[1]),tot=top.reduce((a,x)=>a+x[1],0),unt=un.reduce((a,x)=>a+x[1],0);
@@ -415,7 +455,7 @@ for(const t of ['touchend','touchcancel'])
 renderer.domElement.addEventListener('dblclick',e=>{const h=surfaceHit(e.clientX,e.clientY);if(h)animTo(h.point.clone(),camera.position.clone().add(h.point).sub(controls.target))});
 function tap(x,y){
   if(!cat)return;
-  if(mode!=='add'){const lb=document.elementsFromPoint(x,y).find(el=>el.classList&&el.classList.contains('lb')&&el.style.display==='block');
+  if(mode!=='add'){const lb=document.elementsFromPoint(x,y).find(el=>el.matches(LBL));
     const m=lb&&M.find(k=>k.kind==='reg'&&k.id===lb.dataset.id);if(m){select(m);return}}
   if(mode==='add'){const h=surfaceHit(x,y);if(!h)return;
     const n=h.face?h.face.normal.clone().transformDirection(h.object.matrixWorld):null;
@@ -463,11 +503,34 @@ function fit(box,dir,instant){
   animTo(c,c.clone().addScaledVector(f,Math.max(d,50)),instant);lastFit={box:box.clone(),dir};fitBox=lastFit.box;
 }
 controls.addEventListener('start',()=>{lastFit=null});
-function view(k,instant){
+function view(k,instant){look(VIEWS[k],instant)}
+function look(dir,instant){
   if(!cat)return;const box=new THREE.Box3();for(const a of ASM){const b=cat.assemblies[a.k]?.bounds;if(asmOn[a.k]!==false&&b){box.expandByPoint(V(b[0]));box.expandByPoint(V(b[1]))}}
-  fit(box,VIEWS[k],instant);
+  fit(box,dir,instant);
 }
-$('#views').addEventListener('click',e=>{const t=e.target.closest('button');if(!t)return;if(t.dataset.side){showSide(t.dataset.side);return}const v=t.dataset.v;if(v)view(v)});
+$('#views').addEventListener('click',e=>{const t=e.target.closest('button');if(!t)return;if(t.dataset.side)showSide(t.dataset.side)});
+// The view cube (asked 2026-12-22, instead of the row of view buttons): turns with the body; a face, an edge or a corner
+// shows the body from there, dragging the cube turns the body. Not on phones: there the body is turned with a finger.
+const cube=$('#cube'),cubeBox=$('#cubeBox'),CUBE=68;let cubeAt='';
+cubeBox.innerHTML=FACES.map(f=>`<div class="cf cf-${f.k}" style="transform:${place(f,CUBE/2)}">${zones(f).map((d,i)=>i===4?`<button type="button" data-d="${d}" aria-label="Вид: ${f.name.toLowerCase()}"></button>`:`<i data-d="${d}"></i>`).join('')}<b aria-hidden="true">${f.name}</b></div>`).join('');
+function cubeTurn(){if(!cube.offsetWidth)return;const t=turn(camera.matrixWorldInverse.elements);if(t===cubeAt)return;cubeAt=t;cubeBox.style.transform=t;
+  const d=camera.position.clone().sub(controls.target).normalize();
+  FACES.forEach((f,i)=>{const on=d.dot(V(f.n));cubeBox.children[i].classList.toggle('on',on>.999);cubeBox.children[i].inert=on<.08})}
+const cubeHot=d=>cubeBox.querySelectorAll('[data-d]').forEach(e=>e.classList.toggle('hot',e.dataset.d===d));
+const cubeGo=s=>{const d=s.split(',').map(Number),f=FACES.find(f=>f.n.join()===s);
+  look(f?VIEWS[f.k]:d.every(Boolean)?[d[0],d[1]*1.1,d[2]*.8]:d)};          // corners: the same slant as the usual view
+let cubeDrag=null;
+cube.addEventListener('pointerover',e=>{if(!cubeDrag)cubeHot(e.pointerType==='mouse'?e.target.dataset.d:null)});cube.addEventListener('pointerleave',()=>cubeHot(null));
+cubeBox.addEventListener('pointerdown',e=>{if(e.button)return;cubeDrag={x:e.clientX,y:e.clientY,moved:false,id:e.pointerId}});
+addEventListener('pointermove',e=>{const g=cubeDrag;if(!g||e.pointerId!==g.id)return;const dx=e.clientX-g.x,dy=e.clientY-g.y;
+  if(!g.moved){if(Math.hypot(dx,dy)<4)return;g.moved=true;cubeHot(null);cube.classList.add('drag')}
+  g.x=e.clientX;g.y=e.clientY;anim=null;lastFit=null;
+  const o=camera.position.clone().sub(controls.target),R=o.length(),th=Math.atan2(o.y,o.x)-dx*.012,ph=Math.min(3.13,Math.max(.01,Math.acos(o.z/R)-dy*.012));
+  camera.position.set(Math.sin(ph)*Math.cos(th),Math.sin(ph)*Math.sin(th),Math.cos(ph)).multiplyScalar(R).add(controls.target);req()});
+let cubeEnd=0;const cubeUp=e=>{if(!cubeDrag||e.pointerId!==cubeDrag.id)return;if(cubeDrag.moved)cubeEnd=performance.now();cubeDrag=null;cube.classList.remove('drag')};
+addEventListener('pointerup',cubeUp);addEventListener('pointercancel',cubeUp);
+cubeBox.addEventListener('click',e=>{const d=e.target.dataset.d;if(d&&performance.now()-cubeEnd>60)cubeGo(d)});
+$('#cubeHome').addEventListener('click',()=>view('iso'));
 
 $('#sf').addEventListener('submit',e=>{e.preventDefault();const q=$('#q').value.trim().toLowerCase();if(!q)return;
   const stq=Object.keys(STUDS.stations).find(k=>k.toLowerCase()===q);if(stq){$('#qmsg').textContent='';goHash(stq);return}
@@ -493,24 +556,28 @@ $('#fimp').addEventListener('change',async e=>{const file=e.target.files[0];if(!
   e.target.value=''});
 
 const lbls=$('#labels'),lblEl={},tmp2=new THREE.Vector3();
+// «Аналитика», «№» выключена: номеров у шпилек нет, пять худших — выносками (updateCallouts), остальные — подсказкой (updateHints)
+const LBL='.lb,.co';
+const callouts=()=>CTX==='analytics'&&!labelsOn;
 function paintLabel(m){const el=lblEl[m.id];if(!el)return;const done=DONE.has(m.id);
   el.textContent=DEFMODE&&m.n?m.id+' · '+m.n:m.id+(done?' ✓':'');el.classList.toggle('done',done);
-  el.setAttribute('aria-label','Шпилька '+m.id+(DEFMODE?', дефектов: '+m.n:done?', уже записана':''));if(DEFMODE)el.style.borderColor=heat(m.n)}
+  el.setAttribute('aria-label','Шпилька '+m.id+(DEFMODE?', дефектов: '+m.n:done?', уже записана':''));if(DEFMODE)el.style.borderColor=defHex(m)}
 // a number is a button: tapping it selects the stud (operators tap the number, not the 6 mm pin)
 // A finger (or the second finger of a pinch) that lands on a number is handed to the 3D canvas, so turning and
 // pinching work over the numbers too; a short tap is then resolved in tap() — the number under the finger first.
-lbls.addEventListener('pointerdown',e=>{if(!e.target.closest('.lb'))return;e.preventDefault();
+lbls.addEventListener('pointerdown',e=>{if(!e.target.closest(LBL))return;e.preventDefault();
   renderer.domElement.dispatchEvent(new PointerEvent('pointerdown',{pointerId:e.pointerId,pointerType:e.pointerType,isPrimary:e.isPrimary,
     clientX:e.clientX,clientY:e.clientY,screenX:e.screenX,screenY:e.screenY,button:e.button,buttons:e.buttons,width:e.width,height:e.height,
     pressure:e.pressure,bubbles:true,cancelable:true}))});
-lbls.addEventListener('click',e=>{if(e.detail)return;const b=e.target.closest('.lb');if(!b)return;   // keyboard (Enter on a number)
+lbls.addEventListener('click',e=>{if(e.detail)return;const b=e.target.closest(LBL);if(!b)return;   // keyboard (Enter on a number)
   const m=M.find(x=>x.kind==='reg'&&x.id===b.dataset.id);if(m)select(m)});
 // iPhone: a pinch over the map is the map's zoom, not the page's
 document.addEventListener('gesturestart',e=>e.preventDefault());
 // numbers move with transform (no page layout every frame) and are touched only when something changed
-const lbShow=(el,on)=>{if(el._on!==on){el._on=on;el.style.display=on?'block':'none'}};
+const lbShow=(el,on,how='block')=>{if(el._on!==on){el._on=on;el.style.display=on?how:'none'}};
+const lbMove=(el,x,y)=>{x=Math.round(x);y=Math.round(y);if(el._x!==x||el._y!==y){el._x=x;el._y=y;el.style.transform=`translate(${x}px,${y}px)`}};
 function updateLabels(){
-  const on=labelsOn&&layers.reg,W=stage.clientWidth,H=stage.clientHeight,cand=[],placed=[],hi=m=>m===sel||PICK.has(m.id);
+  const on=labelsOn&&layers.reg,W=stage.clientWidth,H=stage.clientHeight,cand=[],placed=[],hi=m=>(m===sel&&!callouts())||PICK.has(m.id);
   for(const m of M){if(m.kind!=='reg')continue;const el=lblEl[m.id];
     if((!on&&!hi(m))||!visible(m)||(m.occ&&!hi(m))){if(el)lbShow(el,false);continue}
     tmp.copy(m.tip).project(camera);if(tmp.z>1||tmp.z<-1){if(el)lbShow(el,false);continue}
@@ -527,9 +594,53 @@ function updateLabels(){
     lbShow(el,true);const px=Math.round(x+ok[0]),py=Math.round(y+ok[1]);
     if(el._x!==px||el._y!==py){el._x=px;el._y=py;el.style.transform=`translate(${px}px,${py}px) translate(-50%,-50%)`}}
 }
+// Пять худших: число дефектов и № — рядом с кузовом, линия — к шпильке. Шпилька за металлом — пустой кружок и пунктир.
+const svgEl=n=>document.createElementNS('http://www.w3.org/2000/svg',n),coSvg=svgEl('svg'),coEls=[];coSvg.setAttribute('class','cosvg');coSvg.setAttribute('aria-hidden','true');
+if(CTX==='analytics'){lbls.appendChild(coSvg);for(let i=0;i<WORST;i++){const b=document.createElement('button'),g=svgEl('g'),ln=svgEl('path'),dot=svgEl('circle');
+  b.type='button';b.className='co';b.innerHTML='<b></b><span></span>';lbls.appendChild(b);ln.setAttribute('stroke-width','1.5');dot.setAttribute('r','4');dot.setAttribute('stroke-width','2');g.append(ln,dot);coSvg.appendChild(g);coEls.push({b,g,ln,dot})}}
+let coSide={};
+// thin lines in the darker kind colours (violet, blue) get lost on the dark field — there they are drawn lighter
+const lineHex=c=>byKind&&document.documentElement.dataset.theme==='dark'?'#'+new THREE.Color(c).lerp(new THREE.Color('#fff'),.22).getHexString():c;
+function bodyBox(W,H){const r={x0:Infinity,x1:-Infinity,y0:Infinity,y1:-Infinity};   // the shown body on the screen
+  for(const a of ASM){const b=cat.assemblies[a.k]?.bounds;if(asmOn[a.k]===false||!b)continue;
+    for(let i=0;i<8;i++){tmp.set(b[i&1][0],b[i>>1&1][1],b[i>>2&1][2]).project(camera);if(tmp.z>1)continue;const x=(tmp.x+1)/2*W,y=(1-tmp.y)/2*H;
+      r.x0=Math.min(r.x0,x);r.x1=Math.max(r.x1,x);r.y0=Math.min(r.y0,y);r.y1=Math.max(r.y1,y)}}
+  return r.x0<=r.x1?r:{x0:0,x1:W,y0:0,y1:H}}
+const under=el=>el&&el.offsetHeight?el.offsetTop+el.offsetHeight:0;
+function updateCallouts(){
+  if(CTX!=='analytics')return;const W=stage.clientWidth,H=stage.clientHeight,list=[];
+  if(callouts()&&cat&&layers.reg)for(const m of worst(M.filter(m=>m.kind==='reg'&&visible(m)))){
+    tmp.copy(m.tip).project(camera);const x=(tmp.x+1)/2*W,y=(1-tmp.y)/2*H;if(tmp.z<1&&x>0&&x<W&&y>0&&y<H)list.push({id:m.id,m,x,y})}
+  coEls.forEach((e,i)=>{const it=list[i];lbShow(e.b,!!it,'inline-flex');lbShow(e.g,!!it);if(!it){e.at=null;return}
+    const m=it.m,c=defHex(m),lc=lineHex(c),key=m.id+'|'+m.n+'|'+c+lc;if(e.key===key)return;e.key=key;e.lc=lc;const n=e.b.firstChild;
+    e.b.dataset.id=m.id;n.textContent=m.n;n.style.background=c;n.style.color=inkOn(c);e.b.lastChild.textContent='№ '+m.id;
+    e.b.setAttribute('aria-label',`Шпилька ${m.id}, дефектов: ${m.n}`);e.ln.setAttribute('stroke',lc);e.w=e.b.offsetWidth});
+  if(!list.length)return;
+  const top=Math.max(under($('#views')),under(cube));list.forEach((it,i)=>{it.w=coEls[i].w});
+  const at=new Map(layout(list,{W,...bodyBox(W,H),pitch:coarse?44:34,top:top+24,topR:Math.max(under($('#views')),under($('#kdBtn')))+24,
+    low:H-32-($('.bot')?.offsetHeight||0),keep:performance.now()-moveT<140?coSide:null}).map(p=>[p.id,p]));
+  coSide={};
+  list.forEach(({id,m,x,y},i)=>{const e=coEls[i],p=at.get(id);coSide[id]=p.side;e.b.classList.toggle('sel',m===sel);
+    lbMove(e.b,p.x,p.y);e.at={x:p.x,y:p.y,w:e.w};
+    e.ln.setAttribute('d',`M${x.toFixed(1)} ${y.toFixed(1)}L${p.lx.toFixed(1)} ${p.ly.toFixed(1)}`);e.ln.setAttribute('stroke-dasharray',m.occ?'3 4':'none');
+    e.dot.setAttribute('cx',x.toFixed(1));e.dot.setAttribute('cy',y.toFixed(1));e.dot.setAttribute('fill',m.occ?'#fff':e.lc);e.dot.setAttribute('stroke',m.occ?e.lc:'#fff')});
+}
+// Подсказка «№ 278 · 16 дефектов»: у выбранной шпильки и у шпильки под мышью (у пальца наведения нет — он выбирает).
+let hov=null;
+const tips=CTX==='analytics'?[0,1].map(()=>{const d=document.createElement('div');d.className='hintp';d.setAttribute('aria-hidden','true');lbls.appendChild(d);return d}):[];
+const setHov=m=>{if(m===hov)return;hov=m;cv.style.cursor=m?'pointer':'';req()};
+cv.addEventListener('pointermove',e=>{if(e.pointerType!=='mouse'||e.buttons||CTX!=='analytics'){setHov(null);return}const m=markerAt(e.clientX,e.clientY);setHov(m&&m.kind==='reg'?m:null)});
+cv.addEventListener('pointerleave',()=>setHov(null));
+function updateHints(){
+  const W=stage.clientWidth,H=stage.clientHeight,on=[callouts()&&sel&&sel.kind==='reg'?sel:null,hov&&hov!==sel&&!hov.occ?hov:null];
+  tips.forEach((d,i)=>{const m=on[i];if(!m||!visible(m)){lbShow(d,false);return}
+    tmp.copy(m.tip).project(camera);const x=(tmp.x+1)/2*W,y=(1-tmp.y)/2*H;if(tmp.z>1||x<0||x>W||y<0||y>H){lbShow(d,false);return}
+    lbShow(d,true);const t=hint(m.id,m.n||0,byKind?m.kd:null);if(d._t!==t){d._t=t;d.textContent=t;d._w=d.offsetWidth;d._h=d.offsetHeight}
+    const p=hintAt({x,y},[d._w,d._h],[W,H],coEls.map(e=>e.at).filter(Boolean));lbMove(d,p.x,p.y)});
+}
 const tag=$('#tag');
 function updateTag(){
-  updateLabels();
+  updateLabels();updateCallouts();updateHints();
   if(!sel||!visible(sel)||sel.kind==='reg'){tag.style.display='none';return}
   tmp.copy(sel.mp).project(camera);if(tmp.z>1){tag.style.display='none';return}
   const a=S.assign[sel.id];tag.textContent=a?`${a.station||'—'} · № ${a.no||'—'}`:sel.id;
@@ -549,21 +660,28 @@ function fullscreen(on){
 }
 document.addEventListener('fullscreenchange',fsPaint);document.addEventListener('webkitfullscreenchange',fsPaint);
 $('#fsBtn')?.addEventListener('click',()=>fullscreen(!fsNow()));fsPaint();
-// «Аналитика»: «№» — номера шпилек показать / скрыть (выбор запоминается на телефоне)
-const LBK='studmap-labels';
+// «Аналитика»: «№» — номера у всех шпилек показать / скрыть (выбор запоминается). По умолчанию скрыты: вместо них пять худших
+const LBK='studmap-labels2';
 function paintLb(){const b=$('#lbBtn');if(!b)return;const t=labelsOn?'Скрыть номера шпилек':'Показать номера шпилек';
-  b.classList.toggle('off',!labelsOn);b.setAttribute('aria-pressed',labelsOn);b.setAttribute('aria-label',t);b.title=t}
+  b.setAttribute('aria-pressed',labelsOn);b.setAttribute('aria-label',t);b.title=t}
 function setLabels(on,remember){labelsOn=on;$('#lbl').checked=on;paintLb();req();if(remember){try{localStorage.setItem(LBK,on?'1':'0')}catch(e){}}}
-if(CTX==='analytics'){try{if(localStorage.getItem(LBK)==='0')setLabels(false)}catch(e){}}
+if(CTX==='analytics'){let on=false;try{on=localStorage.getItem(LBK)==='1'}catch(e){}setLabels(on)}
 $('#lbBtn')?.addEventListener('click',()=>setLabels(!labelsOn,true));$('#lbl').addEventListener('change',paintLb);paintLb();
-// «Аналитика»: только дефектные шпильки — без дефектов в выбранном фильтре (неделя, категория) не рисуются (выбор запоминается)
-const ODK='studmap-only-defects';
+// «Аналитика»: только дефектные шпильки — без дефектов в выбранном фильтре (неделя, категория) не рисуются. Так по умолчанию; выбор запоминается
+const ODK='studmap-defects-only';
 function paintOd(){const b=$('#odBtn');if(!b)return;const t=onlyDef?'Показать все шпильки':'Показать только дефектные шпильки';
   b.classList.toggle('on',onlyDef);b.setAttribute('aria-pressed',onlyDef);b.setAttribute('aria-label',t);b.title=t;document.documentElement.classList.toggle('only-def',onlyDef)}
 function setOnlyDef(on,remember){onlyDef=on;paintOd();if(on&&sel&&sel.kind==='reg'&&!sel.n)select(null);
   occPending=true;moveT=0;refresh();if(remember){try{localStorage.setItem(ODK,on?'1':'0')}catch(e){}}}
-if(CTX==='analytics'){try{onlyDef=localStorage.getItem(ODK)==='1'}catch(e){}}
+if(CTX==='analytics'){onlyDef=true;try{onlyDef=localStorage.getItem(ODK)!=='0'}catch(e){}}
 $('#odBtn')?.addEventListener('click',()=>setOnlyDef(!onlyDef,true));paintOd();
+// «Аналитика»: цвет шпилек — по числу дефектов (так по умолчанию) или по виду дефекта; выбор запоминается
+const KDK='studmap-kinds';
+function setByKind(on,remember){byKind=on;const b=$('#kdBtn'),t=on?'Красить шпильки по числу дефектов':'Красить шпильки по виду дефекта';
+  if(b){b.setAttribute('aria-pressed',on);b.setAttribute('aria-label',t);b.title=t}
+  for(const m of M)if(m.kind==='reg')paintLabel(m);colorGlyphs();renderDefects();req();if(remember){try{localStorage.setItem(KDK,on?'1':'0')}catch(e){}}}
+if(CTX==='analytics'){let on=false;try{on=localStorage.getItem(KDK)==='1'}catch(e){}setByKind(on)}
+$('#kdBtn')?.addEventListener('click',()=>setByKind(!byKind,true));
 // «Записать»: выбранные шпильки (их держит страница) и кнопка «Записать (N)» внизу карты
 function paintPick(){const box=$('#pick');if(!box)return;const n=PICK.size;box.hidden=!REC||!n;if(!n)return;
   $('#pickTxt').textContent=[...PICK].join(', ');$('#pickGo').textContent=n>1?`Записать (${n})`:'Записать'}
@@ -580,7 +698,7 @@ window.SM={ready:false,
   station:k=>goHash(k||''),
   fullscreen:on=>fullscreen(on!==false),
   // «Аналитика»: defects for the panel's filters (week, category) — studs recoloured, numbers with counts
-  setDefects:def=>{DEF=def||{studs:{},unnumbered:{},weeks:[]};for(const m of M)if(m.kind==='reg'){m.n=DEF.studs?.[m.id]?.total||0;paintLabel(m)}
+  setDefects:def=>{DEF=def||{studs:{},unnumbered:{},weeks:[]};for(const m of M)if(m.kind==='reg'){const d=DEF.studs?.[m.id];m.n=d?.total||0;m.kd=topKind(d?.cats,DEF.kinds);paintLabel(m)}
     if(onlyDef){occPending=true;moveT=0}   // other studs are shown now: check again which of them are behind metal
     colorGlyphs();renderDefects();status();req()},
 };
@@ -608,9 +726,10 @@ renderer.setAnimationLoop(()=>{const F0=performance.now();
     for(const m of M)if(m.kind==='reg'&&m.dir.dot(tmp3.copy(m.base).sub(camera.position))>0)m.occ=true;   // turned away: hide at once
     occStep(coarse?3:4)}
   else if(occPending&&now-moveT>140&&occReady()){occPending=false;setPR(PR_REST);dirty=true;computeOcc()}
+  if(SHINE)glintStep(now);
   if(!dirty)return;dirty=false;
   head.position.copy(camera.position);head.target.position.copy(controls.target);
-  updateGlyphs();renderer.render(scene,camera);updateTag();
+  updateGlyphs();renderer.render(scene,camera);updateTag();cubeTurn();
   if(FPS){const js=performance.now()-F0;fpsN++;fpsJs+=js;if(js>fpsMax)fpsMax=js;
     if(F0-fpsT>1000){fpsEl.textContent=`${Math.round(fpsN*1000/(F0-fpsT))} кадр/с · кадр ${(fpsJs/fpsN).toFixed(1)} мс (макс ${fpsMax.toFixed(0)}) · видимость ${occMs.toFixed(0)} мс · BVH ${bvhMs.toFixed(0)} мс · ${renderer.info.render.calls} вызов. · ${Math.round(tris/1000)} тыс. треуг.`;
       fpsN=0;fpsJs=0;fpsMax=0;fpsT=F0}}

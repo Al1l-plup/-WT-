@@ -41,7 +41,8 @@ def app(template_db, tmp_path):
 
 
 # По умолчанию тест-клиент — из отдела WeldTeam (полный доступ ко всем разделам),
-# чтобы тесты функций не упирались в ролевые ограничения. RBAC проверяется отдельно
+# чтобы тесты функций не упирались в ролевые ограничения: поэтому и доступ к кнопкам журнала
+# шпилек (tests/test_studs_rights.py) у него есть, а удалять записи он не может. RBAC проверяется отдельно
 # (tests/test_permissions.py) через фабрику register_client с нужным отделом.
 TEST_USER = {'surname': 'Тестов', 'name': 'Тест', 'department': 'WeldTeam',
              'login': 'test@weldteam.kz', 'password': 'test1234', 'password2': 'test1234'}
@@ -58,6 +59,10 @@ def client(app):
     """Клиент с выполненным входом (вход обязателен на весь сайт)."""
     c = app.test_client()
     c.post('/register', data=TEST_USER)
+    con = sqlite3.connect(app.config['DB_PATH'])
+    con.execute('UPDATE worker SET stud_tools=1 WHERE login=?', (TEST_USER['login'],))   # кнопки журнала шпилек
+    con.commit()
+    con.close()
     return c
 
 

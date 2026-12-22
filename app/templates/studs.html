@@ -13,6 +13,8 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Шпильки">
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/week-strip.css?v=5">
+  <link rel="stylesheet" href="/static/liquid.css?v=1">
   <!-- 3D-карта (фрейм после QR): её код — заранее, в кэш браузера, пока оператор снимает QR -->
   <link rel="prefetch" href="/studs/3d/js/vendor/three-r180/three.module.min.js">
   <link rel="prefetch" href="/studs/3d/js/vendor/three-r180/three.core.min.js">
@@ -20,8 +22,10 @@
   <link rel="prefetch" href="/studs/3d/js/vendor/three-r180/addons/loaders/GLTFLoader.js">
   <link rel="prefetch" href="/studs/3d/js/vendor/three-r180/addons/libs/meshopt_decoder.module.js">
   <link rel="prefetch" href="/studs/3d/js/vendor/three-r180/addons/utils/BufferGeometryUtils.js">
-  <link rel="prefetch" href="/studs/3d/js/studmap3d.js?v=19">
+  <link rel="prefetch" href="/studs/3d/js/studmap3d.js?v=26">
   <link rel="prefetch" href="/studs/3d/js/studmap3d-bvh.js?v=2">
+  <link rel="prefetch" href="/studs/3d/js/studmap3d-worst.js?v=3">
+  <link rel="prefetch" href="/studs/3d/js/studmap3d-cube.js?v=1">
   <link rel="prefetch" href="/static/studmap3d-loader.js?v=4">
   <script src="/static/theme.js"></script>
   <style>
@@ -31,14 +35,14 @@
     .sp [hidden],#revDlg [hidden]{display:none !important}
     .sp .note{color:var(--muted);font-size:12px;margin-top:6px}
     .sp .card{margin-bottom:1rem}
-    .sp-tabs{display:flex;gap:6px;margin-bottom:1rem}
-    .sp-tabs button{flex:0 0 auto;padding:8px 16px;border-radius:20px;border:1px solid var(--border);background:var(--card);color:var(--muted);font:inherit;font-weight:600;cursor:pointer}
+    .sp-tabs{display:flex;gap:2px;width:fit-content;margin-bottom:1rem;padding:3px;border:1px solid var(--border);border-radius:23px;background:var(--card2)}
+    .sp-tabs button{flex:0 0 auto;padding:7px 18px;border-radius:20px;border:1px solid transparent;background:none;color:var(--muted);font:inherit;font-weight:600;cursor:pointer}
     .sp-tabs button[aria-selected=true]{background:var(--accent);border-color:var(--accent);color:#fff}
     /* 3D-карта шпилек во фрейме: без машины — карта дефектов, после QR — 3D этой модели для записи */
     .sp-maphead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
     .sp-maphead .card-title{margin:0}
-    .sp-seg{display:inline-flex;padding:3px;gap:2px;border:1px solid var(--border);border-radius:10px;background:var(--card2)}
-    .sp-seg button{min-height:40px;min-width:64px;padding:0 14px;border:0;border-radius:7px;background:none;color:var(--text);font:inherit;font-weight:600;cursor:pointer}
+    .sp-seg{display:inline-flex;padding:3px;gap:2px;border:1px solid var(--border);border-radius:24px;background:var(--card2)}
+    .sp-seg button{min-height:40px;min-width:64px;padding:0 14px;border:0;border-radius:20px;background:none;color:var(--text);font:inherit;font-weight:600;cursor:pointer}
     .sp-seg button[aria-pressed=true]{background:var(--accent);color:#fff}
     .sp-head{display:flex;justify-content:space-between;align-items:center;gap:.6rem;flex-wrap:wrap}
     .sp-3d{min-height:44px;text-decoration:none}
@@ -48,6 +52,7 @@
     .sm-frame.sm-fs{position:fixed !important;top:0 !important;left:0 !important;width:100vw !important;height:100vh !important;height:100dvh !important;z-index:1000;margin:0;border:0;border-radius:0;touch-action:none}
     html.sm-fs-on,html.sm-fs-on body{overflow:hidden;overscroll-behavior:none}
     .sp-big{font-size:17px;padding:14px 18px;min-height:52px}
+    .btn.sp-gal{margin-top:8px;color:var(--text);border-color:var(--accent)}
     .linkish{background:none;border:0;color:var(--accent);font:inherit;font-size:13px;cursor:pointer;padding:6px 2px;text-decoration:underline;text-underline-offset:3px}
     .sp-links{margin-top:8px;color:var(--muted);font-size:13px}
     .sp-vin{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px}
@@ -59,8 +64,10 @@
     .sp-pick button{min-height:48px}
     #vinForm{display:flex;gap:8px;margin-top:10px}
     #vinForm input{flex:1;font-family:ui-monospace,Consolas,monospace;text-transform:uppercase;letter-spacing:.04em}
-    .sp-chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px;margin-bottom:8px;scrollbar-width:thin}
-    .sp-chips button{flex:0 0 auto;padding:6px 12px;border-radius:16px;border:1px solid var(--border);background:var(--card2);color:var(--text);font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
+    .sp-chips{display:flex;gap:2px;width:fit-content;max-width:100%;box-sizing:border-box;overflow-x:auto;margin-bottom:8px;padding:3px;border:1px solid var(--border);border-radius:23px;background:var(--card2);scrollbar-width:none}
+    .sp-chips::-webkit-scrollbar{display:none}
+    .sp-chips:not(:has(button)){display:none}
+    .sp-chips button{flex:0 0 auto;padding:6px 12px;border-radius:20px;border:1px solid transparent;background:none;color:var(--text);font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
     .sp-chips button[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 22%,var(--card2))}
     .sp-chips .cnt{color:var(--muted);font-size:11px;margin-left:4px}
     .sp-tools{display:flex;gap:6px;align-items:center;margin-bottom:8px;flex-wrap:wrap}
@@ -86,7 +93,7 @@
     .sp-selhead .lg-pic{width:44px;height:54px}
     .sp-sheet{position:sticky;bottom:0;z-index:50;background:var(--card);border:1px solid var(--accent);border-radius:var(--r) var(--r) 0 0;padding:12px 14px calc(12px + env(safe-area-inset-bottom));box-shadow:0 -6px 20px rgba(0,0,0,.35);margin:0 -2px}
     .sp-cnhead{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 12px;margin-bottom:10px;font-size:16px}
-    .sp-cnbtn{min-height:44px;margin-top:12px}
+    .sp-cnbtn{min-height:44px;margin-bottom:1rem}.sp-cnbtn[hidden]{display:none}
     .sp-cn{margin-bottom:1rem}
     .sp-sheet h3{font-size:17px;margin-bottom:2px}
     .sp-sheet .meta{color:var(--muted);font-size:13px;margin-bottom:10px}
@@ -102,23 +109,117 @@
     .sp-car li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--border);list-style:none;font-size:13px}
     .sp-car li:last-child{border-bottom:0}
     /* вкладки, период и поиск — вид доски «Дефекты» (defects.html) */
-    .dtabs{display:flex;gap:.3rem;flex-wrap:wrap;margin-bottom:1rem;border-bottom:1px solid var(--border);padding-bottom:.6rem}
-    .dtab{padding:6px 12px;border-radius:var(--r-sm);border:1px solid transparent;background:none;color:var(--muted);font:inherit;font-size:13px;cursor:pointer;display:inline-flex;align-items:center;gap:.45rem}
+    .dtabs{display:flex;gap:2px;flex-wrap:wrap;width:fit-content;max-width:100%;margin-bottom:1rem;padding:3px;border:1px solid var(--border);border-radius:23px;background:var(--card2)}
+    .dtab{padding:6px 14px;border-radius:20px;border:1px solid transparent;background:none;color:var(--muted);font:inherit;font-size:13px;cursor:pointer;display:inline-flex;align-items:center;gap:.45rem}
     .dtab:hover{color:var(--text);background:var(--card2)}
     .dtab.active{color:var(--text);background:var(--card2);border-color:var(--border)}
     .dtab .cnt{background:var(--bg);border-radius:20px;padding:0 7px;font-size:11px;font-weight:700;min-width:18px;text-align:center}
     .dtab.active .cnt{background:var(--accent);color:#fff}
+    /* «Аналитика» — в строке вкладок справа, над плитками источника */
+    .sp-tabrow{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:1rem}
+    .sp-tabrow .dtabs{min-width:0;margin-bottom:0}
+    .sp-an{--an:color-mix(in srgb,var(--accent) 14%,var(--card));flex:none;display:inline-flex;align-items:center;justify-content:center;gap:9px;box-sizing:border-box;min-width:44px;min-height:44px;padding:0 18px 0 15px;border:1px solid color-mix(in srgb,var(--accent) 42%,var(--border));border-radius:23px;background:var(--an);color:var(--text);font-size:14px;font-weight:700;text-decoration:none;white-space:nowrap;-webkit-user-select:none;user-select:none;touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition:transform .16s cubic-bezier(.23,1,.32,1),background-color .16s ease,border-color .16s ease}
+    .sp-an svg{flex:none;width:18px;height:18px;fill:var(--accent)}
+    .sp-an rect{transform-box:fill-box;transform-origin:bottom;transform:scaleY(var(--y));transition:transform .2s cubic-bezier(.23,1,.32,1)}
+    .sp-an rect:nth-child(2){transition-delay:.03s}
+    .sp-an rect:nth-child(3){transition-delay:.06s}
+    .sp-an:active{--an:color-mix(in srgb,var(--accent) 30%,var(--card));transform:scale(.96)}
+    .sp-an:active rect{transform:none}
+    /* «Аналитика»: мышь — столбики подрастают */
+    @media(hover:hover) and (pointer:fine){
+      .sp-an:hover{--an:color-mix(in srgb,var(--accent) 24%,var(--card));border-color:var(--accent)}
+      .sp-an:hover rect{transform:none}
+    }
+    @media(prefers-reduced-motion:reduce){.sp-an:active{transform:none}.sp-an rect{transition:none}}
+    .sp-an[aria-busy]{opacity:.55;transition:opacity .2s .25s}          /* долго грузится — видно, что нажато */
+    /* аналитика на месте таблицы: та же кнопка возвращает таблицу, а всё, что только о ней, уходит вместе с ней */
+    .sp-an{min-width:138px}
+    .sp-an .t{display:none}
+    #logCard.an .sp-an > :not(.t){display:none}
+    #logCard.an .sp-an .t{display:block}
+    #logCard.an .tbl-wrap,#logCard.an #logMore,#logCard.an .sp-sum,#logCard.an ~ #logExtra{display:none}
+    #logAn{margin-top:.75rem}
     .flbl{display:block;font-size:11px;opacity:.65;margin-bottom:2px}
     .fin{padding:5px 7px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:inherit;font-size:13px}
-    .flt-dates{display:flex;gap:8px 10px}
-    .flt-per{display:flex;gap:4px}
+    #logWeeks{flex:1 1 100%}
     .zone-note{font-size:12px;color:var(--muted);background:color-mix(in srgb,var(--accent) 8%,transparent);border:1px solid var(--border);border-radius:6px;padding:6px 10px;margin:.25rem 0 .5rem;line-height:1.35}
     .zone-note b{color:var(--text)}
+    /* источник дефекта — свой цвет: кузовной цех — синий, цех сборки — зелёный, поставщик — оранжевый (вид дефекта — рисунком) */
+    :root{--src-body:#79b0ff;--src-assembly:#56d39b;--src-supplier:#ffa657;--src-paint:#c8a0f7;--src-other:#a8b1bb}
+    [data-theme="light"]{--src-body:#1658bd;--src-assembly:#10663f;--src-supplier:#9a4a00;--src-paint:#6f35a8;--src-other:#50575f}
+    .s-body{--sc:var(--src-body)}
+    .s-assembly{--sc:var(--src-assembly)}
+    .s-supplier{--sc:var(--src-supplier)}
+    .s-paint{--sc:var(--src-paint)}
+    .s-other{--sc:var(--src-other)}
+    .sp-src{display:inline-block;padding:2px 9px;border:1px solid transparent;border-radius:20px;background:color-mix(in srgb,var(--sc) 15%,transparent);color:var(--sc);font-size:12px;font-weight:600;line-height:1.45;white-space:nowrap}
+    .sp-src.auto{background:color-mix(in srgb,var(--sc) 6%,transparent);border:1px dashed color-mix(in srgb,var(--sc) 55%,transparent);font-weight:500}   /* источник поставил сайт, человек не выбирал */
+    .sp-cat{display:inline-flex;align-items:center;gap:7px;vertical-align:middle}
+    .sp-dk{--surf:var(--card);--c:var(--k);flex:none;display:block;color:var(--muted)}
+    [data-theme="dark"] .sp-dk{--c:color-mix(in srgb,var(--k) 74%,#fff);color:#aab4bf}   /* рисунок мелкий — в тёмной теме светлее */
+    .sp-dk .dp{display:block;width:34px;height:24px}
+    /* плитки над таблицей: вид дефекта и источник — сколько, нажатие — фильтр */
+    #logTiles{display:flex;flex-wrap:wrap;gap:8px 20px;margin:.5rem 0 .6rem}
+    #logTiles[hidden]{display:none}
+    .sp-tg{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+    .sp-tile{display:flex;align-items:center;gap:7px;min-height:44px;padding:4px 11px 4px 8px;border:1px solid var(--border);border-radius:9px;background:var(--card);color:var(--text);font:inherit;text-align:left;cursor:pointer;transition:border-color .15s,background-color .15s}
+    .sp-tile b{display:block;font-size:15px;line-height:1.15;font-variant-numeric:tabular-nums}
+    .sp-tile i{display:block;font-style:normal;font-size:11.5px;line-height:1.25;color:var(--muted);white-space:nowrap}
+    .sp-tile.src{padding-left:10px;border-left:4px solid var(--sc);background:color-mix(in srgb,var(--sc) 9%,transparent)}
+    .sp-tile.src b{color:var(--sc)}
+    .sp-tile:hover{border-color:var(--sc)}
+    .sp-tile.zero,.sp-tile[aria-pressed=false]{opacity:.5}
+    .sp-tg.some .sp-tile[aria-pressed=true]{border-color:var(--sc);background:color-mix(in srgb,var(--sc) 16%,var(--card));box-shadow:0 0 0 1px var(--sc)}
+    .sp-revcat{display:flex;align-items:center;gap:8px}
+    .sp-revcat select{flex:1;min-width:0}
+    #revCatPic .sp-dk .dp{width:44px;height:31px}
+    #revPsrc{border-left:4px solid var(--sc)}
+    /* широкий экран: плитки — справа от ленты недель, где пусто; кнопки фильтров — следующей строкой */
+    @media (min-width:1100px){
+      .sp-top{display:flex;flex-wrap:wrap;align-items:end;gap:8px 10px;margin:.5rem 0 .6rem}
+      .sp-top .sp-filters{display:contents}
+      .sp-top #logWeeks{--ws-h:78px;flex:0 1 476px;min-width:0;order:1;align-self:start}
+      .sp-top #logWeeks .ws-foot{flex-wrap:nowrap}
+      .sp-top #logWeeks .ws-btns{flex:none;flex-wrap:nowrap}
+      .sp-top #logWeeks .ws-b{padding:5px 10px}
+      .sp-top #logWeeks .ws-cap{flex:1 1 0;white-space:nowrap}
+      .sp-top #logWeeks .ws-cap>*{overflow:hidden;text-overflow:ellipsis}
+      .sp-top #logWeeks .ws-w{flex-basis:42px;min-width:42px;max-width:46px}
+      .sp-top #logTiles:not([hidden]){order:2;flex:1 1 0;min-width:0;align-self:stretch;display:flex;flex-flow:column;gap:8px 18px;margin:0}
+      .sp-top::before{content:'';order:3;flex:0 0 100%;height:0;margin-top:-8px}
+      .sp-top .sp-filters > :not(#logWeeks){order:4}
+      /* плитки — как «Категория дефекта» в аналитике: рисунок, число, название; виды — в один ряд */
+      .sp-top #logWeeks::before,.sp-top .sp-tg.cat::before{content:'Неделя';display:block;margin:0 0 8px;font-size:12.5px;font-weight:800;line-height:1.2;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+      .sp-top .sp-tg.cat::before{content:attr(aria-label);grid-column:1/-1;margin:0 0 2px}
+      .sp-top .sp-tg{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));width:100%;max-width:calc(var(--n)*100px)}
+      .sp-top .sp-tile{flex-direction:column;justify-content:center;gap:8px;min-width:0;padding:8px 3px 7px;border-radius:10px;text-align:center}
+      .sp-top .sp-tile b{margin-bottom:3px;font-size:20px;font-weight:800}
+      .sp-top .sp-tile i{font-size:12px;line-height:1.2;color:inherit;white-space:normal;overflow-wrap:anywhere}
+      .sp-top .sp-tile .dp{width:56px;height:40px}
+      .sp-top .sp-tile.src{border-left-width:1px;border-left-color:var(--border);border-top:3px solid var(--sc);padding-top:6px}
+    }
+    @media (min-width:1100px) and (max-width:1439.9px){      /* места на десять плиток нет — источники строкой под видами */
+      .sp-top .sp-tg.cat{flex:1 1 auto;grid-template-rows:auto 1fr}
+      .sp-top .sp-tg.psrc{max-width:none}
+      .sp-top .sp-tile b{margin:0;font-size:16px}
+      .sp-top .sp-tile.src{flex-direction:row;align-items:center;gap:6px;padding:4px 6px;text-align:left}
+      .sp-top .sp-tile.src .dp{width:36px;height:26px}
+    }
+    @media (min-width:1440px){
+      .sp-tabrow{max-width:1404px}      /* = лента 476 + 10 + виды 600 + 18 + источники 300: край кнопки — над краем последней плитки */
+      .sp-top #logTiles:not([hidden]){flex-direction:row;align-items:stretch}
+      .sp-top .sp-tg{flex:var(--n) 1 0;width:auto;grid-template-rows:auto 1fr}
+      .sp-top .sp-tg.psrc::before{content:attr(aria-label);grid-column:1/-1;margin:0 0 2px;font-size:12.5px;font-weight:800;line-height:1.2;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);white-space:nowrap}
+    }
+    @media (max-width:1099.9px){ .sp-tile.src .sp-dk{display:none} }
+    /* итог и поиск — в одну строку, на телефоне каждый на своём месте (порядок ниже, в @media) */
+    .sp-sum{display:flex;gap:12px;align-items:center}
+    .sp-sum .dfm{flex:0 1 360px;margin:0}
+    .sp-sum .zone-note{flex:1;margin:0}
     .dfm{display:flex;gap:6px;margin:.25rem 0 .55rem;align-items:center}
     .dfm input{flex:1;min-width:0;max-width:360px;padding:7px 9px;font-size:14px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:inherit}
     .sp-filters{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:end;margin:.5rem 0 .5rem}
     .sp-filters [hidden]{display:none !important}
-    .sp-fhint{align-self:center;margin-left:auto;max-width:300px;font-size:11px;line-height:1.3;color:var(--muted)}
     /* журнал на компьютере: клик по заголовку — сортировка, ▾ — фильтр колонки (как в «Дефектах», static/col-filter.js) */
     .sp-log thead tr:first-child th[data-col]{cursor:pointer;user-select:none}
     .sp-log .sarr{color:var(--accent)}
@@ -157,25 +258,30 @@
     .sp-log td{height:35px}
     .sp-log td[data-col=when],.sp-log td[data-col=week],.sp-log td[data-col=qty],.sp-log td[data-col=stud]{font-variant-numeric:tabular-nums}
     .sp-log th[data-col=qty],.sp-log td[data-col=qty],.sp-log th[data-col=line],.sp-log td[data-col=line]{text-align:center}
+    .sp-log{--q:color-mix(in srgb,var(--muted) 62%,var(--text))}
+    .sp-log .q,.sp-log td[data-col=week]{color:var(--q)}
+    .sp-vn{font-family:ui-monospace,Consolas,monospace}
+    .sp-ln{display:inline-block;min-width:32px;padding:1px 6px;border:1px solid var(--border);border-radius:20px;font-size:12px;line-height:1.4}
     #revForm .g2{gap:.75rem;margin-bottom:.75rem} #revForm .g2 .fgroup{margin-bottom:0}
-    .sp-log .auto{color:var(--muted)}             /* источник поставил сайт, человек не выбирал */
     .sp-log .empty-row td{white-space:normal}
-    /* вкладка «Китайские»: столбцов, которых у такой записи нет, не показываем (studs.js: CN_NO) */
-    .sp-log.cn [data-col=psrc],.sp-log.cn [data-col=station],.sp-log.cn [data-col=qty],.sp-log.cn [data-col=stud]{display:none}
-    /* точка — запись ещё не разобрана (та же, что на вкладке) */
-    .sp-new{display:inline-block;flex:none;width:7px;height:7px;border-radius:50%;background:var(--warn,#d29922);vertical-align:middle}
-    .sp-log .sp-new{margin-right:5px}
-    .sp-log th.rn,.sp-log td.rn{width:36px;color:var(--muted);text-align:center;font-variant-numeric:tabular-nums}
+    /* вкладка «Шпильки поставщика»: номера шпильки у такой записи нет — столбец не показываем (studs.js: CN_NO) */
+    .sp-log.cn [data-col=stud]{display:none}
+    .sp-log th.rn,.sp-log td.rn{width:36px;color:var(--q);text-align:center;font-variant-numeric:tabular-nums}
     .sp-log th.rn{cursor:default}
     #tabLog .sht,.sp-ftoggle,.sp-colw,.sp-co{display:none}
-    #volDlg{max-width:min(420px,96vw)}
+    #volDlg,#expDlg,#repDlg{max-width:min(420px,96vw)}
     #revDlg{max-width:min(720px,96vw)}
-    #revDlg,#volDlg{width:100%;border:1px solid var(--border);border-radius:var(--r);background:var(--card);color:var(--text);padding:0}
-    #revDlg::backdrop,#volDlg::backdrop{background:rgba(0,0,0,.6)}
-    #revDlg .dh,#volDlg .dh{display:flex;justify-content:space-between;align-items:center;padding:12px 14px;border-bottom:1px solid var(--border)}
-    #revDlg .db,#volDlg .db{padding:14px}
+    #revDlg,#volDlg,#expDlg,#repDlg{width:100%;border:1px solid var(--border);border-radius:var(--r);background:var(--card);color:var(--text);padding:0}
+    #revDlg::backdrop,#volDlg::backdrop,#expDlg::backdrop,#repDlg::backdrop{background:rgba(0,0,0,.6)}
+    #revDlg .dh,#volDlg .dh,#expDlg .dh,#repDlg .dh{position:sticky;top:0;z-index:1;background:var(--card);display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid var(--border)}
+    #revDlg .dh .btn,#volDlg .dh .btn,#expDlg .dh .btn,#repDlg .dh .btn{flex:none;min-width:44px;min-height:36px;font-size:16px}
+    @media(max-width:640px){ #revDlg .dh .btn,#volDlg .dh .btn,#expDlg .dh .btn,#repDlg .dh .btn{min-height:44px} }
+    #revDlg .db,#volDlg .db,#expDlg .db,#repDlg .db{padding:14px}
     .photo-btn{display:block;width:100%;padding:0;border:0;background:none;cursor:zoom-in}.photo-btn[hidden]{display:none}
-    .sp-thumb{cursor:zoom-in}
+    .sp-thumb{cursor:zoom-in}.sp-ph{position:relative;display:inline-block;vertical-align:middle}.sp-phn{position:absolute;right:-6px;bottom:-5px;min-width:16px;padding:0 4px;border-radius:8px;background:rgba(0,0,0,.78);color:#fff;font-size:11px;line-height:16px;text-align:center;pointer-events:none}
+    .sp-strip{display:flex;gap:6px;overflow-x:auto;padding:6px 2px 2px}.sp-strip[hidden]{display:none}
+    .sp-strip button{flex:0 0 auto;width:64px;height:48px;padding:0;border:2px solid transparent;border-radius:6px;background:#000;overflow:hidden;cursor:pointer}
+    .sp-strip button[aria-pressed=true]{border-color:var(--accent)}.sp-strip img{width:100%;height:100%;object-fit:cover;display:block}
     /* Фото крупно (photo-zoom.js): жесты забирает окно, страница под ним не увеличивается */
     .pz{width:100vw;height:100vh;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;background:#000;overflow:hidden;touch-action:none}
     html:has(.pz[open]){overflow:hidden}
@@ -188,15 +294,39 @@
     #revDlg dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:12px 0;font-size:13px}
     #revDlg dt{color:var(--muted)}
     #revDlg textarea{width:100%;min-height:60px}
+    /* Карточка записи: шапка с ✕ и кнопки внизу всегда на виду; на компьютере фото слева, данные справа — без прокрутки */
+    #revDlg .df{position:sticky;bottom:0;z-index:1;background:var(--card);display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 14px;border-top:1px solid var(--border)}
+    #revDlg .df #revSave{margin-left:auto} #revDlg .rev-tx dl{margin-top:0} #revDlg .rev-ph{margin-bottom:12px} #revDlg:not(.with-photo) .rev-ph{display:none}
+    @media(min-width:760px){
+      #revDlg.with-photo{max-width:min(1000px,96vw)}
+      #revDlg.with-photo .db{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);gap:16px;align-items:start}
+      #revDlg .rev-ph{margin-bottom:0}
+    }
+    @media(max-width:759px){ #revDlg .photo{max-height:38vh} }
     #volDlg .note{margin:0 0 8px}
-    #volDlg .btn-full{margin-top:12px;min-height:44px}
+    #volDlg .btn-full,#expDlg .btn-full,#repDlg .btn-full{margin-top:12px;min-height:44px}
+    /* «Отчёт PDF»: день или неделя, дата; у недели — её дни, лишние можно снять */
+    #expDlg .sp-seg,#repDlg .sp-seg{display:flex;margin-bottom:12px} #expDlg .sp-seg button,#repDlg .sp-seg button{flex:1;min-height:44px}
+    #expDlg .sp-seg button{flex:auto;white-space:nowrap}      /* «Последние 4» — в одну строку и на телефоне */
+    #repDate{width:100%;min-height:44px;font-size:16px}
+    #repDays,#expWeeks{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:10px} #repDays[hidden]{display:none}
+    #repDays button,#expWeeks button{min-height:48px;padding:4px 2px;border:1px solid var(--border);border-radius:8px;background:none;color:var(--muted);font:inherit;font-size:.85rem;line-height:1.25;cursor:pointer}
+    #repDays button[aria-pressed=true],#expWeeks button[aria-pressed=true]{border-color:var(--accent);background:var(--accent);color:#fff}
+    #repDays button:disabled{opacity:.4;cursor:default}
+    /* «Выгрузка в Excel»: недели журнала; за год их много — список прокручивается */
+    #expWeeks{max-height:44vh;overflow-y:auto;-webkit-overflow-scrolling:touch} #expWeeks button{font-weight:600} #expWeeks small{font-weight:400;font-size:11px}
+    #expStatus:not(:empty){margin-top:12px}
     .sp-vollist{max-height:52vh;overflow:auto;-webkit-overflow-scrolling:touch}
     .sp-vollist th{position:sticky;top:0;background:var(--card);z-index:1}
     .sp-vollist td{padding:4px 6px;white-space:nowrap}
     .sp-vollist input{width:100%;min-width:0;min-height:44px;font-size:16px;text-align:center}
     /* z-index выше карты «во весь экран» (1000): «VIN … · модель» после QR видно поверх неё */
-    #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:1100;background:#1a7f37;color:#fff;padding:10px 16px;border-radius:8px;font-weight:600;box-shadow:0 4px 16px rgba(0,0,0,.4);max-width:92vw;display:none}
+    #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:1100;background:#1a7f37;color:#fff;padding:10px 16px;border-radius:8px;font-weight:600;box-shadow:0 4px 16px rgba(0,0,0,.4);max-width:92vw;display:none;pointer-events:none}
     #toast.err{background:#cf222e}
+    /* «Дополнительно» под журналом: картинки схем и модели из QR нужны редко — свёрнуто, видит только WeldTeam */
+    .sp-extra{margin-top:1rem}
+    .sp-extra>summary{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:8px 14px;border:1px solid var(--border);border-radius:8px;background:var(--card2);color:var(--text);font-size:13px;font-weight:600}
+    .sp-extra>.card{margin-top:1rem}
     .sp-imgs li{display:flex;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px solid var(--border);list-style:none;font-size:13px}
     /* номера шпилек под картой: нажатие — как на шпильку на карте; записанные — зелёные с ✓ */
     .sp-nums{margin-top:10px}
@@ -223,19 +353,37 @@
       #logCard{display:flex;flex-direction:column;padding:0;border-radius:var(--r-sm);overflow:visible}
       #logCard > *{min-width:0}
       #logCard .board-header{display:none}
+      .sp-top,.sp-sum{display:contents}
+      .sp-tabrow{display:contents}
+      /* «Аналитика» — справа от «Записать / Журнал», где пусто: 64 = половина кнопки до середины этой строки (52 + отступ 16) */
+      .sp-tabs button{min-height:44px}
+      #tabLog{position:relative}
+      .sp-an{position:absolute;top:-64px;right:0}
+      .sp-sum .dfm,.sp-sum .zone-note{flex:none}
       #logCard .dfm{order:1}
       #logFilters{order:2}
-      #logCard .tbl-wrap{order:3}
-      #logMore{order:4}
-      #logSum{order:5}
+      /* плитки — между поиском и списком: виды — строкой, которую листают пальцем, источники — в ряд на всю ширину */
+      #logTiles{order:3;gap:6px;margin:0;padding:7px 8px;border-bottom:1px solid var(--border)}
+      .sp-tg{width:100%;flex-wrap:nowrap}
+      .sp-tg:first-child{overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;padding:1px}
+      .sp-tg:first-child::-webkit-scrollbar{display:none}
+      .sp-tile{flex:none}
+      .sp-tile.src{flex:1 1 auto;min-width:0;padding:4px 6px 4px 8px}
+      .sp-tile.src i{font-size:11px;overflow:hidden;text-overflow:ellipsis}
+      #logCard .tbl-wrap{order:4}
+      #logMore{order:5}
+      #logSum{order:6}
+      /* в строке — рисунок вида (слово — в окне записи и на плитке), источник — цветной край */
+      .sp-log .sp-cat .tx{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+      .sp-log td[data-col=cat]{text-align:center}
+      .sp-log tbody td.rn{box-shadow:inset 4px 0 0 var(--sc)}
       #tabLog .lng{display:none}
       #tabLog .sht{display:inline}
-      .dtabs{position:sticky;top:0;z-index:20;height:45px;margin:0;padding:0 .25rem;gap:0;flex-wrap:nowrap;overflow-x:auto;align-items:stretch;background:var(--card);scrollbar-width:none;-webkit-overflow-scrolling:touch}
+      .dtabs{--lq-in:5px;position:sticky;top:0;z-index:20;width:auto;height:45px;margin:0;padding:0 .25rem;gap:0;border:0;border-radius:0;flex-wrap:nowrap;overflow-x:auto;align-items:stretch;background:var(--card);scrollbar-width:none;-webkit-overflow-scrolling:touch}
       .dtabs::-webkit-scrollbar{display:none}
       .dtabs::after{content:'';flex:none;width:28px;position:sticky;right:0;background:linear-gradient(to right,transparent,var(--card));pointer-events:none}
-      .dtab{flex:none;white-space:nowrap;padding:0 9px;border:none;border-bottom:2px solid transparent;border-radius:0;font-size:13px}
+      .dtab{flex:none;white-space:nowrap;padding:0 11px;border:none;font-size:13px}
       .dtab:hover,.dtab.active{background:none}
-      .dtab.active{border-color:var(--accent)}
       .dfm{position:sticky;top:45px;z-index:20;margin:0;padding:0 .5rem;background:var(--card);border-bottom:1px solid var(--border)}
       .dfm input{min-height:44px;max-width:none;font-size:16px}
       .dfm .btn{flex:none;padding:0 10px;font-size:13px;min-width:44px}
@@ -246,13 +394,22 @@
       .sp-filters{display:block;margin:0;padding:8px 8px 0;border-bottom:1px solid var(--border)}
       .sp-filters:not(.open){display:none}
       .sp-filters > *{margin-bottom:10px}
-      .sp-log tr.lfr,.sp-fhint{display:none}
+      /* аналитика: недели — сразу, без кнопки «Фильтры»; строка «Модель · Участок» стоит под вкладками */
+      #logCard.an .sp-filters{display:block}
+      #logCard.an .sp-filters > :not(#logWeeks){display:none}
+      #logCard.an .dfm,#logCard.an #logSum{display:none}
+      #logAn{order:4;margin:0}
+      #logAn .smp{border:0}
+      #logAn .smp .pin{top:45px}
+      #logAn .smp .panel{padding:12px 12px 24px}
+      .sp-log tr.lfr{display:none}
       .sp-log thead tr:first-child th[data-col]{cursor:default}
-      .flt-dates{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-      .flt-per{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+      #logWeeks .ws-btns{display:grid;grid-template-columns:repeat(6,1fr);gap:2px}
+      #logWeeks .ws-b{grid-column:span 2}
+      #logWeeks .ws-b:nth-child(n+4){grid-column:span 3}
       .sp-co{display:block}
       .sp-filters .fin,.sp-filters select{width:100%;min-height:44px;font-size:16px}
-      .flt-per .btn,#fClearAll,#logExport,#volOpen{width:100%;min-height:44px}
+      #fClearAll,#logExport,#repOpen,#volOpen{width:100%;min-height:44px}
       .dfl-cols{display:grid;grid-template-columns:1fr 1fr;gap:6px}
       .dfl-cols .btn{min-height:44px;justify-content:space-between;text-align:left;font-size:13px;padding:4px 10px;min-width:0}
       .dfl-cols .btn.on{border-color:var(--accent);color:var(--accent)}
@@ -281,9 +438,7 @@
       .sp-log tbody tr:active,.sp-log tbody tr.board-row-active{background:color-mix(in srgb,var(--accent) 22%,transparent) !important}
       /* VIN различается концом: при нехватке места «…» — слева, видны последние знаки */
       .sp-log td[data-col=vin]{direction:rtl;text-align:left;font:12px ui-monospace,Consolas,monospace}
-      .sp-log td[data-col=when]{color:var(--muted);font-size:12px}
-      /* «не разобрано» — точка перед категорией: бейдж занимал полколонки */
-      .sp-log .sp-new{margin-right:4px}
+      .sp-log td[data-col=when]{color:var(--q);font-size:12px}
       .sp-log .empty-row td{white-space:normal;height:auto}
     }
     /* телефон лёжа: высоты мало — вкладки и поиск прокручиваются вместе со списком */
@@ -292,16 +447,18 @@
       .sp-log thead th{top:0}
     }
     /* узкий телефон: исполнитель — в окне записи */
+    @media (max-width: 350px){ .sp-an{padding:0} .sp-an span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)} }
     @media (max-width: 640px){
       .sp-log [data-col=op]{display:none}
+      .sp-log td[data-col=when]{font-size:11px}      /* «22.12 15:13» целиком и на 375 px */
       .sp-log thead th{padding:0 2px;letter-spacing:0}
       .sp-log th.rn{width:7%}
-      .sp-log th[data-col=when]{width:19%}
+      .sp-log th[data-col=when]{width:21%}
       .sp-log th[data-col=vin]{width:14%}
-      .sp-log th[data-col=model]{width:12%}
-      .sp-log th[data-col=stud]{width:13%}
+      .sp-log th[data-col=model]{width:14%}
+      .sp-log th[data-col=stud]{width:12%}
       .sp-log th[data-col=station]{width:19%}
-      .sp-log th[data-col=cat]{width:16%}
+      .sp-log th[data-col=cat]{width:13%}
     }
     @media (max-width:640px){
       .sp-tabs button{flex:1}
@@ -337,15 +494,15 @@
 
   <div id="loadAlert"></div>
 
-  <div class="sp-tabs" role="tablist">
+  <div class="sp-tabs" role="tablist" data-liquid>
     <button type="button" role="tab" id="tabRecBtn" aria-controls="tabRec" aria-selected="true">Записать</button>
-    <button type="button" role="tab" id="tabLogBtn" aria-controls="tabLog" aria-selected="false">Журнал <span class="badge bw" id="newCount" hidden></span></button>
+    <button type="button" role="tab" id="tabLogBtn" aria-controls="tabLog" aria-selected="false">Журнал</button>
   </div>
 
   <!-- ── Запись (оператор) ── -->
   <section id="tabRec" role="tabpanel" aria-labelledby="tabRecBtn">
     <div class="card" id="carCard">
-      <div class="sp-cnhead" id="cnHead" hidden><b>Китайские шпильки</b><button class="linkish" type="button" id="cnOff">обычная запись</button></div>
+      <div class="sp-cnhead" id="cnHead" hidden><b>Шпильки поставщика</b><button class="linkish" type="button" id="cnOff">обычная запись</button></div>
       <div id="carEmpty">
         <button class="btn btn-primary btn-full sp-big" type="button" id="qrBtn">📷 Сфотографировать QR</button>
         <p class="note">Снимите крупно <b>верхний QR</b> на контрольной карте (справа, «Multifilling + OTTC QR») — по нему сайт узнаёт VIN и модель. Фото QR никуда не отправляется — телефон только читает код.</p>
@@ -371,18 +528,18 @@
           <button class="linkish" type="button" id="changeModelBtn">сменить модель</button>
         </div>
       </div>
-      <button class="btn btn-ghost btn-full sp-cnbtn" type="button" id="cnBtn">Китайские шпильки</button>
     </div>
 
     <div class="card" id="mapCard" hidden>
       <div class="sp-maphead">
         <div class="card-title accent" id="mapTitle">3D-карта шпилек</div>
-        <div class="sp-seg" id="viewMode" role="group" aria-label="Где выбирать шпильку" hidden>
+        <div class="sp-seg" id="viewMode" data-liquid role="group" aria-label="Где выбирать шпильку" hidden>
           <button type="button" data-v="3d" aria-pressed="true">3D</button>
           <button type="button" data-v="sheet" aria-pressed="false">А-лист</button>
         </div>
       </div>
       <p class="note" id="mapHint" hidden style="margin:0 0 8px">Нажмите на шпильку, которой нет на машине. Повернуть — пальцем, приблизить — двумя пальцами.</p>
+      <p class="note" id="mapNote" hidden></p>
       <div id="smBox"></div>
       <div class="sp-nums" id="mapNums" hidden>
         <button type="button" class="sp-numtoggle" id="mapNumsBtn" aria-expanded="false" aria-controls="mapNumsBody">
@@ -390,15 +547,14 @@
           <svg class="chev" viewBox="0 0 10 10" width="12" height="12" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
         <div id="mapNumsBody" hidden>
-          <div class="sp-chips" id="mapStations" role="group" aria-label="Участок: камера к нему и номера только его шпилек"></div>
+          <div class="sp-chips" id="mapStations" data-liquid role="group" aria-label="Участок: камера к нему и номера только его шпилек"></div>
           <div class="sp-numgrid" id="mapNumGrid" role="group" aria-label="Номера шпилек"></div>
         </div>
       </div>
-      <p class="note" id="mapNote" hidden></p>
     </div>
 
     <div class="card" id="schemeCard" hidden>
-      <div class="sp-chips" id="viewChips" role="group" aria-label="Виды схемы"></div>
+      <div class="sp-chips" id="viewChips" data-liquid role="group" aria-label="Виды схемы"></div>
       <div class="sp-tools">
         <button class="btn btn-ghost btn-sm" type="button" id="zoomOut" aria-label="Уменьшить">−</button>
         <button class="btn btn-ghost btn-sm" type="button" id="zoomIn" aria-label="Увеличить">+</button>
@@ -409,12 +565,17 @@
       <p class="note">Нажмите на кружок шпильки, которой нет на машине.</p>
     </div>
 
-    <!-- «Китайские шпильки»: шпилька без номера цеха — только фото, вид дефекта ставят при разборе -->
+    <!-- «Шпильки поставщика»: шпилька без номера цеха — участок, вид дефекта и фото.
+         Кнопка — внизу 3D (#cnGo в stud_map3d.html); эта — когда 3D у машины нет (А-лист, модель не определилась) -->
+    <button class="btn btn-ghost btn-full sp-cnbtn" type="button" id="cnBtn" hidden>Шпильки поставщика</button>
     <div class="sp-sheet sp-cn" id="cnCard" hidden>
-      <button class="btn btn-primary btn-full sp-big" type="button" id="cnPhotoBtn">📷 Фото китайской шпильки</button>
-      <div class="sp-links">
-        <button class="linkish" type="button" id="cnGalleryBtn">выбрать из галереи</button> · можно несколько фото
-      </div>
+      <div class="sp-cathead" id="areaHead">Участок</div>
+      <div class="sp-cats" id="areaBtns" role="group" aria-labelledby="areaHead"></div>
+      <div class="sp-cathead" id="cnCatHead">Вид дефекта</div>
+      <div class="sp-cats" id="cnCatBtns" role="group" aria-labelledby="cnCatHead"></div>
+      <button class="btn btn-primary btn-full sp-big" type="button" id="cnPhotoBtn">📷 Фото шпильки поставщика</button>
+      <button class="btn btn-ghost btn-full sp-big sp-gal" type="button" id="cnGalleryBtn">🖼️ Выбрать из галереи</button>
+      <div class="sp-links">в галерее можно отметить несколько фото</div>
       <div class="sp-status" id="cnStatus" role="status" aria-live="polite"></div>
     </div>
 
@@ -432,9 +593,9 @@
       <div class="sp-cathead" id="catHead">Вид дефекта</div>
       <div class="sp-cats" id="catBtns" role="group" aria-labelledby="catHead"></div>
       <button class="btn btn-primary btn-full sp-big" type="button" id="photoBtn" disabled>📷 Сфотографировать шпильку</button>
+      <button class="btn btn-ghost btn-full sp-big sp-gal" type="button" id="photoGalleryBtn" disabled>🖼️ Выбрать из галереи</button>
       <div class="sp-links">
-        <button class="linkish" type="button" id="photoGalleryBtn">выбрать из галереи</button> ·
-        <button class="linkish" type="button" id="selCancelBtn">отмена</button>
+        в галерее можно отметить несколько фото · <button class="linkish" type="button" id="selCancelBtn">отмена</button>
       </div>
       <div class="sp-status" id="sendStatus" role="status" aria-live="polite"></div>
     </div>
@@ -442,7 +603,7 @@
     <input type="file" id="fileQrCam" accept="image/*" capture="environment" hidden>
     <input type="file" id="fileQrGal" accept="image/*" hidden>
     <input type="file" id="filePhotoCam" accept="image/*" capture="environment" hidden>
-    <input type="file" id="filePhotoGal" accept="image/*" hidden>
+    <input type="file" id="filePhotoGal" accept="image/*" multiple hidden>
   </section>
 
   <!-- ── Журнал (разбор ИТО/УЗК) ── -->
@@ -451,44 +612,52 @@
          столбцы — реестр цеха (Excel), в том же порядке -->
     <div class="card" id="logCard">
       <div class="board-header">
-        <div class="board-title">Шпильки · журнал дефектов</div>
+        <div class="board-title" id="logTitle">Шпильки · журнал дефектов</div>
         <button class="btn btn-ghost btn-sm" type="button" id="logRefresh">↻ Обновить</button>
       </div>
-      <div class="dtabs" id="logTabs">
-        <button type="button" class="dtab" data-tab="new"><i class="sp-new"></i><span class="lng">Не разобранные</span><span class="sht">Не разобр.</span> <span class="cnt">0</span></button>
+      <div class="sp-tabrow">
+      <div class="dtabs" id="logTabs" data-liquid>
         <button type="button" class="dtab" data-tab="all">Все <span class="cnt">0</span></button>
         <button type="button" class="dtab" data-tab="ga">GA <span class="cnt">0</span></button>
         <button type="button" class="dtab" data-tab="bs">BS <span class="cnt">0</span></button>
-        <button type="button" class="dtab" data-tab="done"><span class="lng">✓ Разобранные</span><span class="sht">Разобр.</span> <span class="cnt">0</span></button>
-        <button type="button" class="dtab" data-tab="cn" title="Кнопка «Китайские шпильки»: фото по VIN без номера шпильки. В проценты, «Аналитику» и Excel не входят">Китайские <span class="cnt">0</span></button>
+        <button type="button" class="dtab" data-tab="cn" title="Без номера шпильки, предполагаемый источник — «Поставщик/Китай». Эти же записи — в «Все», GA и BS"><span class="lng">Шпильки поставщика</span><span class="sht">Поставщика</span> <span class="cnt">0</span></button>
         <button type="button" class="dtab" data-tab="none" title="У оператора не задано BS / GA — ставит администратор на «Пользователях»" hidden>⚠ Без GA / BS <span class="cnt">0</span></button>
       </div>
+      <a class="sp-an" id="anBtn" href="#an"><svg viewBox="0 0 18 18" aria-hidden="true"><rect x="1" y="6" width="4" height="11" rx="1.3" style="--y:.5"/><rect x="7" y="3" width="4" height="14" rx="1.3" style="--y:.62"/><rect x="13" y="1" width="4" height="16" rx="1.3" style="--y:.85"/></svg><span>Аналитика</span><svg class="t" viewBox="0 0 18 18" aria-hidden="true"><path d="M2.5 2h13A1.5 1.5 0 0 1 17 3.5V6H1V3.5A1.5 1.5 0 0 1 2.5 2zM1 7.5h16v3H1zM1 12h16v2.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 1 14.5z"/></svg><span class="t">Таблица</span></a>
+      </div>
+      <div class="sp-top">
       <div class="sp-filters" id="logFilters">
-        <div class="flt-dates ff">
-          <div><label class="flbl" for="fFrom">С даты</label><input type="date" id="fFrom" class="fin"></div>
-          <div><label class="flbl" for="fTo">По дату</label><input type="date" id="fTo" class="fin"></div>
+        <!-- период: лента недель (static/week-strip.js); выбранные дни — в fFrom / fTo -->
+        <div class="ff" id="logWeeks">
+          <div class="ws-btns">
+            <button type="button" class="ws-b fper" data-p="today">Сегодня</button>
+            <button type="button" class="ws-b fper" data-p="week" title="Последние 7 дней">Неделя</button>
+            <button type="button" class="ws-b fper" data-p="month" title="Последний месяц">Месяц</button>
+          </div>
         </div>
-        <div class="flt-per ff">
-          <button type="button" class="btn btn-ghost btn-sm fper" data-p="today">Сегодня</button>
-          <button type="button" class="btn btn-ghost btn-sm fper" data-p="week">Неделя</button>
-          <button type="button" class="btn btn-ghost btn-sm fper" data-p="month">Месяц</button>
-        </div>
+        <input type="hidden" id="fFrom">
+        <input type="hidden" id="fTo">
         <div class="ff sp-co"><label class="flbl" for="fSort">Сортировка</label><select id="fSort"></select></div>
         <div class="ff sp-co"><div class="flbl">Фильтр по столбцу</div><div class="dfl-cols" id="fColBtns"></div></div>
         <button class="btn btn-ghost btn-sm ff" type="button" id="fClearAll" disabled>✕ Сбросить все фильтры</button>
         <button class="btn btn-ghost btn-sm ff" type="button" id="volOpen" title="Кузовов за неделю — для процента дефектности в «Аналитике» и в выгрузке" hidden>Объём производства</button>
-        <button class="btn btn-ghost btn-sm ff" type="button" id="logExport" title="Весь журнал: реестр, недельный анализ и дашборд по GA и BS">Выгрузка в Excel</button>
-        <span class="sp-fhint">↕ клик по заголовку — сортировка (▲ / ▼ / сброс) · ▾ — фильтр: поиск + галочки</span>
+        <button class="btn btn-ghost btn-sm ff" type="button" id="logExport" title="Реестр, недельный анализ и дашборд по GA и BS — весь журнал или выбранные недели" hidden>Выгрузка в Excel</button>
+        <button class="btn btn-ghost btn-sm ff" type="button" id="repOpen" title="Отчёт за день или неделю: итоги, ТОП-10, фото" hidden>Отчёт PDF</button>
         <div class="sp-colw ff">
           <p>Ширина колонок: потяните пальцем границу между заголовками — например, чтобы расположение было видно целиком. Запоминается на этом телефоне.</p>
           <button class="btn btn-ghost btn-sm" type="button" id="colReset">↔ Ширина по умолчанию</button>
         </div>
       </div>
-      <div class="zone-note" id="logSum" aria-live="polite" hidden></div>
+      <!-- вид дефекта и источник: сколько и фильтр в одно нажатие (studs.js: renderTiles) -->
+      <div id="logTiles" hidden></div>
+      </div>
+      <div class="sp-sum">
       <div class="dfm">
         <input type="search" id="fQ" placeholder="🔎 поиск по столбцам" aria-label="Поиск по столбцам" autocomplete="off">
         <button class="btn btn-ghost sp-ftoggle" type="button" id="fToggle" aria-expanded="false" aria-controls="logFilters">Фильтры <span id="fCount"></span></button>
         <button class="btn btn-ghost sp-ftoggle" type="button" id="logRefresh2" aria-label="Обновить список" title="Обновить список">↻</button>
+      </div>
+      <div class="zone-note" id="logSum" aria-live="polite" hidden></div>
       </div>
       <div class="tbl-wrap">
         <table class="tbl sp-log">
@@ -497,45 +666,58 @@
         </table>
       </div>
       <div class="note sp-more" id="logMore" hidden></div>
+      <!-- аналитика — на месте таблицы, когда её открыли (studs.js: showAn) -->
+      <div id="logAn" hidden></div>
+      <template id="anTpl" data-js="/static/stud_analytics.js?v=30" data-css="/static/stud_analytics.css?v=3">
+{% include '_stud_analytics.html' %}
+      </template>
     </div>
 
-    <div class="card" id="imgCard" hidden>
-      <div class="card-title accent">Картинки схем и шпилек</div>
-      <p class="note" style="margin-top:0">Картинки не хранятся в git — загрузите их на этот сервер, можно все файлы сразу. Имя файла: для схемы — ключ вида (<code>A13T-top.jpg</code>), для вида шпильки в легенде — деталь_цвет (<code>09170071_blue.png</code>).</p>
-      <div class="sp-row">
-        <input type="file" id="imgFiles" accept="image/jpeg,image/png,image/webp" multiple>
-        <button class="btn btn-primary btn-sm" type="button" id="imgUpload">Загрузить</button>
+    <details class="sp-extra" id="logExtra" hidden>
+      <summary>Дополнительно</summary>
+      <div class="card" id="imgCard" hidden>
+        <div class="card-title accent">Картинки схем и шпилек</div>
+        <p class="note" style="margin-top:0">Картинки не хранятся в git — загрузите их на этот сервер, можно все файлы сразу. Имя файла: для схемы — ключ вида (<code>A13T-top.jpg</code>), для вида шпильки в легенде — деталь_цвет (<code>09170071_blue.png</code>).</p>
+        <div class="sp-row">
+          <input type="file" id="imgFiles" accept="image/jpeg,image/png,image/webp" multiple>
+          <button class="btn btn-primary btn-sm" type="button" id="imgUpload">Загрузить</button>
+        </div>
+        <div class="sp-status" id="imgStatus" role="status"></div>
+        <ul class="sp-imgs" id="imgList" style="margin-top:8px"></ul>
       </div>
-      <div class="sp-status" id="imgStatus" role="status"></div>
-      <ul class="sp-imgs" id="imgList" style="margin-top:8px"></ul>
-    </div>
 
-    <div class="card" id="tokenCard" hidden>
-      <div class="card-title accent">Модели из QR</div>
-      <p class="note" style="margin-top:0">Модель из верхнего QR контрольной карты → схема шпилек. Незнакомую модель оператор выбирает один раз — сайт запоминает. Ошиблись с моделью — «забыть», и при следующем скане её выберут заново.</p>
-      <ul class="sp-imgs" id="tokenList"></ul>
-      <div class="sp-status" id="tokenStatus" role="status"></div>
-    </div>
+      <div class="card" id="tokenCard" hidden>
+        <div class="card-title accent">Модели из QR</div>
+        <p class="note" style="margin-top:0">Модель из верхнего QR контрольной карты → схема шпилек. Незнакомую модель оператор выбирает один раз — сайт запоминает. Ошиблись с моделью — «забыть», и при следующем скане её выберут заново.</p>
+        <ul class="sp-imgs" id="tokenList"></ul>
+        <div class="sp-status" id="tokenStatus" role="status"></div>
+      </div>
+    </details>
   </section>
 </div>
 
 <dialog id="revDlg" aria-labelledby="revTitle">
   <div class="dh"><b id="revTitle">Запись</b><button class="btn btn-ghost btn-sm" type="button" id="revClose" aria-label="Закрыть">✕</button></div>
   <div class="db">
+    <div class="rev-ph">
     <button type="button" class="photo-btn" id="revPhotoBtn" aria-label="Открыть фото крупно" title="Открыть фото крупно"><img class="photo" id="revPhoto" alt="Фото шпильки"></button>
+    <div class="sp-strip" id="revPhotos" role="group" aria-label="Фото записи" hidden></div>
+    </div>
+    <div class="rev-tx">
     <dl id="revInfo"></dl>
     <div id="revForm">
       <div class="g2">
-        <div class="fgroup"><label class="lbl" for="revCat">Категория дефекта</label><select id="revCat"></select></div>
+        <div class="fgroup"><label class="lbl" for="revCat">Категория дефекта</label><div class="sp-revcat"><span id="revCatPic"></span><select id="revCat"></select></div></div>
         <div class="fgroup"><label class="lbl" for="revPsrc">Предполагаемый источник</label><select id="revPsrc"></select></div>
       </div>
       <div class="fgroup"><label class="lbl" for="revComment">Комментарий</label><textarea id="revComment" maxlength="500"></textarea></div>
     </div>
     <div class="sp-status" id="revStatus" role="status"></div>
-    <div class="sp-row" style="justify-content:space-between">
-      <button class="btn btn-danger btn-sm" type="button" id="revDelete" hidden>Удалить запись</button>
-      <button class="btn btn-primary" type="button" id="revSave">Сохранить</button>
     </div>
+  </div>
+  <div class="df" id="revFoot">
+    <button class="btn btn-danger btn-sm" type="button" id="revDelete" hidden>Удалить запись</button>
+    <button class="btn btn-primary" type="button" id="revSave">Сохранить</button>
   </div>
 </dialog>
 
@@ -551,6 +733,35 @@
   </form>
 </dialog>
 
+<dialog id="expDlg" aria-labelledby="expTitle">
+  <div class="dh"><b id="expTitle">Выгрузка в Excel</b><button class="btn btn-ghost btn-sm" type="button" id="expClose" aria-label="Закрыть">✕</button></div>
+  <div class="db">
+    <div class="sp-seg" id="expQuick" data-liquid role="group" aria-label="Быстрый выбор">
+      <button type="button" data-n="1" aria-pressed="false">Эта</button>
+      <button type="button" data-n="4" aria-pressed="false">Последние 4</button>
+      <button type="button" data-n="all" aria-pressed="true">Все</button>
+    </div>
+    <div id="expWeeks" role="group" aria-label="Недели"></div>
+    <div class="sp-status" id="expStatus" role="status" aria-live="polite"></div>
+    <button class="btn btn-primary btn-full" type="button" id="expMake">Скачать</button>
+  </div>
+</dialog>
+
+<dialog id="repDlg" aria-labelledby="repTitle">
+  <div class="dh"><b id="repTitle">Отчёт PDF</b><button class="btn btn-ghost btn-sm" type="button" id="repClose" aria-label="Закрыть">✕</button></div>
+  <div class="db">
+    <div class="sp-seg" id="repPer" data-liquid role="group" aria-label="Период отчёта">
+      <button type="button" data-p="day" aria-pressed="true">День</button>
+      <button type="button" data-p="week" aria-pressed="false">Неделя</button>
+    </div>
+    <label class="flbl" for="repDate" id="repDateLbl">Дата</label>
+    <input type="date" id="repDate">
+    <div id="repDays" role="group" aria-label="Дни недели" hidden></div>
+    <div class="sp-status" id="repStatus" role="status" aria-live="polite"></div>
+    <button class="btn btn-primary btn-full" type="button" id="repMake">Скачать PDF</button>
+  </div>
+</dialog>
+
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script src="/static/vendor/jsQR.js"></script>
@@ -558,6 +769,10 @@
 <script src="/static/col-resize.js?v=1"></script>
 <script src="/static/col-filter.js?v=1"></script>
 <script src="/static/photo-zoom.js?v=2"></script>
-<script src="/static/studs.js?v=40"></script>
+<script src="/static/studs-report.js?v=2"></script>
+<script src="/static/liquid.js?v=2"></script>
+<script src="/static/week-strip.js?v=6"></script>
+<script src="/static/defect-pics.js?v=4"></script>
+<script src="/static/studs.js?v=66"></script>
 </body>
 </html>

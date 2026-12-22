@@ -2,24 +2,32 @@
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
-{% if ctx %}<script>document.documentElement.className={{ ("embed ctx-" ~ ctx ~ (" lock" if lock else "") ~ (" empty" if empty else ""))|tojson }};</script>{% endif %}
+{% if ctx %}<script>document.documentElement.className={{ ("embed ctx-" ~ ctx ~ (" lock" if lock else ""))|tojson }};</script>{% endif %}
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#f2f3f5">
+{# тема — та же, что у сайта (theme.js: 'wt-theme', по умолчанию тёмная); сменили её на странице — фрейм узнаёт по storage #}
+<script>(function(){var R=document.documentElement,T=function(v){R.setAttribute('data-theme',v||'dark');document.querySelector('meta[name="theme-color"]').content=v==='light'?'#f2f3f5':'#161b22'};
+try{T(localStorage.getItem('wt-theme'));window.addEventListener('storage',function(e){if(e.key==='wt-theme'||e.key===null)T(e.newValue)})}catch(e){T()}})()</script>
 <title>Шпильки 3D — WeldTeam MES</title>
 <meta name="description" content="WeldTeam MES — 3D-карта шпилек по CAD: номер, участок, деталь и место каждой шпильки">
 {% if index.order %}
-<script>window.STUDMAP_ROOT='/studs/3d/data/';window.STUDMAP_INDEX={{ index|tojson }};window.STUDMAP_CTX={{ ctx|tojson }};window.STUDMAP_DEFQ={{ defq|tojson }};window.STUDMAP_EMPTY={{ empty|tojson }};</script>
+<script>window.STUDMAP_ROOT='/studs/3d/data/';window.STUDMAP_INDEX={{ index|tojson }};window.STUDMAP_CTX={{ ctx|tojson }};window.STUDMAP_DEFQ={{ defq|tojson }};</script>
 <script src="/static/studmap3d-loader.js?v=4"></script>
 <script type="importmap">{"imports":{"three":"/studs/3d/js/vendor/three-r180/three.module.min.js","three/addons/":"/studs/3d/js/vendor/three-r180/addons/"}}</script>
-<script type="module" src="/studs/3d/js/studmap3d.js?v=19"></script>
+<script type="module" src="/studs/3d/js/studmap3d.js?v=26"></script>
+<script src="/static/liquid.js?v=2" defer></script>
 {% endif %}
+<link rel="stylesheet" href="/static/liquid.css?v=1">
 <style>
 /* VOICE: precise, calm workshop instrument — every mark on screen is data
    IDEA: a CAD inspection table — the real body under a lamp, points tagged like on a measurement report
    PICTURE: the live 3D body (decimated CAD in vehicle coordinates), most of the first screen
-   COLOUR and TYPE: light neutral field, silver (or wet-asphalt) metal, gold studs — the only warm colour; system UI type (no web fonts: offline plant server, phones first)
+   COLOUR and TYPE: light neutral field (dark theme: a dim graphite field, same metal and studs), silver (or wet-asphalt) metal, gold studs — the only warm colour; system UI type (no web fonts: offline plant server, phones first)
    LAYOUT: viewport left, 340px tool column right; below 900px the column drops under the viewport */
-:root{color-scheme:light;--bg:#f2f3f5;--bg2:#ffffff;--line:#d6d9dd;--ink:#1c1f23;--mute:#5d636a;--stud:#c9961e;--nut:#2a9aa0;--weld:#d23b26;--man:#5b6bd6;--acc:#d4a017;--ov:rgba(255,255,255,.92)}
+:root{color-scheme:light;--bg:#f2f3f5;--bg2:#ffffff;--line:#d6d9dd;--ink:#1c1f23;--mute:#5d636a;--stud:#c9961e;--nut:#2a9aa0;--weld:#d23b26;--man:#5b6bd6;--acc:#d4a017;--ov:rgba(255,255,255,.92);
+  --stage1:#ffffff;--stage2:#e6e8eb;--hov:#a9aeb4;--pop:#ffffff;--popink:#3c4249;--popline:transparent;--shade:rgba(0,0,0,.22);--ring:#ffffff;--tip:#1c1f23;--tipink:#ffffff;--veil:rgba(242,243,245,.75);--cube:#eceef1;--cube1:#ffffff;--cube2:#dfe3e7;--cubeline:#b9c0c8;--done:#e8f6ec;--doneink:#14532d}
+html[data-theme="dark"]{color-scheme:dark;--bg:#161b22;--bg2:#1c222b;--line:#3a434e;--ink:#e6edf3;--mute:#a3adb8;--ov:rgba(33,40,49,.92);
+  --stage1:#232a33;--stage2:#171c23;--hov:#66717e;--pop:#212831;--popink:#d5dce4;--popline:#465160;--shade:rgba(0,0,0,.45);--ring:#212831;--tip:#39434f;--tipink:#f0f4f8;--veil:rgba(22,27,34,.75);--cube:#2d3641;--cube1:#3b4653;--cube2:#252d37;--cubeline:#566272;--done:#173521;--doneink:#8fdca6}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip;display:flex;flex-direction:column}
@@ -27,42 +35,60 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-app
 /* название модели — только для экранного диктора: над картой — кнопки моделей и участков, без заголовка */
 .vh{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .app{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 340px}
-.stage{position:relative;overflow:hidden;background:radial-gradient(120% 90% at 50% 40%,#ffffff 0%,#e6e8eb 75%);touch-action:none}
+.stage{position:relative;overflow:hidden;background:radial-gradient(120% 90% at 50% 40%,var(--stage1) 0%,var(--stage2) 75%);touch-action:none}
 .stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 .stage.adding canvas{cursor:crosshair}
-.views{position:absolute;top:12px;left:12px;right:12px;display:flex;flex-wrap:wrap;gap:6px;pointer-events:none}
-.views button{pointer-events:auto}.views .sidech{border-color:var(--stud);font-weight:600}.views .sidech[aria-pressed=true]{background:var(--stud);color:#1a1206}
+.views{position:absolute;top:12px;left:12px;right:12px;display:flex;flex-wrap:wrap;gap:2px;width:fit-content;padding:3px;border:1px solid var(--line);border-radius:19px;background:var(--ov)}
+.views:not(:has(button)){display:none}
 button{font:inherit;color:inherit;cursor:pointer}
 .chip{height:30px;padding:0 10px;border-radius:7px;border:1px solid var(--line);background:var(--ov);font-size:13px;font-weight:600}
-.chip:hover{border-color:#a9aeb4}
+.chip:hover{border-color:var(--hov)}
 :focus-visible{outline:2px solid var(--stud);outline-offset:2px}
 /* низ карты: слева — подпись цветов, справа — координаты нажатой точки и под ними число шпилек (в ряд — не перекрываются) */
 .bot{position:absolute;left:12px;right:12px;bottom:12px;display:flex;align-items:flex-end;gap:8px;pointer-events:none}
 .br{flex:none;margin-left:auto;display:flex;flex-direction:column;align-items:flex-end;gap:6px}
 .total{white-space:nowrap;font-size:14px;font-weight:700;font-variant-numeric:tabular-nums;background:var(--ov);border:1px solid var(--line);border-radius:8px;padding:5px 10px}.total[hidden],html.ctx-record .total{display:none}
 .legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--mute);background:var(--ov);padding:8px 12px;border-radius:8px}
-.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px;box-shadow:0 0 0 2px #fff}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px;box-shadow:0 0 0 2px var(--ring)}
 .readout{background:var(--ov);border:1px solid var(--line);border-radius:8px;padding:8px 12px;font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .readout:empty{display:none}
 .stn{display:flex;flex-wrap:wrap;gap:6px;width:100%;margin-top:6px}
 .stn[hidden]{display:none}
+html .stn[data-liquid],html .views[data-liquid]{--lq:var(--stud);--lq-ink:#1a1206}
 .stn .chip{height:30px}.mdl{margin:0 0 4px}.mdl .chip[aria-pressed=true]{background:var(--ink);color:var(--bg2);border-color:var(--ink)}.stn .chip[aria-pressed=true]{background:var(--stud);color:#1a1206;border-color:var(--stud)}
 .labels{position:absolute;inset:0;pointer-events:none;overflow:hidden}
 .lb{pointer-events:auto;cursor:pointer;font-family:inherit;line-height:1.3;touch-action:none}
 .lb::after{content:'';position:absolute;inset:-9px -6px}   /* bigger finger target than the visible number */
-.lb{position:absolute;left:0;top:0;transform:translate(-50%,-50%);background:#fff;color:#1c1f23;border:1.5px solid var(--stud);box-shadow:0 1px 3px rgba(0,0,0,.18);font-size:12px;font-weight:700;padding:1px 6px;border-radius:5px;white-space:nowrap;display:none;font-variant-numeric:tabular-nums;letter-spacing:.02em}
+.lb{position:absolute;left:0;top:0;transform:translate(-50%,-50%);background:var(--pop);color:var(--ink);border:1.5px solid var(--stud);box-shadow:0 1px 3px var(--shade);font-size:12px;font-weight:700;padding:1px 6px;border-radius:5px;white-space:nowrap;display:none;font-variant-numeric:tabular-nums;letter-spacing:.02em}
 .lb.sel{background:var(--stud);color:#1a1206;font-size:14px;padding:2px 8px;z-index:2}
-.lb.done{border-color:#2ea043;background:#e8f6ec;color:#14532d}   /* «Записать»: уже записана по этой машине */
+/* «Аналитика»: выноски пяти худших шпилек (число дефектов и №, линия к шпильке) и подсказка у шпильки под мышью / выбранной */
+.cosvg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.co{position:absolute;left:0;top:0;display:none;align-items:center;gap:7px;height:28px;padding:0 10px 0 3px;border:0;border-radius:14px;background:var(--pop);color:var(--popink);box-shadow:0 0 0 1px var(--popline),0 1px 5px var(--shade);font:600 13px/1 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap;pointer-events:auto;cursor:pointer;touch-action:none}
+.co b{min-width:22px;height:22px;padding:0 5px;border-radius:11px;display:grid;place-items:center;font-weight:800}
+.co.sel{box-shadow:0 0 0 2px var(--stud),0 1px 5px var(--shade);color:var(--ink)}
+@media(pointer:coarse){.co::after{content:'';position:absolute;inset:-8px 0}}
+.hintp{position:absolute;left:0;top:0;z-index:2;display:none;padding:6px 10px;border-radius:8px;background:var(--tip);color:var(--tipink);font:600 13px/1.2 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap;box-shadow:0 3px 10px rgba(0,0,0,.3)}
+.lb.done{border-color:#2ea043;background:var(--done);color:var(--doneink)}   /* «Записать»: уже записана по этой машине */
 .fsb{position:absolute;top:12px;right:12px;z-index:3;width:44px;height:44px;border-radius:8px;border:1px solid var(--line);background:var(--ov);font-size:20px;line-height:1}
 .views{right:64px}
+/* кубик видов, как в CAD: грань, ребро, угол — вид оттуда; потянуть — крутить кузов; домик — обычный вид */
+.cube{position:absolute;top:6px;left:8px;z-index:3;width:122px;height:122px;display:grid;place-items:center;perspective:520px;touch-action:none;user-select:none;-webkit-user-select:none;pointer-events:none}
+.cube #cubeBox{position:relative;width:68px;height:68px;transform-style:preserve-3d}
+.cf{position:absolute;inset:0;display:grid;grid-template:16px 1fr 16px/16px 1fr 16px;backface-visibility:hidden;background:var(--cube);box-shadow:inset 0 0 0 1px var(--cubeline);border-radius:3px;pointer-events:auto;cursor:pointer}
+.cf-top{background:var(--cube1)}.cf-front,.cf-back{background:var(--cube2)}
+.cf>*{border-radius:3px}.cf button{padding:0;border:0;background:none;cursor:inherit}.cf b{position:absolute;inset:0;display:grid;place-items:center;font:700 13px/1 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:-.01em;white-space:nowrap;pointer-events:none}
+.cf .hot{background:color-mix(in srgb,var(--stud) 55%,transparent)}.cf.on{box-shadow:inset 0 0 0 2px var(--stud)}
+.cube.drag .cf{cursor:grabbing}
+.cbh{position:absolute;right:-18px;bottom:4px;width:30px;height:30px;display:grid;place-items:center;padding:0;border:1px solid var(--line);border-radius:7px;background:var(--ov);color:var(--mute);pointer-events:auto}.cbh:hover{color:var(--ink);border-color:var(--hov)}
+@media(pointer:coarse){.cbh{width:44px;height:44px;right:-38px}}
 
 .defn{font-size:15px;margin:-2px 0 10px}.defn b{font-size:26px;color:var(--h);margin-right:4px}
 .bars{display:grid;gap:4px;margin:0 0 10px}.bar{display:grid;grid-template-columns:minmax(0,9em) minmax(0,1fr) 2em;align-items:center;gap:8px;font-size:13px}
 .dtop{list-style:none;margin:0 0 8px;padding:0;display:grid;gap:4px}.dtop button{width:100%;min-height:40px;display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:transparent;font-size:14px;text-align:left}.dtop b{min-width:3.2em}.dtop span{margin-left:auto;font-weight:700;font-variant-numeric:tabular-nums}
 @media(pointer:coarse){.dtop button{min-height:44px}}
 .bar span{color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bar i{display:block;height:10px;border-radius:5px;background:var(--stud);min-width:4px}.bar b{text-align:right;font-variant-numeric:tabular-nums}
-.tag{position:absolute;transform:translate(-50%,calc(-100% - 14px));background:#fff;color:#1a1206;font-weight:600;font-size:13px;padding:3px 9px;border-radius:6px;pointer-events:none;white-space:nowrap;display:none}
-.load{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px;color:var(--mute);background:rgba(242,243,245,.75)}
+.tag{position:absolute;transform:translate(-50%,calc(-100% - 14px));background:var(--pop);color:var(--ink);font-weight:600;font-size:13px;padding:3px 9px;border-radius:6px;pointer-events:none;white-space:nowrap;display:none}
+.load{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px;color:var(--mute);background:var(--veil)}
 .load[hidden]{display:none}
 .prog{position:absolute;right:12px;top:60px;background:var(--ov);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:13px;color:var(--mute)}
 .prog[hidden]{display:none}
@@ -98,7 +124,7 @@ textarea{width:100%;height:140px;font:12px/1.4 ui-monospace,monospace;background
 @media(pointer:coarse){.chip,.stn .chip{height:34px;min-width:34px}.opt{min-height:44px}.opt input{width:24px;height:24px}.seg button,.btn{height:46px}}
 @media(max-width:600px){.top{padding:10px 12px}
   .stn,.views{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.stn::-webkit-scrollbar,.views::-webkit-scrollbar{display:none}
-  .stn .chip,.views .chip{flex:none}.views{pointer-events:auto;left:8px;right:8px;top:8px}.chip{padding:0 10px}
+  .stn .chip,.views .chip{flex:none}.views{left:8px;right:8px;top:8px}.chip{padding:0 10px}
   .legend{display:none}.bot{left:8px;right:8px;bottom:8px}.br{flex:0 1 auto}.readout{white-space:normal;font-size:13px}.prog{top:60px}
   .stage{height:70vh}}
 .back{display:inline-flex;align-items:center;min-height:44px;margin:-8px 4px -8px 0;color:var(--mute);font-weight:600;font-size:15px;text-decoration:none;flex:none}
@@ -110,24 +136,38 @@ html.embed .top{padding:8px 12px}
 html.lock #mdl{display:none !important}
 /* «Аналитика»: под картой своя панель — у карты только 3D (без подсказки, списка, поиска, цвета, заголовка) */
 html.ctx-analytics .side{display:none}
+html.embed.ctx-analytics:not(.fs) .top{display:none}   /* модель и участок — в строке страницы, она стоит под шапкой сайта */
 html.ctx-analytics .app{grid-template-columns:minmax(0,1fr)}
 html.ctx-analytics body{height:100%;display:flex}html.ctx-analytics .stage{height:auto;min-height:300px}
 html.ctx-record .side{display:none}html.ctx-record .app{grid-template-columns:minmax(0,1fr)}
 html.ctx-record body{height:100%;display:flex}html.ctx-record .stage{height:auto;min-height:300px}
 /* телефон: над картой во фрейме — только кнопки моделей (участки, заголовок, виды — во весь экран);
-   виды «Изо / Спереди …» не показываем совсем — кузов крутят пальцем; участки и модели — в одну строку */
+   кубик видов не показываем совсем — кузов крутят пальцем; участки и модели — в одну строку */
 @media(max-width:700px){
-  .views [data-v]{display:none}
+  .cube{display:none}
   html.embed:not(.fs) #stn,html.embed:not(.fs) .views{display:none}
+  html.embed.ctx-record:not(.fs) .top{display:none}
   html.embed:not(.fs) .mdl{margin:0}
+  .stn,.mdl{padding:3px;border:1px solid var(--line);border-radius:999px;background:var(--bg)}
   .stn{flex-wrap:nowrap}.stn .chip{flex:1 1 auto;min-width:34px;padding:0 6px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 }
+/* шире: модель и участок — одной строкой, двумя группами с подписью; стороны участка — правее кубика */
+@media(min-width:701px){
+  .top,html.embed .top{align-items:center;gap:8px 22px}
+  .stn,.mdl{width:auto;margin:0;align-items:center;gap:2px;padding:3px;border:1px solid var(--line);border-radius:999px;background:var(--bg)}
+  .stn::before{content:attr(aria-label);padding:0 8px 0 12px;color:var(--mute);font-size:13px}
+  .stn .chip{border-color:transparent;background:none}.stn .chip:hover{border-color:var(--hov)}
+  .views{left:160px;right:64px}
+}
 .fpsm{position:absolute;left:8px;bottom:8px;z-index:4;max-width:calc(100% - 16px);padding:4px 8px;border-radius:6px;background:rgba(0,0,0,.72);color:#fff;font:12px/1.35 ui-monospace,monospace;pointer-events:none}   /* ?fps=1 */
-/* «Аналитика»: кнопка «№» — номера шпилек на 3D показать / скрыть (выбор запоминается) */
+/* «Аналитика»: кнопка «№» — номера у всех шпилек показать / скрыть (выбор запоминается); скрыты — выноски пяти худших */
 .lbb{display:none;top:64px;font:700 18px/1 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-html.ctx-analytics .lbb{display:block}.lbb.off{color:var(--mute);text-decoration:line-through}
-/* под ней — «только дефектные»: шпильки без дефектов на 3D убрать / вернуть (выбор запоминается) */
+html.ctx-analytics .lbb{display:block}.lbb[aria-pressed=true]{background:var(--stud);border-color:var(--stud);color:#1a1206}
+/* под ней — «только дефектные»: шпильки без дефектов на 3D убраны (так по умолчанию) / вернуть (выбор запоминается) */
 .odb{display:none;top:116px;place-items:center;padding:0}html.ctx-analytics .odb{display:grid}.odb svg{display:block}
+.kdb{display:none;top:168px;place-items:center;padding:0}html.ctx-analytics .kdb{display:grid}
+.kdb i{display:block;width:24px;height:24px;border-radius:50%;background:conic-gradient(#CF4339 0 20%,#D3922A 0 40%,#0E9C82 0 60%,#3570BF 0 80%,#7652C4 0);-webkit-mask:radial-gradient(circle,#0000 5px,#000 5.6px);mask:radial-gradient(circle,#0000 5px,#000 5.6px)}
+.kdb[aria-pressed=true]{border-color:var(--stud);box-shadow:inset 0 0 0 2px var(--stud)}
 .odb.on{background:var(--stud);border-color:var(--stud)}.odb.on .g{display:none}.odb.on .d{fill:#fff}
 html.only-def .legend .h0{display:none}
 html.ctx-analytics .prog{top:168px}
@@ -136,25 +176,28 @@ html.ctx-analytics .prog{top:168px}
 html.fs .pick:not([hidden]){display:flex}
 .pick span{flex:1;min-width:0;padding-left:6px;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pick .btn{flex:none;height:44px}.pick .x{width:44px;padding:0;font-size:18px}
-html.ctx-record .readout{display:none}
-/* «Китайские шпильки»: пустая модель — без участков, сторон и подписей */
-html.empty .top,html.empty .legend,html.empty .views [data-side]{display:none}
+html.ctx-record .br{display:none}
+/* «Записать»: внизу карты — «Шпильки поставщика» (показывает и обрабатывает страница, studs.js: paintCnBtn); выбраны
+   шпильки — на этом месте «Записать (N)» */
+.cngo{position:relative;z-index:4;margin-left:auto;pointer-events:auto;background:var(--bg2);border-color:var(--hov);box-shadow:0 2px 10px rgba(0,0,0,.14)}.cngo[hidden]{display:none}
+@media(max-width:600px){.cngo{flex:1}}
 .nodata{max-width:640px;margin:40px auto;padding:20px;border:1px solid var(--line);border-radius:10px;background:var(--bg2);font-size:15px;line-height:1.5}
 </style>
 </head>
 <body>
-<header class="top"><a class="back" href="/studs">← Шпильки</a><nav class="stn mdl" id="mdl" aria-label="Модель" hidden></nav><h1 id="ttl" class="vh">Карта шпилек</h1><nav class="stn" id="stn" aria-label="Участок"></nav></header>
+<header class="top"><a class="back" href="/studs">← Шпильки</a><nav class="stn mdl" id="mdl" aria-label="Модель" data-liquid hidden></nav><h1 id="ttl" class="vh">Карта шпилек</h1><nav class="stn" id="stn" aria-label="Участок" data-liquid></nav></header>
 {% if not index.order %}<div class="nodata"><b>Модели 3D-карты не установлены.</b><br>Положите папку <code>studmap3d</code> (по папке на модель: <code>studs.json</code>, <code>catalog.json</code>, <code>models\*.glb</code>) в папку данных сервера рядом с базой и обновите страницу.</div>{% else %}
 <main class="app">
   <section class="stage" id="stage" aria-label="3D-модель кузова">
-    <div class="views" id="views">
-      <button class="chip" data-v="iso">Изо</button><button class="chip" data-v="front">Спереди</button><button class="chip" data-v="back">Сзади</button><button class="chip" data-v="left">Слева</button><button class="chip" data-v="right">Справа</button><button class="chip" data-v="top">Сверху</button><button class="chip" data-v="bottom">Снизу</button>
+    <div class="views" id="views" data-liquid>
     </div>
+    <div class="cube" id="cube" role="group" aria-label="С какой стороны смотреть"><div id="cubeBox"></div><button class="cbh" id="cubeHome" type="button" aria-label="Обычный вид" title="Обычный вид"><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 9.5 10 3.5l7 6M5 8.5V16h10V8.5"/></svg></button></div>
     <button class="fsb" id="fsBtn" type="button" aria-label="Во весь экран">⛶</button>
-    <button class="fsb lbb" id="lbBtn" type="button" aria-pressed="true" aria-label="Скрыть номера шпилек" title="Скрыть номера шпилек">№</button>
+    <button class="fsb lbb" id="lbBtn" type="button" aria-pressed="false" aria-label="Показать номера шпилек" title="Показать номера шпилек">№</button>
     <button class="fsb odb" id="odBtn" type="button" aria-pressed="false" aria-label="Показать только дефектные шпильки" title="Показать только дефектные шпильки"><svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path class="g" fill="#b9bec4" d="M3 6h4v11h1.5v2.5h-7V17H3zM17 6h4v11h1.5v2.5h-7V17H17z"/><path class="d" fill="#d9301c" d="M9.5 3h5v13H17v3.5H7V16h2.5z"/></svg></button>
+    <button class="fsb kdb" id="kdBtn" type="button" aria-pressed="false" aria-label="Красить шпильки по виду дефекта" title="Красить шпильки по виду дефекта"><i aria-hidden="true"></i></button>
     <div class="pick" id="pick" hidden><span id="pickTxt"></span><button class="btn pri" id="pickGo" type="button">Записать</button><button class="btn x" id="pickClr" type="button" aria-label="Снять выбор" title="Снять выбор">✕</button></div>
-    <div class="bot"><div class="legend"><span><i class="dot" style="background:var(--stud)"></i>Шпилька с номером</span><span>Шпильки с другой стороны листа — в виде «Снизу» / «Сверху»</span></div><div class="br"><div class="readout" id="ro"></div><div class="total" id="total" hidden></div></div></div>
+    <div class="bot"><div class="legend"><span><i class="dot" style="background:var(--stud)"></i>Шпилька с номером</span><span>Шпильки с другой стороны листа — в виде «Снизу» / «Сверху»</span></div><div class="br"><div class="readout" id="ro"></div><div class="total" id="total" hidden></div></div>{% if ctx == 'record' %}<button class="btn cngo" id="cnGo" type="button" hidden>Шпильки поставщика</button>{% endif %}</div>
     <div class="labels" id="labels"></div>
     <div class="tag" id="tag"></div>
     <div class="prog" id="prog" hidden></div>
@@ -164,7 +207,7 @@ html.empty .top,html.empty .legend,html.empty .views [data-side]{display:none}
     <div class="card" id="card"></div>
     <div>
       <h2>Поиск</h2>
-      <form id="sf"><input id="q" placeholder="ID, станция или № шпильки" autocomplete="off" aria-label="Поиск"></form>
+      <form id="sf"><input id="q" placeholder="ID, участок или № шпильки" autocomplete="off" aria-label="Поиск"></form>
       <p class="hint" id="qmsg" aria-live="polite"></p>
     </div>
     <div>

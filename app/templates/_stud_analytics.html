@@ -1,0 +1,87 @@
+{# Аналитика шпилек в «Журнале» (studs.html: anTpl): недели, вкладки и плитки — у журнала, здесь — всё под ними #}
+<div class="smp">
+  <div class="pin">
+    <nav id="pinModel" aria-label="Модель" data-liquid></nav>
+    <nav id="pinArea" aria-label="Участок" data-liquid></nav>
+  </div>
+  <!-- 3D — новая карта по CAD; кузов — в строке над ней (во весь экран — на самой карте); на «Все» закрыта -->
+  <iframe class="sm-frame" id="smFrame" hidden title="3D-карта дефектов шпилек" allow="fullscreen" allowfullscreen></iframe>
+  <aside class="panel" id="panel">
+    <!-- как слайды 2–5 еженедельной презентации: GA — тренд и станции Парето, виды дефектов; BS — по дням -->
+    <div class="s-more" data-line="ga">
+      <button class="morebtn xmore" id="gaMore" type="button" data-more="ga" aria-expanded="true" aria-controls="gaWk gaBst gaTyp gaTtab">GA · шпильки по неделям, участки и виды<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    </div>
+    <h2 class="s-ttl" id="gaTitle1" data-line="ga" data-fold="ga">GA: тренд и участки Парето</h2>
+    <section class="s-wk" id="gaWk" aria-labelledby="gaTitle1" data-line="ga" data-fold="ga">
+      <div class="blg" id="gaWkLegend"></div>
+      <div class="wkb"><div class="wkc" id="gaWkChart"></div></div>
+    </section>
+    <section class="s-bst" id="gaBst" aria-labelledby="gaTitle1" data-line="ga" data-fold="ga">
+      <div class="tw"><table class="ht" id="gaBstTable"></table></div>
+      <p class="empty" id="gaBstEmpty" hidden></p>
+    </section>
+
+    <h2 class="s-ttl" id="gaTitle2" data-line="ga" data-fold="ga">GA: виды дефектов</h2>
+    <section class="s-typ" id="gaTyp" aria-labelledby="gaTitle2" data-line="ga" data-fold="ga">
+      <div class="typc" id="gaTypChart"></div>
+      <div class="blg tlg" id="gaTypLegend"></div>
+    </section>
+    <section class="s-ttab" id="gaTtab" aria-labelledby="gaTitle2" data-line="ga" data-fold="ga">
+      <div class="tw"><table class="ht" id="gaTypTable"></table></div>
+      <p class="empty" id="gaTypEmpty" hidden></p>
+    </section>
+
+    <div class="s-more" data-line="bs">
+      <button class="morebtn xmore" id="bsMore" type="button" data-more="bs" aria-expanded="true" aria-controls="bsWk bsBst bsTyp bsTtab">BS · шпильки по дням, участки и виды<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    </div>
+    <h2 class="s-ttl" id="bsTitle1" data-line="bs" data-fold="bs">BS: шпильки за неделю</h2>
+    <section class="s-wk" id="bsWk" aria-labelledby="bsTitle1" data-line="bs" data-fold="bs">
+      <div class="blg" id="bsWkLegend"></div>
+      <div class="wkb"><div class="wkc wk3" id="bsWkChart"></div></div>
+    </section>
+    <section class="s-bst" id="bsBst" aria-labelledby="bsTitle1" data-line="bs" data-fold="bs">
+      <div class="tw"><table class="ht days" id="bsDayTable"></table></div>
+      <p class="empty" id="bsDayEmpty" hidden></p>
+    </section>
+
+    <h2 class="s-ttl" id="bsTitle2" data-line="bs" data-fold="bs">BS: виды дефектов по дням</h2>
+    <section class="s-typ" id="bsTyp" aria-labelledby="bsTitle2" data-line="bs" data-fold="bs">
+      <div class="typc" id="bsTypChart"></div>
+      <div class="blg tlg" id="bsTypLegend"></div>
+    </section>
+    <section class="s-ttab" id="bsTtab" aria-labelledby="bsTitle2" data-line="bs" data-fold="bs">
+      <div class="tw"><table class="ht days" id="bsTypTable"></table></div>
+      <p class="empty" id="bsTypEmpty" hidden></p>
+      <p class="note" id="bsTypNote"></p>
+    </section>
+    <p class="note" id="noLine" hidden></p>
+
+    <div class="s-more">
+      <button class="morebtn xmore" id="ptsMore" type="button" data-more="pts" aria-expanded="false" aria-controls="ptsSec ptabSec">Дополнительно · повторы по точкам и участки модели<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    </div>
+    <section class="s-pts" id="ptsSec" aria-labelledby="h-pts" data-fold="pts" hidden>
+      <h2 id="h-pts"><span id="ptsTitle">Повторы по точкам</span></h2>
+      <div class="blg" id="ptsLegend"></div>
+      <div class="ptc" id="ptsChart"></div>
+      <p class="note" id="ptsNote"></p>
+    </section>
+    <section class="s-ptab" id="ptabSec" aria-labelledby="h-ptab" data-fold="pts" data-body hidden>
+      <h2 id="h-ptab"><span id="ptabTitle">По участкам и точкам</span></h2>
+      <div class="tw"><table class="ht" id="ptabTable"></table></div>
+      <p class="empty" id="ptabEmpty" hidden></p>
+    </section>
+
+    <div class="s-more" data-body>
+      <button class="morebtn xmore" id="studsMore" type="button" data-more="studs" aria-expanded="false" aria-controls="studsSec infoSec">Дополнительно · дефектные шпильки на кузове<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    </div>
+    <section class="s-studs" id="studsSec" aria-labelledby="h-studs" data-fold="studs" data-body hidden>
+      <h2 id="h-studs"><span id="studsTitle">Дефектные шпильки на кузове</span></h2>
+      <div class="studlist" id="studList"></div>
+    </section>
+
+    <section class="s-info" aria-labelledby="h-info" id="infoSec" data-fold="studs" data-body hidden>
+      <h2 id="h-info">Шпилька</h2>
+      <div id="info"><p class="empty">Нажмите на шпильку на схеме или в списке.</p></div>
+    </section>
+  </aside>
+</div>

@@ -37,12 +37,6 @@ def test_wrong_cell_saves_nothing(client):
     assert _week(client) == {'week': WEEK, 'TRIM': None, 'FL': None}
 
 
-def test_only_reviewers_write(register_client):
-    c = register_client(department='Производство')
-    assert _save(c, ('TRIM', WEEK, '5')).status_code == 403 and c.get(URL).status_code == 200
-    assert _save(register_client(department='ОТК'), ('TRIM', WEEK, '5')).status_code == 200
-
-
 def test_weeks_from_first_record_newest_first(client, app):
     con = sqlite3.connect(app.config['DB_PATH'])
     first = dt.date.today() - dt.timedelta(weeks=3)

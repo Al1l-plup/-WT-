@@ -22,6 +22,39 @@
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const readJson = r => r.json().catch(() => ({ status: 'error', message: `Сервер не принял запрос (код ${r.status})` }));
 
+  // Короткий запрос: ответа нет 15 с — связи нет, а не «ждите»
+  async function getJson(url) {
+    const stop = new AbortController(), t = setTimeout(() => stop.abort(), 15000);
+    try { return await fetch(url, { signal: stop.signal }).then(readJson); } finally { clearTimeout(t); }
+  }
+
+  // Отправка фото. Связь замерла на STALL мс — прерываем (раньше «Отправляю фото…» висело без конца); пока фото уходит, пусть
+  // и медленно, ждём. Ушло всё — серверу на ответ втрое больше: телефон отдаёт фото в свой буфер раньше, чем оно дошло.
+  const STALL = 30000;
+  function upload(url, fd, onPart) {
+    return new Promise((ok, fail) => {
+      const x = new XMLHttpRequest();
+      let t;
+      const wait = ms => { clearTimeout(t); t = setTimeout(() => x.abort(), ms); };
+      const lost = () => { clearTimeout(t); fail(new Error('нет связи')); };
+      x.open('POST', url);
+      x.upload.onprogress = e => {
+        const all = e.lengthComputable && e.loaded === e.total;
+        wait(all ? STALL * 3 : STALL);
+        if (onPart && e.lengthComputable) onPart(e.loaded / e.total);
+      };
+      x.onerror = x.onabort = lost;
+      x.onload = () => {
+        clearTimeout(t);
+        let r;
+        try { r = JSON.parse(x.responseText); } catch { r = { status: 'error', message: `Сервер не принял запрос (код ${x.status})` }; }
+        ok({ ...r, code: x.status });
+      };
+      wait(STALL);
+      x.send(fd);
+    });
+  }
+
   const COLOURS = { yellow: '#ffd400', blue: '#00b0f0', green: '#00d000', red: '#ff2020', white: '#ffffff', pink: '#ff66cc', orange: '#ff8c00' };
   const COLOUR_NAMES = { yellow: 'жёлтый', blue: 'синий', green: 'зелёный', red: 'красный', white: 'белый', pink: 'розовый', orange: 'оранжевый' };
   const STORE = 'studs-v1';
@@ -39,19 +72,19 @@
   let zoom = 1;
   let zoomChosen = false;        // масштаб по умолчанию выбирается один раз по ширине экрана
   let carRecords = [];
-  let carCn = [];                // «Китайские шпильки» этой машины
-  let pendingPhoto = null;
+  let pendingPhotos = null;      // снято, но ещё не записано: уходит по «Отправить ещё раз»
   let sending = false;
+  let flying = [];               // шпильки, чьё фото уходит прямо сейчас: их выбор уже не меняется
+  let saved = 0;                 // сколько раз записи машины менялись здесь — список с сервера мог устареть в пути
+  let carRun = 0;                // номер последнего запроса машины: поздний ответ прежнего её не подменяет
   let logRows = [];
-  let cnRows = [];           // журнал «Китайские»: свои записи (/api/studs/china), в остальные вкладки не входят
-  let cnTotal = 0;
   let logSnap = null;        // запомнить поля фильтра, изменённые не человеком (период, сброс)
   let revRec = null;
   let lastLogId = null;      // строка журнала, из которой открыли запись: подсвечена после закрытия окна
 
   // qr — сырой текст QR карты (уходит с записью), token — модель из него (пусто: нижний QR или VIN руками),
-  // noScheme — модель знакома, но схемы шпилек для неё нет; cn — «Китайские шпильки»: только VIN и фото
-  function blank() { return { vin: '', vinKey: '', qr: '', token: '', noScheme: false, scheme: '', view: '', sels: [], cat: '', cam: 0, t: 0, recView: '3d', cn: false }; }
+  // noScheme — модель знакома, но схемы шпилек для неё нет; cn — «Шпильки поставщика»: VIN, участок (area), вид дефекта и фото
+  function blank() { return { vin: '', vinKey: '', qr: '', token: '', noScheme: false, scheme: '', view: '', sels: [], cat: '', cam: 0, t: 0, recView: '3d', cn: false, area: '' }; }
   function save() { S.t = Date.now(); try { localStorage.setItem(STORE, JSON.stringify(S)); } catch { /* приватный режим */ } }
   function restore() {
     try {
@@ -74,9 +107,10 @@
   function say(el, type, html) { el.innerHTML = html ? `<div class="alert alert-${type}">${html}</div>` : ''; }
   const fmtTime = ts => (ts || '').replace('T', ' ').slice(0, 16);
   // «Дата выявления» журнала на компьютере: «22.12.2026 14:05»
-  const fmtDay = ts => { const t = fmtTime(ts); return t.length >= 16 ? `${t.slice(8, 10)}.${t.slice(5, 7)}.${t.slice(0, 4)} ${t.slice(11, 16)}` : t; };
+  // (у прошлых недель из Excel времени может не быть — тогда одна дата)
+  const fmtDay = ts => { const t = fmtTime(ts); return t.length >= 10 ? `${t.slice(8, 10)}.${t.slice(5, 7)}.${t.slice(0, 4)} ${t.slice(11, 16)}`.trim() : t; };
   // в строке журнала на телефоне: «05.12 14:30» — год и так понятен, место нужно станции
-  const fmtShort = ts => { const t = fmtTime(ts); return t.length >= 16 ? `${t.slice(8, 10)}.${t.slice(5, 7)} ${t.slice(11, 16)}` : t; };
+  const fmtShort = ts => { const t = fmtTime(ts); return t.length >= 10 ? `${t.slice(8, 10)}.${t.slice(5, 7)} ${t.slice(11, 16)}`.trim() : t; };
   // телефон: журнал — плотные строки, фильтры под кнопкой; то же условие, что в CSS studs.html и у «Дефектов»
   const compactMQ = window.matchMedia('(max-width: 768px), (max-width: 950px) and (max-height: 500px) and (pointer: coarse)');
 
@@ -90,12 +124,15 @@
   }
 
   // <img> поворачивает снимок по EXIF во всех браузерах одинаково (naturalWidth — уже повёрнутый)
+  const DECODE_MAX = 3000;        // decode() свёрнутой страницы может не ответить вовсе — рисуем и так
   async function loadImg(file) {
     const url = URL.createObjectURL(file);
     try {
       const img = new Image();
+      const loaded = new Promise((ok, bad) => { img.onload = ok; img.onerror = () => bad(new Error('не снимок')); });
       img.src = url;
-      await img.decode();
+      await loaded;
+      await Promise.race([img.decode().catch(() => {}), new Promise(r => setTimeout(r, DECODE_MAX))]);
       return img;
     } finally { setTimeout(() => URL.revokeObjectURL(url), 2000); }
   }
@@ -205,6 +242,8 @@
     const cv = document.createElement('canvas');
     const ctx = cv.getContext('2d', { willReadFrequently: true });
     for (let i = 0; i < plan.length; i++) {
+      // дольше 15 с не ищем (кадр целиком и середина — в любом случае): быстрее снять ещё раз, ближе
+      if (i >= (invert ? 2 : SOFTEN_FIRST) && performance.now() > info.until) return;
       info.tries++;
       if (onStep) onStep(info.tries);
       await new Promise(r => setTimeout(r, 0));
@@ -231,7 +270,7 @@
   // снимок по EXIF не везде одинаково). info (размер снимка, попытки, способ) — для подсказки,
   // если не прочитано. → {vin, text, card, info}
   async function readQr(file, onStep) {
-    const found = [], info = { size: '', tries: 0, how: 'jsQR' };
+    const found = [], info = { size: '', tries: 0, how: 'jsQR', until: performance.now() + 15000 };
     const done = () => { const c = pickCard(found); return c && c.card; };
     let img = await loadImage(file);
     try {
@@ -293,7 +332,18 @@
   let mapSrc = '';               // что открыто во фрейме: модель машины (&lock=1#A13T) или любая
   // схема раздела → модель 3D-карты (C.map3d — только модели, что лежат на сервере); нет — А-лист
   const mapModelOf = code => (C && C.map3d && C.map3d[code]) || '';
-  const has3d = () => !!(mapFrame && S.scheme && mapModelOf(S.scheme));
+  const has3d = () => !!(mapFrame && S.scheme && S.recView !== 'sheet' && mapModelOf(S.scheme) && canGl());
+  let glOk = null;
+  function canGl() {             // телефон без WebGL2 3D не нарисует — сразу схема-лист
+    if (glOk === null) {
+      try {
+        const g = document.createElement('canvas').getContext('webgl2'), x = g && g.getExtension('WEBGL_lose_context');
+        glOk = !!g;
+        if (x) x.loseContext();
+      } catch { glOk = false; }
+    }
+    return glOk;
+  }
   function mapWin() { try { return mapFrame && mapFrame.contentWindow; } catch { return null; } }
   const FPSQ = /[?&]fps=1\b/.test(location.search) ? '&fps=1' : '';   // /studs?fps=1 — счётчик скорости в 3D
   const mapNo = label => { const s = String(label ?? ''); return s.endsWith('?') ? s.slice(0, -1) + '*' : s; };
@@ -311,8 +361,11 @@
       w.__smRecordStud = ({ no }) => onMapPick(no);   // без машины — подсказка «сначала QR»
       w.__smRecordGo = () => { if (S.sels.length) { openSheet(); $('sheet').scrollIntoView({ behavior: 'smooth', block: 'end' }); } };
       w.__smRecordClear = clearPicks;
+      const go = w.document.getElementById('cnGo');   // «Шпильки поставщика» внизу 3D: карта закрывается — участок и фото
+      if (go) go.onclick = () => { if (w.SM) w.SM.fullscreen(false); setCn(true); };
+      paintCnBtn();
       // карта загрузилась / сменился участок: отметки записанных, список под картой, «во весь экран»
-      if (w.SM && w.SM.onChange) w.SM.onChange(() => { markMapDone(); if (mapFsWanted) showMap(); });
+      if (w.SM && w.SM.onChange) w.SM.onChange(() => { if (mapReady()) $('mapNote').hidden = true; markMapDone(); if (mapFsWanted) showMap(); });
     });
     $('smBox').replaceChildren(mapFrame);
   }
@@ -322,18 +375,36 @@
   // Под ней страница уже прокручена к карте — после выхода оператор там же.
   let mapFsWanted = false;                  // карта ещё грузится — развернуть, как загрузится
   function showMap() {
+    if (S.cn) {                                     // шпильки поставщика: 3D нет — на экране кнопки участков и фото
+      mapFsWanted = false;
+      $('cnCard').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      return;
+    }
     if (!has3d() || window.innerWidth >= 700) return;
     $('mapCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    if (S.cn) { mapFsWanted = false; return; }      // китайские: кнопка фото — под картой, во весь экран её не видно
-    const w = mapWin();
-    if (w && w.SM && w.SM.ready && w.SM.info().model === mapModelOf(S.scheme)) { mapFsWanted = false; w.SM.fullscreen(true); }
+    if (mapReady()) { mapFsWanted = false; mapWin().SM.fullscreen(true); }
     else mapFsWanted = true;
+  }
+
+  function mapReady() {
+    const w = mapWin();
+    return !!(w && w.SM && w.SM.ready && w.SM.info().model === mapModelOf(S.scheme));
+  }
+
+  // 3D не открылось за 12 с (слабая связь, старый телефон) — запись не встаёт: шпильку выбирают на схеме-листе
+  let mapTimer = 0;
+  function watchMap() {
+    clearTimeout(mapTimer);
+    mapTimer = setTimeout(() => {
+      if ($('mapCard').hidden || mapReady()) return;
+      $('mapNote').innerHTML = '3D не открывается. <button class="btn btn-sm btn-primary" type="button" id="map3dOff">Выбрать на схеме</button>';
+      $('mapNote').hidden = false;
+    }, 12000);
   }
 
   // Нажали шпильку в 3D (или номер в списке): номер на карте — номер цеха (label) в схеме этой машины.
   // Шпилька добавляется к выбранным (нажали ещё раз — снята): одна, две, три… — записываются вместе.
   function onMapPick(no) {
-    if (S.cn) return;                               // китайские: на модели шпилек нет, выбирать нечего
     const w = mapWin();
     if (!S.vinKey || !schemeByCode[S.scheme]) {     // машины ещё нет — сначала QR
       if (w && w.SM) w.SM.fullscreen(false);
@@ -353,21 +424,17 @@
   // «3D-карта шпилек» в шапке. Модель без 3D (P01) — А-лист. Фрейм грузится, только когда нужен.
   function syncMap() {
     const sc = S.vinKey && schemeByCode[S.scheme];
-    const three = !!sc && has3d();
+    const three = !!sc && has3d() && !S.cn;          // «Шпильки поставщика» — без 3D: участок выбирают кнопкой
     $('mapCard').hidden = !three;
     $('mapTitle').textContent = sc ? '3D · ' + sc.title : '3D-карта шпилек';
     $('viewMode').hidden = true;
     $('mapHint').textContent = 'Нажмите на шпильку, которой нет на машине (в 3D или номер в списке ниже). Повернуть — пальцем, приблизить — двумя пальцами.';
-    $('mapHint').hidden = !three || S.cn;
+    $('mapHint').hidden = !three;
     $('smBox').hidden = !three;
-    $('mapNote').hidden = true;
+    if (!three || mapReady()) $('mapNote').hidden = true;
     if (three) {
-      const src = '/studs/3d?ctx=record&lock=1' + (S.cn ? '&empty=1' : '') + FPSQ + '#' + mapModelOf(S.scheme);
-      if (src !== mapSrc) {              // replace — без шага в истории: «назад» не вернёт прежнюю карту
-        const w = mapSrc && mapWin();
-        mapSrc = src;
-        if (w) w.location.replace(src); else mapFrame.src = src;
-      }
+      const src = '/studs/3d?ctx=record&lock=1' + FPSQ + '#' + mapModelOf(S.scheme);
+      if (src !== mapSrc) { mapSrc = src; mapFrame.src = src; $('mapNote').hidden = true; watchMap(); }
     }
     markMapDone();
   }
@@ -375,7 +442,7 @@
   // Записанные по этой машине шпильки — в 3D зелёные номерки с ✓ (как ✓ на А-листе).
   function markMapDone() {
     const w = mapWin();
-    if (w && w.SM && w.SM.setDone) w.SM.setDone(S.vinKey ? carRecords.map(r => mapNo(r.stud_label)) : []);
+    if (w && w.SM && w.SM.setDone) w.SM.setDone(S.vinKey ? carRecords.filter(r => r.stud_no).map(r => mapNo(r.stud_label)) : []);
     if (w && w.SM && w.SM.setPicked) w.SM.setPicked(S.vinKey ? pickedLabels() : []);
     renderNums();
   }
@@ -386,7 +453,7 @@
   function renderNums() {
     const w = mapWin(), box = $('mapNums');
     const info = w && w.SM && w.SM.ready ? w.SM.info() : null;
-    if (!info || S.cn || $('mapCard').hidden || $('smBox').hidden) { box.hidden = true; return; }
+    if (!info || $('mapCard').hidden || $('smBox').hidden) { box.hidden = true; return; }
     box.hidden = false;
     const cur = info.stations.find(x => x.k === info.station) || null;
     $('mapStations').innerHTML = `<button type="button" data-st="" aria-pressed="${!cur}">Весь кузов<span class="cnt">${info.nums.length}</span></button>` +
@@ -394,7 +461,7 @@
     const nums = (cur ? info.nums.filter(n => cur.nums.includes(n)) : info.nums.slice())
       .sort((a, b) => a.localeCompare(b, 'ru', { numeric: true }));
     $('mapNumTitle').textContent = '· ' + (cur ? cur.name : 'весь кузов') + ' · ' + nums.length;
-    const done = new Set(S.vinKey ? carRecords.map(r => mapNo(r.stud_label)) : []);
+    const done = new Set(S.vinKey ? carRecords.filter(r => r.stud_no).map(r => mapNo(r.stud_label)) : []);
     const picked = new Set(pickedLabels());
     $('mapNumGrid').innerHTML = nums.map(n =>
       `<button type="button" data-no="${esc(n)}" class="${done.has(n) ? 'done' : ''}" aria-pressed="${picked.has(n)}">${esc(n)}${done.has(n) ? ' ✓' : ''}</button>`).join('');
@@ -410,14 +477,15 @@
   // ── запись: машина ─────────────────────────────────────────────────────────
 
   // Машина: { qr } — весь текст QR карты (VIN и модель разбирает сервер) или { vin } — VIN руками.
+  // Ответ — true: машина на экране; false: пока ждали, спросили другую (сняли ещё раз, ввели VIN) — этот ответ не нужен.
   async function takeCar({ qr, vin }) {
-    const q = qr != null ? 'qr=' + encodeURIComponent(qr) : 'vin=' + encodeURIComponent(vin);
-    const res = await fetch('/api/studs/vin?' + q).then(readJson);
-    if (res.status !== 'success') throw new Error(res.message || 'VIN не принят');
-    const cn = S.cn;                 // QR снимают уже после кнопки «Китайские шпильки»
+    const q = qr != null ? 'qr=' + encodeURIComponent(qr) : 'vin=' + encodeURIComponent(vin), run = ++carRun;
+    const res = await getJson('/api/studs/vin?' + q).catch(() => null);
+    if (run !== carRun) return false;
+    if (!res) throw new Error('нет связи');
+    if (res.status !== 'success') throw Object.assign(new Error(res.message || 'VIN не принят'), { res });
     forget();
-    S.cn = cn;
-    pendingPhoto = null;             // не ушедшее фото прежней машины к новой не относится
+    pendingPhotos = null;             // не ушедшее фото прежней машины к новой не относится
     say($('cnStatus'), '', '');
     S.vin = res.vin || vin;          // сырой VIN: как в QR / как введён
     S.vinKey = res.vin_key;
@@ -431,16 +499,38 @@
     S.view = S.scheme ? (viewsOf(S.scheme)[0] || {}).view_key || '' : '';
     save();
     carRecords = [];
-    carCn = [];
     renderCar();
     loadCarRecords();
+    return true;
+  }
+
+  // Машину — на экран. Нет связи — «Повторить» с тем же QR: снимать его заново не нужно.
+  let carAsk = null;
+  async function openCar(ask) {
+    const st = $('qrStatus');
+    carAsk = ask;
+    say(st, 'info', 'Открываю машину…');
+    try {
+      if (!await takeCar(ask)) return;
+      say(st, '', '');
+      $('vinForm').hidden = true;
+      $('vinInput').value = '';
+      const sc = schemeByCode[S.scheme];
+      toast('VIN ' + S.vinKey + (sc ? ' · ' + sc.title : ''));
+      showMap();
+    } catch (e) {
+      const again = !e.res || canRetry(e.res);
+      say(st, again ? 'danger' : 'warn', (e.res ? whyNot(e.res) : 'Нет связи с сервером.') +
+        (again ? ' <button class="btn btn-sm btn-primary" type="button" id="qrRetry">Повторить</button>' : ''));
+    }
   }
 
   async function onQrFile(file) {
-    const st = $('qrStatus');
+    const st = $('qrStatus'), run = ++carRun;     // сняли ещё раз или ввели VIN — этот снимок уже не нужен
     say(st, 'info', 'Читаю QR…');
     try {
-      const r = await readQr(file, i => say(st, 'info', `Читаю QR… ${i}`));
+      const r = await readQr(file, i => { if (run === carRun) say(st, 'info', `Читаю QR… ${i}`); });
+      if (run !== carRun) return;
       if (!r.vin) {
         const i = r.info || {};
         say(st, 'warn', 'QR не прочитан. Снимите ближе — чтобы <b>верхний QR</b> занимал почти весь кадр, без бликов. Или введите VIN вручную.' +
@@ -451,21 +541,17 @@
           (i.preview ? `<br><img src="${i.preview}" alt="Что увидел телефон" style="max-width:160px;max-height:200px;margin-top:6px;border-radius:6px;border:1px solid var(--border)">` : ''));
         return;
       }
-      say(st, '', '');
-      await takeCar({ qr: r.text });
-      const sc = schemeByCode[S.scheme];
-      toast('VIN ' + S.vinKey + (sc ? ' · ' + sc.title : ''));
-      showMap();
-    } catch (e) {
-      say(st, 'danger', esc(e.message && !/^\d+$/.test(e.message) ? e.message : 'Не удалось прочитать фото — попробуйте ещё раз'));
+      await openCar({ qr: r.text });
+    } catch {
+      if (run === carRun) say(st, 'danger', 'Не удалось прочитать фото — попробуйте ещё раз');
     }
   }
 
   function renderCar() {
     const has = !!S.vinKey;
     $('cnHead').hidden = !S.cn;
-    $('cnBtn').hidden = S.cn;
     $('cnCard').hidden = !(S.cn && has);
+    renderAreas();
     $('carEmpty').hidden = has;
     $('carSet').hidden = !has;
     if (!has) {
@@ -494,7 +580,7 @@
 
   // почему модель не определилась сама — и что сделать в следующий раз
   function pickNote() {
-    if (S.cn) return 'Модель не определилась. Фото можно сделать и так, а если выбрать модель, откроется её 3D:';
+    if (S.cn) return 'Модель не определилась — выберите её для журнала. Нет в списке — записывайте без модели:';
     if (S.noScheme) {
       return `Для модели <b>${esc(S.token)}</b> схемы шпилек на сайте нет. Сообщите WeldTeam. Если схема другой модели точно подходит — выберите её:`;
     }
@@ -508,6 +594,7 @@
   }
 
   function pickScheme(code) {
+    if (sending) return;
     if (!schemeByCode[code]) return;
     S.scheme = code;
     S.view = (viewsOf(code)[0] || {}).view_key || '';
@@ -524,7 +611,7 @@
       `<button type="button" data-view="${esc(v.view_key)}" aria-pressed="${v.view_key === S.view}">${esc(v.title)}<span class="cnt">${studsOf(v.view_key).length}</span></button>`).join('');
   }
 
-  function doneSet() { return new Set(carRecords.map(r => r.stud_no)); }
+  function doneSet() { return new Set(carRecords.map(r => r.stud_no).filter(Boolean)); }
 
   function renderMap(center) {
     const v = viewsOf(S.scheme).find(x => x.view_key === S.view);
@@ -532,7 +619,7 @@
     if (!v) { map.innerHTML = ''; $('legend').innerHTML = ''; return; }
     const pic = v.has_image
       ? `<img src="/api/studs/views/${encodeURIComponent(v.view_key)}/image?v=${v.img_v}" alt="${esc(v.title)}" width="${v.width}" height="${v.height}" draggable="false">`
-      : `<div class="noimg" style="aspect-ratio:${v.width}/${v.height}">Картинка этого вида ещё не загружена на сервер (Журнал → «Картинки схем»). Кружки шпилек стоят на своих местах.</div>`;
+      : `<div class="noimg" style="aspect-ratio:${v.width}/${v.height}">Картинка этого вида ещё не загружена на сервер (Журнал → «Дополнительно» → «Картинки схем»). Кружки шпилек стоят на своих местах.</div>`;
     const done = doneSet();
     const marks = studsOf(v.view_key).map(s =>
       `<button type="button" class="mk${S.sels.includes(s.stud_no) ? ' sel' : ''}${done.has(s.stud_no) ? ' done' : ''}" data-no="${s.stud_no}"
@@ -630,37 +717,48 @@
   // Шпилька в выбор / из выбора. Вид дефекта и фото — одни на все выбранные (запись по каждой);
   // выбор опустел — вид дефекта выбирают заново.
   function toggleStud(no) {
+    if (flying.includes(no)) return;                       // её фото уже уходит
+    if (!sending && pendingPhotos && !mayLeave()) return;  // снятое и не записанное фото — от прежнего выбора
     const i = S.sels.indexOf(no);
     if (i >= 0) S.sels.splice(i, 1); else S.sels.push(no);
+    save();
+    refreshMarks();
+    if (sending) return;                                   // следующая шпилька: окно откроется, когда уйдёт фото прежней
     if (!S.sels.length) S.cat = '';
     S.cam = 0;
     save();
-    refreshMarks();
     say($('sendStatus'), '', '');
-    pendingPhoto = null;
+    pendingPhotos = null;
     if (S.sels.length) openSheet(); else closeSheet();
   }
 
+  // Можно ли уйти от этой машины / этого выбора: фото в пути — нет, снято и не записано — спросить
+  function mayLeave() {
+    if (sending) { toast('Фото ещё отправляется — подождите', true); return false; }
+    return !pendingPhotos || confirm('Фото ещё не записано. Убрать его?');
+  }
+
   function clearPicks() {
+    if (!mayLeave()) return;
     S.sels = []; S.cat = ''; S.cam = 0; save();
-    pendingPhoto = null;
+    pendingPhotos = null;
     refreshMarks();
     closeSheet();
   }
 
   function openSheet(note) {
-    const list = S.sels.map(n => studByNo[n]).filter(Boolean);
+    const list = (sending ? flying : S.sels).map(n => studByNo[n]).filter(Boolean);
     if (!list.length) { closeSheet(); return; }
     const s = list.length === 1 ? list[0] : null;
     if (s) {
       const v = viewsOf(S.scheme).find(x => x.view_key === s.view_key);
       $('selHead').textContent = 'Шпилька ' + s.label;
-      $('selMeta').textContent = [s.part, v && v.title, s.station ? 'станция ' + s.station : '',
+      $('selMeta').textContent = [s.part, v && v.title, s.station ? 'участок ' + s.station : '',
         String(s.label).endsWith('?') ? 'номер уточняется в цехе' : ''].filter(Boolean).join(' · ');
     } else {
       const st = [...new Set(list.map(x => x.station).filter(Boolean))];
       $('selHead').textContent = `Шпильки (${list.length}): ` + list.map(x => x.label).join(', ');
-      $('selMeta').textContent = st.length ? (st.length > 1 ? 'станции ' : 'станция ') + st.join(', ') : '';
+      $('selMeta').textContent = st.length ? (st.length > 1 ? 'участки ' : 'участок ') + st.join(', ') : '';
     }
     $('photoBtn').textContent = s ? '📷 Сфотографировать шпильку' : '📷 Сфотографировать шпильки';
     const pic = s ? partPicUrl(partKey(s)) : '';
@@ -668,6 +766,7 @@
     if (pic) $('selPic').src = pic; else $('selPic').removeAttribute('src');
     renderCats();
     $('sheet').hidden = false;
+    paintCnBtn();
     if (note) say($('sendStatus'), 'warn', note);
   }
 
@@ -675,24 +774,37 @@
   // Порядок — «Отсутствует», сразу за ней «Непровар», дальше остальные; подписи — из справочника сервера (C.categories).
   const CAT_ORDER = ['missing', 'stick', 'broken', 'torn', 'bent', 'shifted'];
   const SRC_ORDER = ['body', 'supplier', 'paint', 'other', 'assembly'];   // предполагаемый источник — как в списке реестра цеха
-  function renderCats() {
+  function catButtons() {
     const cats = (C && C.categories) || {};
     const codes = [...CAT_ORDER.filter(k => cats[k]), ...Object.keys(cats).filter(k => !CAT_ORDER.includes(k))];
     if (S.cat && !cats[S.cat]) S.cat = '';
-    $('catBtns').innerHTML = codes.map(k =>
-      `<button type="button" data-cat="${esc(k)}" aria-pressed="${S.cat === k}">${esc(cats[k])}</button>`).join('');
+    return codes.map(k => `<button type="button" data-cat="${esc(k)}" aria-pressed="${S.cat === k}"${sending ? ' disabled' : ''}>${esc(cats[k])}</button>`).join('');
+  }
+
+  function renderCats() {
+    $('catBtns').innerHTML = catButtons();
     $('catBtns').classList.remove('need');
     $('catHead').textContent = S.cat ? 'Вид дефекта' : 'Вид дефекта — выберите, потом фото';
     $('photoBtn').disabled = !S.cat || sending;
     $('photoGalleryBtn').disabled = !S.cat || sending;
   }
 
-  function closeSheet() { $('sheet').hidden = true; }
+  function closeSheet() { $('sheet').hidden = true; paintCnBtn(); }
+
+  // Кнопка «Шпильки поставщика» — только у выбранной машины: внизу её 3D; 3D нет (А-лист, модель не определилась) — на
+  // странице. Пока выбраны обычные шпильки, её нет: переход снял бы выбор.
+  function paintCnBtn() {
+    const w = mapWin(), go = w && w.document && w.document.getElementById('cnGo');
+    const can = !!S.vinKey && !S.cn && !S.sels.length, three = !!schemeByCode[S.scheme] && has3d();
+    if (go) go.hidden = !(can && three);
+    $('cnBtn').hidden = !can || three;
+  }
 
   // ── запись: фото и отправка ────────────────────────────────────────────────
 
   function startPhoto(inputId) {
-    if (!S.cn && !S.cat) { $('catBtns').classList.add('need'); return; }
+    if (S.cn && !S.area) { $('areaBtns').classList.add('need'); return; }
+    if (!S.cat) { $(S.cn ? 'cnCatBtns' : 'catBtns').classList.add('need'); return; }
     S.cam = 1;                       // если Chrome выгрузят во время съёмки — увидим после перезапуска
     save();
     const inp = $(inputId);
@@ -700,144 +812,195 @@
     inp.click();
   }
 
-  async function onPhotoFile(file) {
+  // Одно фото с камеры или несколько из галереи: все уходят в одну запись
+  async function onPhotoFiles(files) {
     S.cam = 0;
     save();
-    pendingPhoto = file;
+    if (files.length > C.photos_max) {
+      say($(S.cn ? 'cnStatus' : 'sendStatus'), 'danger', `Можно не больше ${C.photos_max} фото за раз, выбрано ${files.length} — выберите ещё раз.`);
+      return;
+    }
+    pendingPhotos = files;
     await (S.cn ? sendCn() : send());
   }
 
-  // «Китайские шпильки»: у шпильки нет номера цеха — оператор даёт только VIN и фото, вид дефекта ставят при
-  // разборе. Режим — до «Новой машины» или «обычная запись»; уже выбранная машина остаётся.
+  // «Шпильки поставщика»: обычная запись, но у шпильки нет номера цеха — вместо шпильки оператор выбирает участок,
+  // дальше вид дефекта и фото, как всегда. Режим — до «Новой машины» или «обычная запись» (назад к 3D); машина остаётся та же.
   function setCn(on) {
-    if (sending) return;
-    Object.assign(S, { cn: on, sels: [], cat: '', cam: 0 });
-    pendingPhoto = null;
+    if (!mayLeave()) return;
+    Object.assign(S, { cn: on, area: '', sels: [], cat: '', cam: 0 });
+    pendingPhotos = null;
     save();
     say($('cnStatus'), '', '');
     renderCar();
     loadCarRecords();
+    showMap();
+  }
+
+  // Участок и вид дефекта — кнопками до фото; после отправки выбор снимается: следующая шпилька может быть на другом
+  // участке.
+  function renderAreas() {
+    const areas = C.china_areas;
+    if (!areas.some(a => a.code === S.area)) S.area = '';
+    $('areaBtns').innerHTML = areas.map(a =>
+      `<button type="button" data-area="${esc(a.code)}" aria-pressed="${S.area === a.code}"${sending ? ' disabled' : ''}>${esc(a.title)}</button>`).join('');
+    $('cnCatBtns').innerHTML = catButtons();
+    ['areaBtns', 'cnCatBtns'].forEach(id => $(id).classList.remove('need'));
+    $('areaHead').textContent = S.area ? 'Участок' : 'Участок — выберите';
+    $('cnCatHead').textContent = S.cat ? 'Вид дефекта' : 'Вид дефекта — выберите, потом фото';
+    ['cnPhotoBtn', 'cnGalleryBtn'].forEach(id => { $(id).disabled = !S.area || !S.cat || sending; });
+  }
+
+  // Отказ сервера, после которого то же фото стоит отправить ещё раз: вышло время входа, сбой сервера
+  function canRetry(r) { return r.code === 401 || r.code >= 500; }
+  function whyNot(r) {
+    return r.code === 401 ? 'Вход на сайт закончился. <a href="/login" target="_blank" rel="noopener">Войдите</a>, вернитесь сюда и повторите.' : esc(r.message || 'не записано');
   }
 
   async function sendCn() {
-    if (sending || !pendingPhoto || !S.vinKey) return;
+    if (sending || !pendingPhotos || !S.vinKey || !S.area || !S.cat) return;
     sending = true;
-    const key = S.vinKey, btns = ['cnPhotoBtn', 'cnGalleryBtn'];
-    btns.forEach(id => { $(id).disabled = true; });
-    say($('cnStatus'), 'info', 'Отправляю фото…');
-    const fail = html => {
-      if (S.vinKey === key) { say($('cnStatus'), 'danger', html + ' <button class="btn btn-sm btn-primary" type="button" id="cnRetry">Отправить ещё раз</button>'); return; }
-      pendingPhoto = null;           // уже другая машина — повторять с её VIN нельзя
-      toast(`Фото китайской шпильки машины ${key} не записано`, true);
-    };
+    renderAreas();
+    const shots = pendingPhotos.length;
+    say($('cnStatus'), 'info', 'Отправляю фото…' + (shots > 1 ? ` (фото: ${shots})` : ''));
+    const fail = (html, again) => say($('cnStatus'), 'danger', html +
+      (again ? ' <button class="btn btn-sm btn-primary" type="button" id="cnRetry">Отправить ещё раз</button>' : ''));
     try {
       const fd = new FormData();
       fd.append('vin', S.vin);
+      fd.append('station', S.area);
+      fd.append('category', S.cat);
       if (S.scheme) fd.append('scheme_code', S.scheme);
       if (S.qr) fd.append('card_qr', S.qr);
-      fd.append('photo', await shrinkPhoto(pendingPhoto));
-      const res = await fetch('/api/studs/china', { method: 'POST', body: fd }).then(readJson);
-      if (res.status !== 'success') { fail(esc(res.message || 'Не записано.')); return; }
-      pendingPhoto = null;
-      toast((res.duplicate ? '' : '✓ ') + res.message);
-      if (S.vinKey !== key) return;
+      for (const f of pendingPhotos) fd.append('photo', await shrinkPhoto(f));   // по одному: у телефона мало памяти
+      const res = await upload('/api/studs/china', fd);
+      if (res.status !== 'success') { fail(whyNot(res), canRetry(res)); return; }
+      pendingPhotos = null;
+      saved++;
+      toast((res.duplicate ? '' : '✓ ') + res.message + (res.duplicate ? '' : ' · ' + res.record.category_label) + (shots > 1 && !res.duplicate ? ` · фото: ${shots}` : ''));
       say($('cnStatus'), '', '');
-      if (!carCn.some(r => r.id === res.record.id)) carCn.unshift(res.record);
+      S.area = S.cat = '';
+      save();
+      if (!carRecords.some(r => rowId(r) === rowId(res.record))) carRecords.unshift(res.record);
       renderCarRecords();
     } catch {
-      fail('Нет связи с сервером — фото не записано.');
+      fail('Нет связи с сервером — фото не записано.', true);
     } finally {
       sending = false;
-      btns.forEach(id => { $(id).disabled = false; });
+      renderAreas();
     }
   }
 
+  // Машина, шпильки, вид дефекта и фото — какими были в миг съёмки: что бы ни нажали, пока фото уходит, запись не изменится.
+  // Нажатая тем временем следующая шпилька ждёт своего фото.
   async function send() {
-    if (sending || !pendingPhoto || !S.sels.length) return;
+    if (sending || !pendingPhotos || !S.sels.length) return;
     if (!S.cat) { $('catBtns').classList.add('need'); say($('sendStatus'), 'warn', 'Выберите вид дефекта — фото уйдёт сразу'); return; }
+    const { vin, scheme, qr, cat } = S, files = pendingPhotos, batch = S.sels.slice();
+    flying = batch;
     sending = true;
-    const btn = $('photoBtn');
-    btn.disabled = true;
-    const total = S.sels.length;
-    say($('sendStatus'), 'info', total > 1 ? `Отправляю фото… (${total})` : 'Отправляю фото…');
-    const left = [], errs = [];
-    let offline = false, done = 0, last = null;
+    renderCats();
+    const total = batch.length, shots = files.length, left = [], errs = [];
+    const many = [shots > 1 && `фото: ${shots}`, total > 1 && `шпилек: ${total}`].filter(Boolean).join(', ');
+    let pct = -1, stop = '', done = 0, was = 0, last = null;   // stop — почему прервались: остальные не ждём по очереди; was — из них уже были записаны
+    const progress = part => {
+      const n = Math.floor((done + part) / total * 10) * 10;
+      if (n === pct) return;
+      pct = n;
+      say($('sendStatus'), 'info', 'Отправляю фото…' + (many ? ` (${many})` : '') + (n ? ` ${n}%` : ''));
+    };
+    progress(0);
     try {
-      const photo = await shrinkPhoto(pendingPhoto);
-      for (const no of S.sels.slice()) {        // запись по каждой шпильке — с тем же фото и видом дефекта
+      const photos = [];
+      for (const f of files) photos.push(await shrinkPhoto(f));   // по одному: у телефона мало памяти
+      for (const no of batch) {                 // запись по каждой шпильке — с теми же фото и видом дефекта
+        if (stop) { left.push(no); continue; }
         const fd = new FormData();
-        fd.append('vin', S.vin);
-        fd.append('scheme_code', S.scheme);
+        fd.append('vin', vin);
+        fd.append('scheme_code', scheme);
         fd.append('stud_no', String(no));
-        fd.append('category', S.cat);
-        if (S.qr) fd.append('card_qr', S.qr);   // сырой текст QR: сервер сверит VIN и запомнит новую модель
-        fd.append('photo', photo);
-        let res;
-        try { res = await fetch('/api/studs/records', { method: 'POST', body: fd }).then(readJson); } catch { offline = true; left.push(no); continue; }
-        if (res.status !== 'success') { left.push(no); errs.push(esc(((studByNo[no] || {}).label || no) + ': ' + (res.message || 'не записано'))); continue; }
-        done++; last = res;
-        if (res.record && !carRecords.some(r => r.id === res.record.id)) carRecords.unshift(res.record);
+        fd.append('category', cat);
+        if (qr) fd.append('card_qr', qr);       // сырой текст QR: сервер сверит VIN и запомнит новую модель
+        photos.forEach(f => fd.append('photo', f));
+        const res = await upload('/api/studs/records', fd, progress).catch(() => null);
+        if (!res || res.status !== 'success') {
+          left.push(no);
+          if (!res) stop = 'Нет связи с сервером.';
+          else if (canRetry(res)) stop = whyNot(res);
+          else errs.push(esc((studByNo[no] || {}).label || no) + ': ' + whyNot(res));
+          continue;
+        }
+        done++; saved++; last = res;
+        if (res.duplicate) was++;
+        if (res.record && !carRecords.some(r => rowId(r) === rowId(res.record))) carRecords.unshift(res.record);
       }
-    } catch {
-      offline = true; left.splice(0, left.length, ...S.sels);
-    }
-    try {
-      if (last) {
-        toast(total === 1 ? (last.duplicate ? '' : '✓ ') + last.message + (last.duplicate || !last.record ? '' : ' · ' + (last.record.category_label || ''))
-          : `✓ Записано шпилек: ${done}` + (last.record ? ' · ' + (last.record.category_label || '') : ''));
-      }
-      S.sels = left;
-      if (!left.length) { pendingPhoto = null; S.cat = ''; closeSheet(); }
-      else {
-        openSheet();
-        say($('sendStatus'), 'danger', (done ? `Записано ${done} из ${total}. ` : '') + (offline
-          ? `Нет связи с сервером — ${done ? 'остальные не сохранены' : total > 1 ? 'записи не сохранены' : 'запись не сохранена'}. <button class="btn btn-sm btn-primary" type="button" id="retryBtn">Отправить ещё раз</button>`
-          : errs.join('<br>')));
-      }
-      save();
-      refreshMarks();
-      renderCarRecords();
-      if (done) updateNewCount();
     } finally {
       sending = false;
-      btn.disabled = !S.cat;
+      flying = [];
     }
+    if (done) {
+      const now = done - was, shot = shots > 1 ? ` · фото: ${shots}` : '';
+      if (!now) toast(done === 1 ? last.message + ' · ' + last.record.category_label : `Эти шпильки (${done}) на этой машине уже записаны`);
+      else toast((total === 1 ? `✓ ${last.message}` : `✓ Записано шпилек: ${now}`) + ' · ' + C.categories[cat] + shot + (was ? `, уже были записаны: ${was}` : ''));
+    }
+    const next = S.sels.filter(n => !batch.includes(n));
+    S.sels = left.length ? left : next;
+    if (left.length) {
+      S.cat = cat;
+      if (next.length) toast('Сначала отправьте это фото, потом выберите следующую шпильку', true);
+    } else { S.cat = ''; pendingPhotos = null; }
+    say($('sendStatus'), '', '');
+    if (S.sels.length) openSheet(); else closeSheet();
+    if (left.length) {
+      say($('sendStatus'), 'danger', (done ? `Записано ${done} из ${total}. ` : 'Не записано. ') + [...errs, stop].filter(Boolean).join('<br>') +
+        (stop ? ' <button class="btn btn-sm btn-primary" type="button" id="retryBtn">Отправить ещё раз</button>' : ''));
+    }
+    save();
+    refreshMarks();
+    renderCarRecords();
   }
 
   async function loadCarRecords() {
-    const key = S.vinKey, cn = S.cn;
+    const key = S.vinKey, was = saved;
     if (!key) return;
     try {
-      const r = await fetch(`/api/studs/${cn ? 'china' : 'records'}?limit=100&vin=` + encodeURIComponent(key)).then(readJson);
+      const r = await fetch('/api/studs/records?limit=100&vin=' + encodeURIComponent(key)).then(readJson);
       if (r.status !== 'success' || key !== S.vinKey) return;
-      if (cn) carCn = r.records; else carRecords = r.records;
+      if (was !== saved) return loadCarRecords();   // пока список шёл, записали ещё одну — берём заново
+      carRecords = r.records;
       renderCarRecords();
       refreshMarks();
     } catch { /* оффлайн — список подтянется позже */ }
   }
 
-  const canDelete = () => !!(C && C.is_admin);   // записи удаляет только администратор
+  const canDelete = () => !!(C && C.can_delete);   // администратор и те, кому он дал доступ на «Пользователях»
 
   function renderCarRecords() {
-    const card = $('carRecordsCard'), rows = S.cn ? carCn : carRecords;
+    const card = $('carRecordsCard'), rows = carRecords;
     card.hidden = !S.vinKey || !rows.length;
     $('carRecords').innerHTML = rows.map(r =>
-      `<li><span><b>${r.china ? 'Китайская шпилька' : esc(r.stud_label)}</b> ·${esc(fmtTime(r.created_at))} · ${esc(r.operator || '')}</span>
-         ${canDelete() ? `<button class="btn btn-ghost btn-sm" type="button" data-del="${r.id}">Удалить</button>` : ''}</li>`).join('');
+      `<li><span><b>${esc(r.china ? 'Шпилька поставщика, ' + r.station_label : r.stud_label)}</b> ·${esc(fmtTime(r.created_at))} · ${esc(r.operator || '')}</span>
+         ${canDelete() ? `<button class="btn btn-ghost btn-sm" type="button" data-del="${rowId(r)}">Удалить</button>` : ''}</li>`).join('');
   }
 
-  // запись журнала или «Китайская шпилька» (china) — свои адреса, номера записей у них могут совпасть
-  const recUrl = r => `/api/studs/${r.china ? 'china' : 'records'}/${r.id}`;
-  const rowId = r => (r.china ? 'c' : '') + r.id;
-  const photoAlt = r => r.china ? 'Фото китайской шпильки' : `Фото шпильки ${r.stud_label}`;
+  // запись журнала или «Шпилька поставщика» (china) — свои адреса, номера записей у них могут совпасть
+  // excel — прошлые недели, загруженные из реестра цеха: без разбора
+  const recUrl = r => `/api/studs/${r.china ? 'china' : r.excel ? 'history' : 'records'}/${r.id}`;
+  const rowId = r => (r.china ? 'c' : r.excel ? 'x' : '') + r.id;
+  const photoUrl = (r, n) => recUrl(r) + '/photo' + (n ? '/' + n : '');   // n — 0: первое фото, 1: второе…
+  const photoAlt = r => r.supplier ? 'Фото шпильки поставщика' : `Фото шпильки ${r.stud_label || 'без номера'}`;
 
   async function deleteRecord(rec, after) {
-    if (!confirm('Удалить эту запись вместе с фото?')) return false;
+    if (!confirm(rec.excel ? 'Убрать эту запись с сайта? В файле Excel она останется.' : 'Удалить эту запись вместе с фото?')) return false;
     const r = await fetch(recUrl(rec), { method: 'DELETE' }).then(readJson).catch(() => ({ status: 'error', message: 'Нет связи с сервером' }));
     if (r.status !== 'success') { toast(r.message || 'Не удалено', true); return false; }
-    const left = rows => rows.filter(x => x.id !== rec.id);
-    if (rec.china) { carCn = left(carCn); cnRows = left(cnRows); cnTotal--; }
-    else { carRecords = left(carRecords); logRows = left(logRows); }
+    const left = rows => rows.filter(x => rowId(x) !== rowId(rec));
+    carRecords = left(carRecords);
+    saved++;
+    const n = logRows.length;
+    logRows = left(logRows);
+    logTotal -= n - logRows.length;
+    loadDays();                                      // числа на ленте недель — уже без неё
     toast('Запись удалена');
     if (after) after();
     return true;
@@ -850,12 +1013,10 @@
   const LOG_LOAD = 5000;   // последних записей за запрос (RECORDS_MAX в blueprints/studs.py)
   const LOG_PAGE = 300;    // строк на экране сразу, дальше — «Показать ещё»: телефон не рисует тысячи строк
   const LOG_TABS = {
-    new: r => !r.reviewed_at,
     all: () => true,
     ga: r => r.line === 'TRIM',
     bs: r => r.line === 'FL',
-    done: r => !!r.reviewed_at,
-    cn: () => false,                  // «Китайские» — не из этих записей, а свои: cnRows
+    cn: r => !!r.supplier,            // без номера шпильки, источник «Поставщик/Китай»; они же — в «Все», GA и BS
     none: r => !r.line,
   };
   // val — значение для галочек, сортировки и поиска; sort — свой ключ сортировки (время — до минуты, фильтр — по дню)
@@ -869,25 +1030,35 @@
     { k: 'photo', val: r => r.has_photo ? 'есть' : 'нет' },
     { k: 'psrc', val: r => r.probable_source_label || '' },
     { k: 'station', val: r => r.station_label || '' },
-    { k: 'qty', val: () => '1', num: true },          // запись — одна шпилька
+    { k: 'qty', val: r => String(qtyOf(r)), num: true },
     { k: 'op', val: r => r.operator || '' },
     { k: 'stud', val: r => r.stud_label || '', num: true },
   ];
+  // запись сайта — одна шпилька; в строке реестра Excel их может быть несколько
+  const qtyOf = r => r.qty || 1;
+  const qtySum = rows => rows.reduce((n, r) => n + qtyOf(r), 0);
   const LOG_SPAN = LOG_COLS.length + 1;                // и колонка «№»
   const logCol = k => LOG_COLS.find(c => c.k === k);
   const colName = k => document.querySelector(`table.sp-log thead tr:first-child th[data-col="${k}"]`).dataset.name;
-  let LTAB = 'new';
+  let LTAB = 'all';
   let LSORT = { col: null, dir: 1 };   // dir: 1 — по возрастанию, -1 — по убыванию
   let LFILT = {};                      // колонка → Set выбранных значений (нет ключа — выбраны все)
   let logTotal = 0;                    // подходит записей на сервере: больше загруженных — журнал об этом говорит
   let logShown = LOG_PAGE;
 
-  const rowsOf = tab => tab === 'cn' ? cnRows : logRows.filter(LOG_TABS[tab]);
+  // Аналитика стоит на месте таблицы (showAn), а верх — недели, вкладки, плитки — у них один. Числа сверху — о том, что под
+  // ними: у аналитики свои записи (AN: выбран кузов — только его), а из фильтров столбцов общие те, что плитками.
+  let AN = null, anOn = false;
+  const SHARED = ['cat', 'psrc'];
+  const inDates = r => (!$('fFrom').value || r.day >= $('fFrom').value) && (!$('fTo').value || r.day <= $('fTo').value);
+  const topRows = () => anOn ? AN.rows().filter(inDates) : logRows;
+  const rowsOf = tab => topRows().filter(LOG_TABS[tab]);
   const tabRows = () => rowsOf(LTAB);
-  // у китайской шпильки нет номера, расположения и предполагаемого источника — этих столбцов на её вкладке нет
-  // (studs.html: .sp-log.cn), их фильтры и сортировка на ней не действуют
-  const CN_NO = ['psrc', 'station', 'qty', 'stud'];
+  // у шпильки поставщика нет только номера — этого столбца на её вкладке нет (studs.html: .sp-log.cn), его фильтр и
+  // сортировка на ней не действуют
+  const CN_NO = ['stud'];
   const tabCols = () => LTAB === 'cn' ? LOG_COLS.filter(c => !CN_NO.includes(c.k)) : LOG_COLS;
+  const liveCols = () => anOn ? SHARED.map(logCol) : tabCols();
 
   // поиск — по всему, что видно в строке и в её подсказках: дата и так («22.12.2026»), и как в базе
   function logHay(r) {
@@ -897,10 +1068,15 @@
       .join('\n').toLowerCase();
   }
 
+  // записи вкладки под фильтрами и поиском; skip — столбец, чей фильтр не считать (числа на его плитках)
+  function filtRows(skip) {
+    const cols = liveCols(), rows = tabRows().filter(r => cols.every(c => c.k === skip || !LFILT[c.k] || LFILT[c.k].has(String(c.val(r)))));
+    const q = anOn ? '' : $('fQ').value.trim().toLowerCase();
+    return q ? rows.filter(r => logHay(r).includes(q)) : rows;
+  }
+
   function viewRows() {
-    let rows = tabRows().filter(r => tabCols().every(c => !LFILT[c.k] || LFILT[c.k].has(String(c.val(r)))));
-    const q = $('fQ').value.trim().toLowerCase();
-    if (q) rows = rows.filter(r => logHay(r).includes(q));
+    let rows = filtRows();
     const c = window.ColFilter && LSORT.col && tabCols().find(x => x.k === LSORT.col);
     if (c) {
       const key = c.sort || c.val;
@@ -987,37 +1163,66 @@
 
   // дата по местному времени (toISOString — UTC: до 5 утра «сегодня» было бы вчера); периоды — как в «Дефектах»
   const isoLocal = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-  function setPeriod(p) {
+  function setDates(from, to) {
+    $('fFrom').value = from;
+    $('fTo').value = to;
+    if (logSnap) logSnap();
+    if (anOn) { logAsk++; logOld = true; renderLog(); } else loadLog();   // у аналитики записи за всё время; таблицу спросим, когда к ней вернутся
+  }
+  function periodOf(p) {
     const to = new Date(), from = new Date();
     if (p === 'week') from.setDate(from.getDate() - 6);
     else if (p === 'month') from.setMonth(from.getMonth() - 1);
-    $('fFrom').value = isoLocal(from);
-    $('fTo').value = isoLocal(to);
-    if (logSnap) logSnap();
-    loadLog();
+    return [isoLocal(from), isoLocal(to)];
   }
 
-  function logQuery(kind) {
+  // лента недель над журналом: столбики — по открытой вкладке, выбранный период — в fFrom / fTo
+  let logStrip = null, logDays = {}, logToday = '';
+  function stripDays() {
+    const days = {};
+    if (anOn) {
+      AN.rows().filter(r => LOG_TABS[LTAB](r) && SHARED.every(k => !LFILT[k] || LFILT[k].has(String(logCol(k).val(r)))))
+        .forEach(r => { days[r.day] = (days[r.day] || 0) + r.qty; });
+    } else Object.entries(logDays).forEach(([d, n]) => { if (n[LTAB]) days[d] = n[LTAB]; });
+    return days;
+  }
+  function renderStrip() {
+    if (!logStrip) return;
+    logStrip.set({ days: stripDays(), first: Object.keys(logDays).sort()[0] || '', today: logToday || isoLocal(new Date()), from: $('fFrom').value, to: $('fTo').value });
+  }
+  async function loadDays() {
+    try {
+      const r = await fetch('/api/studs/days').then(readJson);
+      if (r.status !== 'success') return;
+      logDays = r.days;
+      logToday = r.today;
+      renderStrip();
+    } catch { /* журнал работает и без чисел на ленте */ }
+  }
+
+  function logQuery() {
     const p = new URLSearchParams({ status: 'all', limit: String(LOG_LOAD) });
     if ($('fFrom').value) p.set('date_from', $('fFrom').value);
     if ($('fTo').value) p.set('date_to', $('fTo').value);
-    return `/api/studs/${kind}?` + p.toString();
+    return '/api/studs/records?' + p.toString();
   }
 
   let logAsk = 0;   // ответ на прежний период, пришедший позже нового, не показываем
+  let logOld = true;   // строки таблицы не за выбранные дни: даты сменили в аналитике или журнал ещё не спрашивали
   async function loadLog() {
+    if (anOn) { logAsk++; logOld = true; return loadAn(); }
     const ask = ++logAsk;
+    renderStrip();
+    loadDays();
     try {
-      const [r, cn] = await Promise.all(['records', 'china'].map(k => fetch(logQuery(k)).then(readJson)));
+      const r = await fetch(logQuery()).then(readJson);
       if (ask !== logAsk) return;
-      if (r.status !== 'success' || cn.status !== 'success') throw new Error(r.message || cn.message);
+      if (r.status !== 'success') throw new Error(r.message);
       logRows = r.records;
       logTotal = r.total;
-      cnRows = cn.records;
-      cnTotal = cn.total;
+      logOld = false;
       logShown = LOG_PAGE;
       renderLog();
-      if (!$('fFrom').value && !$('fTo').value) setNewCount(logRows.filter(LOG_TABS.new).length);
     } catch {
       if (ask !== logAsk) return;
       $('logBody').innerHTML = `<tr class="empty-row"><td colspan="${LOG_SPAN}">Не удалось загрузить журнал. <button class="btn btn-ghost btn-sm" type="button" id="logRetry">↻ Повторить</button></td></tr>`;
@@ -1025,9 +1230,9 @@
   }
 
   function renderLogTabs() {
-    if (LTAB === 'none' && !logRows.some(LOG_TABS.none)) LTAB = 'all';   // всем задали BS / GA — вкладки больше нет
+    if (LTAB === 'none' && !topRows().some(LOG_TABS.none)) LTAB = 'all';   // всем задали BS / GA — вкладки больше нет
     document.querySelectorAll('#logTabs .dtab').forEach(b => {
-      const n = rowsOf(b.dataset.tab).length, on = b.dataset.tab === LTAB;
+      const n = qtySum(rowsOf(b.dataset.tab)), on = b.dataset.tab === LTAB;   // дефектов, как на неделях и плитках
       b.querySelector('.cnt').textContent = n;
       b.classList.toggle('active', on);
       b.setAttribute('aria-pressed', String(on));
@@ -1039,66 +1244,131 @@
   function renderLogSum(rows) {
     const f = $('fFrom').value, t = $('fTo').value, day = d => d.split('-').reverse().join('.');
     const period = !f && !t ? 'за всё время' : f === t ? 'за ' + day(f) : [f && 'с ' + day(f), t && 'по ' + day(t)].filter(Boolean).join(' ');
-    const cnt = {};
-    rows.forEach(r => { cnt[r.category || ''] = (cnt[r.category || ''] || 0) + 1; });
-    const parts = [...CAT_ORDER, ''].filter(k => cnt[k]).map(k => `${esc(C.categories[k] || 'категория не указана')} — <b>${cnt[k]}</b>`);
-    const all = tabRows().length;
+    const n = qtySum(rows), all = qtySum(tabRows());
     $('logSum').hidden = false;
-    $('logSum').innerHTML = `${LTAB === 'cn' ? 'Китайских шпилек' : 'Дефектов'} ${period}: <b>${rows.length}</b>${rows.length < all ? ` из ${all}` : ''}${parts.length ? ` (${parts.join(' · ')})` : ''}${LTAB === 'cn' ? '. В проценты, «Аналитику» и Excel не входят' : ''}`;
+    $('logSum').innerHTML = `Дефектов ${period}: <b>${n}</b>${n < all ? ` из ${all}` : ''}${n > rows.length ? `, записей — ${rows.length}` : ''}`;
+  }
+
+  // ── вид дефекта — рисунком и цветом, источник — своим цветом (static/defect-pics.js; цвета источников — studs.html) ──
+  const catKey = r => (window.DefectPics && DefectPics[r.category] ? r.category : 'unknown');
+  const catPic = k => (window.DefectPics ? `<span class="sp-dk" style="--k:${DefectColors[k]}">${DefectPics[k]}</span>` : '');
+  // Остальные столбцы — спокойно (просьба 2026-12-22): цветом говорят только вид и источник, здесь жирным — главное
+  // (последние 4 знака VIN, № шпильки, количество больше одного), приглушённым — то, что повторяется
+  const quiet = s => `<span class="q">${esc(s)}</span>`;
+  const cell = s => s ? esc(s) : quiet('—');
+  const vinHtml = v => v ? (v.length > 4 ? quiet(v.slice(0, -4)) : '') + `<b>${esc(v.slice(-4))}</b>` : quiet('—');
+  const lineHtml = s => s ? `<span class="sp-ln">${esc(s)}</span>` : quiet('—');
+  const qtyHtml = n => n > 1 ? `<b>×${n}</b>` : quiet(n);
+  const whenHtml = ts => { const m = /^(\d\d\.\d\d)\.(\d{4}) ?(.*)$/.exec(fmtDay(ts)); return m ? m[1] + (+m[2] === new Date().getFullYear() ? '' : '.' + m[2]) + (m[3] ? ' ' + quiet(m[3]) : '') : cell(fmtDay(ts)); };
+  const catHtml = r => `<span class="sp-cat">${catPic(catKey(r))}<span class="tx">${esc(r.category ? r.category_label : 'не указана')}</span></span>`;
+  const srcKey = label => Object.keys(C.probable_sources).find(k => C.probable_sources[k] === label) || 'other';
+  const srcHtml = r => `<span class="sp-src s-${srcKey(r.probable_source_label)}${r.probable_source ? '' : ' auto'}">${esc(r.probable_source_label)}</span>`;
+
+  // Нажали плитку: из «все» — только она; дальше — добавить / убрать; сняли последнюю или выбраны все — снова все (null).
+  function tileToggle(cur, v, all) {
+    const s = new Set(cur ? [...cur].filter(x => all.includes(x)) : []);
+    if (!s.delete(v)) s.add(v);
+    return !s.size || all.every(x => s.has(x)) ? null : s;
+  }
+
+  // Плитки над таблицей: сколько дефектов каждого вида и из какого источника, нажатие — фильтр. Это тот же фильтр, что ▾
+  // у столбца; числа — по вкладке, датам, поиску и остальным фильтрам.
+  const TILE_ORDER = {
+    cat: () => CAT_ORDER.map(k => C.categories[k]),        // без «Не указана»: такие записи — в списке и в ▾ у столбца
+    psrc: () => ['body', 'assembly', 'supplier', 'paint', 'other'].map(k => C.probable_sources[k]),
+  };
+  const tileValues = k => {
+    const have = new Set((anOn ? AN.rows(true) : tabRows()).map(r => String(logCol(k).val(r))));   // в аналитике ряд плиток от кузова не меняется
+    return TILE_ORDER[k]().filter(v => have.has(v));
+  };
+  function renderTiles() {
+    const box = $('logTiles'), act = box.contains(document.activeElement) ? document.activeElement.dataset : null;
+    const group = (k, name, face) => {
+      const vals = tileValues(k), on = LFILT[k], n = {};
+      if (vals.length < 2) return '';
+      filtRows(k).forEach(r => { const v = String(logCol(k).val(r)); n[v] = (n[v] || 0) + qtyOf(r); });
+      return `<div class="sp-tg ${k}${on ? ' some' : ''}" style="--n:${vals.length}" role="group" aria-label="${name}">` + vals.map(v => {
+        const f = face(v);
+        return `<button type="button" class="sp-tile ${f.cls}${n[v] ? '' : ' zero'}" style="${f.style || ''}" data-k="${k}" data-v="${esc(v)}" title="${esc(f.title)}" ` +
+          `aria-pressed="${!on || on.has(v)}">${f.pic || ''}<span><b>${n[v] || 0}</b><i>${esc(f.name).replace('/', '/<wbr>')}</i></span></button>`;
+      }).join('') + '</div>';
+    };
+    const catOf = v => Object.keys(C.categories).find(k => C.categories[k] === v) || 'unknown';
+    box.innerHTML = group('cat', 'Категория дефекта', v => ({ cls: 'cat', pic: catPic(catOf(v)), title: v,
+      style: window.DefectColors ? `--sc:${DefectColors[catOf(v)]}` : '', name: v.replace(/ \(.*\)| шпильки$/, '') }))
+      + group('psrc', 'Предполагаемый источник', v => ({ cls: 'src s-' + srcKey(v),
+        pic: window.SourcePics ? `<span class="sp-dk" style="--k:var(--sc)">${SourcePics[srcKey(v)]}</span>` : '', title: 'Предполагаемый источник: ' + v, name: v }));
+    box.hidden = !box.innerHTML;
+    if (act) { const b = [...box.querySelectorAll('button')].find(x => x.dataset.k === act.k && x.dataset.v === act.v); if (b) b.focus(); }
   }
 
   function renderLogMore(n) {
     const parts = [];
     if (n > logShown) parts.push(`<button class="btn btn-ghost btn-sm" type="button" id="logNext">Показать ещё ${Math.min(LOG_PAGE, n - logShown)}</button><span>Показано ${logShown} из ${n}</span>`);
-    const [total, got] = LTAB === 'cn' ? [cnTotal, cnRows.length] : [logTotal, logRows.length];
-    if (total > got) parts.push(`<span>Загружены последние ${got} записей из ${total}, числа на вкладках — по ним. Более ранние — задайте «С даты / По дату».</span>`);
+    const total = logTotal, got = logRows.length;
+    if (total > got) parts.push(`<span>Загружены последние ${got} записей из ${total}, числа на вкладках — по ним. Более ранние — выберите их неделю на ленте.</span>`);
     $('logMore').hidden = !parts.length;
     $('logMore').innerHTML = parts.join('');
   }
 
-  function renderLog() {
+  function renderTop() {
     renderLogTabs();
+    renderStrip();
+    renderTiles();
+    updateFilterCount();
+  }
+  function renderLog() {
+    renderTop();
+    if (anOn) AN.set({ from: $('fFrom').value, to: $('fTo').value, tab: LTAB, cat: LFILT.cat || null, psrc: LFILT.psrc || null });
+    else renderTable();
+  }
+
+  function renderTable() {
     const body = $('logBody'), rows = viewRows();
     document.querySelector('table.sp-log').classList.toggle('cn', LTAB === 'cn');
     renderLogHead();
     renderLogSum(rows);
     renderLogMore(rows.length);
-    updateFilterCount(rows.length);
+    renderFilterWindow(rows.length);
     if (!rows.length) {
       const filtered = tabRows().length > 0;
       body.innerHTML = `<tr class="empty-row"><td colspan="${LOG_SPAN}">` + (filtered
         ? 'Под фильтры ничего не попало. <button class="btn btn-ghost btn-sm" type="button" id="logClearCols">✕ Сбросить все фильтры</button>'
-        : LTAB === 'new' && logRows.length ? 'Все записи разобраны' : 'Записей нет') + '</td></tr>';
+        : 'Записей нет') + '</td></tr>';
       return;
     }
     // .lng — на компьютере, .sht — в строке телефона (studs.html); фото на телефоне — только в окне записи
     const compact = compactMQ.matches;
     // № — место строки в том порядке, что сейчас на экране: сортировка и фильтр нумеруют заново
-    body.innerHTML = rows.slice(0, logShown).map((r, i) => `<tr data-id="${rowId(r)}" tabindex="0" aria-haspopup="dialog"${rowId(r) === lastLogId ? ' class="board-row-active"' : ''}>
+    body.innerHTML = rows.slice(0, logShown).map((r, i) => `<tr data-id="${rowId(r)}" tabindex="0" aria-haspopup="dialog" class="s-${srcKey(r.probable_source_label)}${rowId(r) === lastLogId ? ' board-row-active' : ''}">
       <td class="rn">${i + 1}</td>
-      <td data-col="line">${esc(r.source_label || '—')}</td>
-      <td data-col="vin" title="${esc(r.vin)}"><span style="font-family:ui-monospace,Consolas,monospace">${esc(r.vin)}</span></td>
-      <td data-col="model" title="${esc(r.scheme_title || '')}">${esc(r.model || '—')}</td>
-      <td data-col="when"><span class="lng">${esc(fmtDay(r.created_at))}</span><span class="sht">${esc(fmtShort(r.created_at))}</span></td>
+      <td data-col="line">${lineHtml(r.source_label)}</td>
+      <td data-col="vin" title="${esc(r.vin)}"><span class="sp-vn">${vinHtml(r.vin)}</span></td>
+      <td data-col="model" title="${esc(r.scheme_title || '')}">${cell(r.model)}</td>
+      <td data-col="when" title="${esc(fmtDay(r.created_at))}"><span class="lng">${whenHtml(r.created_at)}</span><span class="sht">${esc(fmtShort(r.created_at))}</span></td>
       <td data-col="week" title="${esc(r.week)}">${esc(r.week.slice(5))}</td>
-      <td data-col="cat"${r.reviewed_at ? '' : ' title="не разобрано"'}>${r.reviewed_at ? '' : '<i class="sp-new"></i>'}${r.category ? esc(r.category_label) : '—'}</td>
-      <td data-col="photo">${r.has_photo && !compact ? `<img class="sp-thumb" loading="lazy" src="${recUrl(r)}/photo" alt="${esc(photoAlt(r))}">` : (r.has_photo ? '📷' : '—')}</td>
-      <td data-col="psrc"${r.probable_source ? '' : ' class="auto" title="Поставлен сайтом по категории дефекта — выбрать другой можно в окне записи"'}>${esc(r.probable_source_label)}</td>
-      <td data-col="station" title="${esc(r.station_label || '')}">${esc(r.station_label || '—')}</td>
-      <td data-col="qty">1</td>
-      <td data-col="op">${esc(r.operator || '—')}</td>
-      <td data-col="stud" title="${esc(r.view_title || '')}"><b>${esc(r.stud_label)}</b></td></tr>`).join('');
+      <td data-col="cat" title="${esc(r.category_label || 'Категория не указана')}">${catHtml(r)}</td>
+      <td data-col="photo"><span class="sp-ph">${r.has_photo && !compact ? `<img class="sp-thumb" loading="lazy" src="${photoUrl(r)}" alt="${esc(photoAlt(r))}">` : (r.has_photo ? '📷' : quiet('—'))}${r.photos > 1 ? `<b class="sp-phn" title="Фото: ${r.photos}">${r.photos}</b>` : ''}</span></td>
+      <td data-col="psrc"${r.probable_source ? '' : ' title="Поставлен сайтом по категории дефекта — выбрать другой можно в окне записи"'}>${srcHtml(r)}</td>
+      <td data-col="station" title="${esc(r.station_label || '')}">${cell(r.station_label)}</td>
+      <td data-col="qty">${qtyHtml(qtyOf(r))}</td>
+      <td data-col="op">${cell(r.operator)}</td>
+      <td data-col="stud" title="${esc(r.view_title || '')}">${r.stud_label ? `<b>${esc(r.stud_label)}</b>` : quiet('—')}</td></tr>`).join('');
   }
 
   // «Фильтры · N» на телефоне: сколько условий сужают список (поиск и вкладка видны и так)
-  function updateFilterCount(shown) {
-    const own = tabCols(), cols = own.filter(c => LFILT[c.k]).length, dated = $('fFrom').value || $('fTo').value ? 1 : 0;
-    const n = cols + dated + (own.some(c => c.k === LSORT.col) ? 1 : 0);
+  function updateFilterCount() {
+    const own = liveCols(), cols = own.filter(c => LFILT[c.k]).length, dated = $('fFrom').value || $('fTo').value ? 1 : 0;
+    const n = cols + dated + (!anOn && own.some(c => c.k === LSORT.col) ? 1 : 0);
     $('fCount').textContent = n ? '· ' + n : '';
     const clear = $('fClearAll');
     clear.textContent = cols ? `✕ Сбросить все фильтры (${cols})` : '✕ Сбросить все фильтры';
-    clear.disabled = !(n || $('fQ').value.trim());
-    // телефон: сортировка и фильтры столбцов — в этом же окне, шапка таблицы там занята шириной колонок
+    clear.disabled = !(n || !anOn && $('fQ').value.trim());
+  }
+
+  // телефон: сортировка и фильтры столбцов — в этом же окне, шапка таблицы там занята шириной колонок
+  function renderFilterWindow(shown) {
+    const own = tabCols();
     $('fSort').innerHTML = '<option value="">— новые сверху —</option>' + own.flatMap(c => [1, -1].map(d =>
       `<option value="${c.k}:${d}"${LSORT.col === c.k && LSORT.dir === d ? ' selected' : ''}>${esc(colName(c.k))} ${d === 1 ? '▲' : '▼'}</option>`)).join('');
     $('fColBtns').innerHTML = own.map(c => `<button type="button" class="btn btn-ghost${LFILT[c.k] ? ' on' : ''}" data-col="${c.k}">${esc(colName(c.k))}${LFILT[c.k] ? ' · ' + LFILT[c.k].size : ''} <span aria-hidden="true">▾</span></button>`).join('');
@@ -1110,28 +1380,142 @@
     $('fToggle').setAttribute('aria-expanded', String(open));
   }
 
-  // «Выгрузка в Excel»: весь журнал в форме реестра цеха (/api/studs/export.xlsx); фильтры на неё не влияют
-  async function exportLog() {
-    const btn = $('logExport'), label = btn.textContent;
+  function saveFile(blob, name) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  }
+
+  // «Отчёт PDF»: один день или неделя, в которую попадает дата; у недели лишние дни можно снять.
+  // Числа — /api/studs/report, страницы рисует studs-report.js
+  const REP = { week: false, days: [], off: new Set() };
+  function openReport() {
+    const today = isoLocal(new Date());
+    $('repDate').max = today;
+    if (!$('repDate').value) $('repDate').value = today;
+    repDays();
+    $('repDlg').showModal();
+    history.pushState({ studsDlg: 1 }, '');
+  }
+
+  function repDays() {
+    const v = $('repDate').value, d = v ? new Date(v + 'T12:00') : null;
+    REP.off.clear();
+    REP.days = !d ? [] : !REP.week ? [v] : Array.from({ length: 7 }, (_, i) => {
+      const x = new Date(d);
+      x.setDate(d.getDate() - (d.getDay() + 6) % 7 + i);
+      return isoLocal(x);
+    });
+    paintRep();
+  }
+
+  function paintRep() {
+    const today = isoLocal(new Date()), names = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+    $('repPer').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String((b.dataset.p === 'week') === REP.week)));
+    $('repDateLbl').textContent = REP.week ? 'Любой день нужной недели' : 'Дата';
+    $('repDays').hidden = !REP.week || !REP.days.length;
+    $('repDays').innerHTML = REP.week ? REP.days.map((d, i) =>
+      `<button type="button" data-d="${d}" aria-pressed="${d <= today && !REP.off.has(d)}"${d > today ? ' disabled' : ''}>${names[i]}<br>${d.slice(8)}.${d.slice(5, 7)}</button>`).join('') : '';
+    $('repMake').disabled = !REP.days.some(d => d <= today && !REP.off.has(d));
+    say($('repStatus'), 'info', '');
+  }
+
+  async function makeReport() {
+    const btn = $('repMake'), days = REP.days.filter(d => !REP.off.has(d));
     btn.disabled = true;
-    btn.textContent = 'Готовлю файл…';
+    btn.textContent = 'Готовлю отчёт…';
     try {
-      const r = await fetch('/api/studs/export.xlsx');
-      // вход истёк — вместо файла придёт страница входа
-      if (!r.ok || !(r.headers.get('Content-Type') || '').includes('spreadsheetml')) throw new Error();
-      const name = /filename="?([^";]+)/.exec(r.headers.get('Content-Disposition') || '');
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(await r.blob());
-      a.download = name ? name[1] : 'Stud Defect Register.xlsx';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      const r = await fetch('/api/studs/report?days=' + days.join(',')).then(readJson);
+      if (r.status !== 'success') say($('repStatus'), 'danger', esc(r.message || 'Отчёт не получился — повторите'));
+      else if (!r.report.total.defects) say($('repStatus'), 'info', 'За выбранные дни записей нет.');
+      else {
+        const pages = await window.StudsReport.pages(r.report, { photoUrl, logo: '/static/icons/report-logo.png' });
+        saveFile(await window.StudsReport.pdf(pages), r.report.file);
+        say($('repStatus'), 'info', `Готово: ${esc(r.report.file)}, страниц — ${pages.length}.`);
+      }
     } catch {
-      toast('Файл не выгрузился — обновите страницу и повторите', true);
+      say($('repStatus'), 'danger', 'Отчёт не получился — обновите страницу и повторите');
     } finally {
       btn.disabled = false;
-      btn.textContent = label;
+      btn.textContent = 'Скачать PDF';
+    }
+  }
+
+  // «Выгрузка в Excel»: журнал в форме реестра цеха (/api/studs/export.xlsx) — весь или за недели, отмеченные в окне. Открывается
+  // на неделях, что выбраны в журнале; остальные фильтры на файл не влияют. all — «Все», отдельные недели тогда не отмечены.
+  const EXP = { weeks: [], on: new Set(), all: true, busy: false };
+  async function openExport() {
+    if (!Object.keys(logDays).length) await loadDays();
+    const today = logToday || isoLocal(new Date()), from = $('fFrom').value, to = $('fTo').value;
+    EXP.weeks = WeekStrip.weeks(Object.keys(logDays).sort()[0] || today, today);
+    EXP.on = new Set(!from && !to ? [] : EXP.weeks.filter(w => (!from || w.to >= from) && (!to || w.from <= to)).map(w => w.key));
+    EXP.all = !EXP.on.size;
+    const years = EXP.weeks[0].key.slice(0, 4) !== today.slice(0, 4), dm = d => d.slice(8) + '.' + d.slice(5, 7);
+    $('expWeeks').innerHTML = EXP.weeks.map(w =>
+      `<button type="button" data-w="${w.key}">${w.key.slice(5)}${years ? "'" + w.key.slice(2, 4) : ''}<br><small>${w.from.slice(5, 7) === w.to.slice(5, 7) ? w.from.slice(8) : dm(w.from)}–${dm(w.to)}</small></button>`).join('');
+    say($('expStatus'), 'info', '');
+    paintExport();
+    $('expDlg').showModal();
+    $('expWeeks').scrollTop = $('expWeeks').scrollHeight;            // свежие недели — внизу
+    history.pushState({ studsDlg: 1 }, '');
+  }
+
+  // «W45, W49–W51»
+  function expName() {
+    const runs = [];
+    EXP.weeks.forEach((w, i) => {
+      if (!EXP.on.has(w.key)) return;
+      if (i && EXP.on.has(EXP.weeks[i - 1].key)) runs[runs.length - 1][1] = w.key;
+      else runs.push([w.key, w.key]);
+    });
+    return runs.map(([a, b]) => a.slice(5) + (a === b ? '' : '–' + b.slice(5))).join(', ');
+  }
+
+  const expLast = n => EXP.weeks.slice(-n).map(w => w.key);
+  function paintExport() {
+    const same = n => !EXP.all && EXP.on.size === expLast(n).length && expLast(n).every(k => EXP.on.has(k));
+    $('expQuick').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.n === 'all' ? EXP.all : same(+b.dataset.n))));
+    $('expWeeks').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(EXP.on.has(b.dataset.w))));
+    $('expMake').disabled = EXP.busy || !EXP.all && !EXP.on.size;
+    $('expMake').textContent = EXP.busy ? 'Готовлю файл…' : EXP.all ? 'Скачать: все недели' : EXP.on.size ? 'Скачать: ' + expName() : 'Выберите неделю';
+  }
+  function pickWeek(key) {
+    EXP.all = false;
+    if (!EXP.on.delete(key)) EXP.on.add(key);
+    say($('expStatus'), 'info', '');
+    paintExport();
+  }
+  function pickQuick(n) {
+    EXP.all = n === 'all';
+    EXP.on = new Set(EXP.all ? [] : expLast(+n));
+    say($('expStatus'), 'info', '');
+    paintExport();
+  }
+
+  async function makeExport() {
+    if (EXP.busy) return;
+    const weeks = EXP.all ? '' : '?weeks=' + [...EXP.on].sort().join(',');
+    EXP.busy = true;
+    say($('expStatus'), 'info', '');
+    paintExport();
+    try {
+      const r = await fetch('/api/studs/export.xlsx' + weeks);
+      if (!r.ok || !(r.headers.get('Content-Type') || '').includes('spreadsheetml')) {
+        const e = await r.json().catch(() => ({}));                  // вход истёк — вместо файла придёт страница входа
+        throw new Error(e.message || 'Файл не выгрузился — обновите страницу и повторите');
+      }
+      const name = (/filename="?([^";]+)/.exec(r.headers.get('Content-Disposition') || '') || [])[1] || 'Stud Defect Register.xlsx';
+      saveFile(await r.blob(), name);
+      say($('expStatus'), 'info', 'Готово: ' + esc(name));
+    } catch (e) {
+      say($('expStatus'), 'danger', esc(e instanceof TypeError ? 'Нет связи с сервером — повторите' : e.message));
+    } finally {
+      EXP.busy = false;
+      paintExport();
     }
   }
 
@@ -1171,36 +1555,27 @@
     } finally { btn.disabled = false; }
   }
 
-  function setNewCount(n) {
-    const b = $('newCount');
-    b.hidden = !(C && C.can_review && n);
-    b.textContent = n >= 2000 ? '2000+' : n;
-  }
-
-  async function updateNewCount() {
-    if (!C || !C.can_review) return;
-    try {
-      const r = await fetch('/api/studs/records?status=new&limit=2000').then(readJson);
-      if (r.status === 'success') setNewCount(r.records.length);
-    } catch { /* не критично */ }
-  }
-
   // Диалог разбора: «назад» на Android закрывает диалог, а не уводит со страницы.
   function openReview(rec) {
     revRec = rec;
     lastLogId = rowId(rec);
     const dlg = $('revDlg');
     const model = rec.scheme_title || rec.scheme_code || rec.model || '—';
-    $('revTitle').textContent = rec.china ? `Китайская шпилька · ${model}` : `Шпилька ${rec.stud_label} ·${model}`;
-    $('revPhoto').src = rec.has_photo ? recUrl(rec) + '/photo' : '';
-    $('revPsrc').closest('.fgroup').hidden = !!rec.china;
+    $('revTitle').textContent = rec.china ? `Шпилька поставщика · ${model}` : `Шпилька ${rec.stud_label} · ${model}`;
+    $('revPhoto').src = rec.has_photo ? photoUrl(rec) : '';
+    $('revPhotos').hidden = !(rec.photos > 1);          // несколько фото — ряд маленьких под большим
+    $('revPhotos').innerHTML = rec.photos > 1 ? Array.from({ length: rec.photos }, (_, n) =>
+      `<button type="button" data-n="${n}" aria-pressed="${!n}" aria-label="Фото ${n + 1} из ${rec.photos}"><img src="${photoUrl(rec, n)}" alt=""></button>`).join('') : '';
     $('revPhotoBtn').hidden = !rec.has_photo;
+    dlg.classList.toggle('with-photo', !!rec.has_photo);
+    if (rec.excel) $('revTitle').textContent = `${rec.supplier ? 'Шпилька поставщика' : rec.stud_label ? 'Шпилька ' + rec.stud_label : 'Без номера шпильки'} · ${model}`;
     const info = [['GA / BS', rec.source_label || '— (у оператора не задано BS / GA)'], ['VIN код', rec.vin],
       ['Модель', rec.model && rec.model !== model ? `${rec.model} · ${model}` : model], ['Дата выявления', `${fmtDay(rec.created_at)} · ${rec.week.slice(5)}`],
-      ...(rec.china ? [] : [['Расположение', rec.station_label || '—']]),
-      ['Исполнитель', rec.operator || '—'], ...(rec.china ? [] : [['Вид', rec.view_title], ['Артикул', rec.part]])];
-    if (rec.reviewed_at) info.push(['Разобрал', `${rec.reviewer || '—'} · ${fmtTime(rec.reviewed_at)}`]);
-    $('revInfo').innerHTML = info.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v || '—')}</dd>`).join('');
+      ['Расположение', rec.station_label || '—'],
+      ['Исполнитель', rec.operator || '—'], ...(rec.china ? [] : rec.excel ? [['Количество', qtyOf(rec)], ['Категория', rec.category_label, catHtml(rec)], ['Источник', rec.probable_source_label, srcHtml(rec)], ['Откуда', `реестр Excel, № ${rec.reg_no || '—'}`]] : [['Вид', rec.view_title], ['Артикул', rec.part]])];
+    $('revForm').hidden = !!rec.excel;
+    if (rec.reviewed_at && !rec.excel) info.push(['Разобрал', `${rec.reviewer || '—'} · ${fmtTime(rec.reviewed_at)}`]);
+    $('revInfo').innerHTML = info.map(([k, v, html]) => `<dt>${esc(k)}</dt><dd>${html || esc(v || '—')}</dd>`).join('');
     const opts = (map, cur, order) => '<option value="">— не выбрано —</option>' +
       order.filter(k => map[k]).map(k => [k, map[k]]).map(([k, v]) => `<option value="${esc(k)}"${k === cur ? ' selected' : ''}>${esc(v)}</option>`).join('');
     $('revCat').innerHTML = opts(C.categories, rec.category, CAT_ORDER);
@@ -1209,9 +1584,11 @@
     $('revComment').value = rec.comment || '';
     const can = C.can_review;
     ['revCat', 'revPsrc', 'revComment'].forEach(id => { $(id).disabled = !can; });
-    $('revSave').hidden = !can;
+    if (rec.china) $('revPsrc').disabled = true;       // у шпильки поставщика источник один
+    $('revSave').hidden = !can || !!rec.excel;
     $('revDelete').hidden = !canDelete();
-    say($('revStatus'), 'info', can ? '' : rec.china ? 'Категорию ставят ИТО и УЗК.' : 'Категорию и источник ставят ИТО и УЗК.');
+    $('revFoot').hidden = $('revSave').hidden && $('revDelete').hidden;
+    say($('revStatus'), 'info', can || rec.excel ? '' : 'Категорию и источник ставят ИТО и УЗК.');
     if (!dlg.open) {
       dlg.showModal();
       history.pushState({ studsDlg: 1 }, '');
@@ -1220,10 +1597,13 @@
 
   // источник не выбран — первая строка списка говорит, какой поставит сайт; зависит от категории
   function showAutoSource() {
-    $('revPsrc').options[0].textContent = 'По категории: ' + C.auto_sources[revRec.line === 'FL' ? 'FL' : ''][$('revCat').value];
+    const auto = C.auto_sources[revRec.line === 'FL' ? 'FL' : ''][$('revCat').value];
+    $('revPsrc').options[0].textContent = 'По категории: ' + auto;
+    $('revCatPic').innerHTML = catPic(catKey({ category: $('revCat').value }));         // рисунок вида и цвет источника — по выбранному
+    $('revPsrc').className = 's-' + ($('revPsrc').value || srcKey(auto));
   }
 
-  const closeDialogs = () => ['revDlg', 'volDlg'].forEach(id => { if ($(id).open) $(id).close(); });
+  const closeDialogs = () => ['revDlg', 'volDlg', 'expDlg', 'repDlg'].forEach(id => { if ($(id).open) $(id).close(); });
 
   function closeReview() {
     if (history.state && history.state.studsDlg) history.back();
@@ -1235,10 +1615,10 @@
     if (btn.disabled || !revRec) return;
     btn.disabled = true;
     try {
-      const review = { category: $('revCat').value, comment: $('revComment').value };
+      const review = { category: $('revCat').value, comment: $('revComment').value, probable_source: $('revPsrc').value };
       const res = await fetch(recUrl(revRec), {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(revRec.china ? review : { ...review, probable_source: $('revPsrc').value }),
+        body: JSON.stringify(review),
       }).then(readJson);
       if (res.status !== 'success') { say($('revStatus'), 'danger', esc(res.message || 'Не сохранено')); return; }
       toast('Сохранено');
@@ -1252,6 +1632,7 @@
   // ── картинки схем (WeldTeam) ───────────────────────────────────────────────
 
   function renderImgList() {
+    $('logExtra').hidden = !C.can_manage;            // «Дополнительно»: внутри только то, что правит WeldTeam
     $('imgCard').hidden = !C.can_manage;
     if (!C.can_manage) return;
     const badge = has => (has ? '<span class="badge bs">загружена</span>' : '<span class="badge bd">нет</span>');
@@ -1281,8 +1662,7 @@
       const skipped = (res.skipped || []).map(s => `${esc(s.name)} — ${esc(s.reason)}`).join('<br>');
       say($('imgStatus'), res.status === 'success' ? 'success' : 'danger', esc(res.message || 'Ошибка') + (skipped ? '<br>' + skipped : ''));
       await loadCatalog();
-      $('volOpen').hidden = !C.can_review;
-    renderImgList();
+      renderImgList();
       if (S.scheme) renderMap();
       $('imgFiles').value = '';
     } catch {
@@ -1318,21 +1698,76 @@
 
   // ── вкладки ────────────────────────────────────────────────────────────────
 
+  // ── аналитика на месте таблицы (stud_analytics.js) ──
+  // Грузится, когда её открыли впервые: журнал и «Записать» от неё не тяжелее. 3D — ещё позже, когда выберут кузов.
+  const files = {};
+  function addFile(url) {                              // скрипт или стили — один раз; не пришли — при следующем нажатии снова
+    files[url] = files[url] || new Promise((ok, fail) => {
+      const css = /\.css\b/.test(url), e = document.createElement(css ? 'link' : 'script');
+      e.onload = ok;
+      e.onerror = () => { delete files[url]; e.remove(); fail(new Error('нет связи')); };
+      if (css) { e.rel = 'stylesheet'; e.href = url; } else e.src = url;
+      document.head.append(e);
+    });
+    return files[url];
+  }
+  async function startAn() {
+    const t = $('anTpl');
+    const [data] = await Promise.all([getJson('/api/studs/analytics'), addFile(t.dataset.js), addFile(t.dataset.css)]);
+    if (!data.rows) throw new Error(data.message);
+    $('logAn').append(t.content.cloneNode(true));
+    document.querySelectorAll('#logAn [data-liquid]').forEach(Liquid.attach);
+    AN = StudAnalytics(data, renderTop);
+  }
+  let anRun = 0, anStart = null;                       // anRun — ответ, пришедший, когда уже ушли на другую вкладку, ничего не переключает
+  async function showAn(on) {
+    const run = ++anRun, first = on && !AN;
+    if (first) {
+      $('anBtn').setAttribute('aria-busy', 'true');
+      await (anStart = anStart || startAn()).catch(() => {});
+      anStart = null;
+      $('anBtn').removeAttribute('aria-busy');
+      if (run !== anRun) return;
+      if (!AN) { toast('Не удалось открыть аналитику — проверьте связь', true); return showTab('log'); }
+    }
+    anOn = on;
+    $('logCard').classList.toggle('an', on);
+    document.documentElement.classList.toggle('an-on', on);
+    $('logAn').hidden = !on;
+    $('logTitle').textContent = on ? 'Шпильки · аналитика дефектов' : 'Шпильки · журнал дефектов';
+    $('anBtn').href = on ? '#log' : '#an';
+    if (on) { AN.wake(); renderLog(); return first ? undefined : loadAn(); }
+    if (logOld) $('logBody').innerHTML = `<tr class="empty-row"><td colspan="${LOG_SPAN}">Загрузка…</td></tr>`; else renderLog();
+    return loadLog();
+  }
+  async function loadAn() {                            // свежие записи — при каждом открытии, по «Обновить» и после правки объёма производства
+    const run = anRun, d = await getJson('/api/studs/analytics').catch(() => null);
+    if (run !== anRun) return;
+    if (!d || !d.rows) { toast('Не удалось обновить аналитику — проверьте связь', true); return; }
+    AN.load(d);
+    renderLog();
+  }
+
+  // 'rec' — «Записать», 'log' — журнал, 'an' — журнал с аналитикой. Адрес помнит, где мы: телефон, перезапустивший страницу
+  // во время съёмки, вернётся на «Записать», а не в журнал, где человек был до того
   function showTab(tab) {
-    const log = tab === 'log';
+    const log = tab !== 'rec';
+    if (location.hash.slice(1) !== tab && (log || location.hash)) history.replaceState(history.state, '', '#' + tab);
     $('tabRec').hidden = log;
     $('tabLog').hidden = !log;
     $('tabRecBtn').setAttribute('aria-selected', String(!log));
     $('tabLogBtn').setAttribute('aria-selected', String(log));
     document.querySelector('.sp').classList.toggle('wide', log);
-    if (log) loadLog();
+    if (log) return showAn(tab === 'an');
+    anRun++;
+    if (AN) AN.sleep();
   }
 
   // ── события ────────────────────────────────────────────────────────────────
 
   function wire() {
     $('tabRecBtn').addEventListener('click', () => showTab('rec'));
-    $('tabLogBtn').addEventListener('click', () => showTab('log'));
+    $('tabLogBtn').addEventListener('click', () => showTab(anOn ? 'an' : 'log'));
 
     $('qrBtn').addEventListener('click', () => { $('fileQrCam').value = ''; $('fileQrCam').click(); });
     $('qrGalleryBtn').addEventListener('click', () => { $('fileQrGal').value = ''; $('fileQrGal').click(); });
@@ -1341,12 +1776,21 @@
       if (f) onQrFile(f);
     }));
     $('vinManualBtn').addEventListener('click', () => { $('vinForm').hidden = false; $('vinInput').focus(); });
-    $('vinForm').addEventListener('submit', async e => {
+    $('vinForm').addEventListener('submit', e => {
       e.preventDefault();
       const raw = $('vinInput').value.trim();
-      if (!raw) return;
-      try { await takeCar({ vin: raw }); $('vinForm').hidden = true; $('vinInput').value = ''; say($('qrStatus'), '', ''); } catch (err) { say($('qrStatus'), 'warn', esc(err.message)); }
+      if (raw) openCar({ vin: raw });
     });
+    $('qrStatus').addEventListener('click', e => { if (e.target.id === 'qrRetry' && carAsk) openCar(carAsk); });
+    $('mapNote').addEventListener('click', e => {
+      if (e.target.id !== 'map3dOff') return;
+      S.recView = 'sheet';
+      mapFsWanted = false;
+      save();
+      renderCar();
+      $('schemeCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    window.addEventListener('beforeunload', e => { if (sending || pendingPhotos) e.preventDefault(); });   // снятое фото не пропадает молча
 
     $('schemeBtns').addEventListener('click', e => {
       const b = e.target.closest('[data-scheme]');
@@ -1357,10 +1801,10 @@
       $('schemePick').hidden = false;
     });
     $('newCarBtn').addEventListener('click', () => {
+      if (!mayLeave()) return;
       forget();
-      pendingPhoto = null;
+      pendingPhotos = null;
       carRecords = [];
-      carCn = [];
       say($('qrStatus'), '', '');
       say($('cnStatus'), '', '');
       renderCar();
@@ -1418,34 +1862,55 @@
 
     $('catBtns').addEventListener('click', e => {
       const b = e.target.closest('button[data-cat]');
-      if (!b) return;
+      if (!b || sending) return;
       S.cat = b.dataset.cat;
       save();
       renderCats();
-      if (pendingPhoto) send();        // фото уже было (обрыв связи) — уходит с выбранным видом
+      if (pendingPhotos) send();        // фото уже было (обрыв связи) — уходит с выбранным видом
     });
     $('photoBtn').addEventListener('click', () => startPhoto('filePhotoCam'));
     $('photoGalleryBtn').addEventListener('click', () => startPhoto('filePhotoGal'));
     ['filePhotoCam', 'filePhotoGal'].forEach(id => $(id).addEventListener('change', e => {
-      const f = e.target.files && e.target.files[0];
-      if (f) onPhotoFile(f); else { S.cam = 0; save(); }
+      const files = [...(e.target.files || [])];
+      if (files.length) onPhotoFiles(files); else { S.cam = 0; save(); }
     }));
     $('selCancelBtn').addEventListener('click', clearPicks);
     $('cnBtn').addEventListener('click', () => setCn(true));
     $('cnOff').addEventListener('click', () => setCn(false));
+    $('areaBtns').addEventListener('click', e => {
+      const b = e.target.closest('[data-area]');
+      if (!b || sending) return;
+      S.area = b.dataset.area;
+      save();
+      renderAreas();
+    });
+    $('cnCatBtns').addEventListener('click', e => {
+      const b = e.target.closest('[data-cat]');
+      if (!b || sending) return;
+      S.cat = b.dataset.cat;
+      save();
+      renderAreas();
+    });
     $('cnPhotoBtn').addEventListener('click', () => startPhoto('filePhotoCam'));
     $('cnGalleryBtn').addEventListener('click', () => startPhoto('filePhotoGal'));
     $('cnStatus').addEventListener('click', e => { if (e.target.id === 'cnRetry') sendCn(); });
     $('sendStatus').addEventListener('click', e => { if (e.target.id === 'retryBtn') send(); });
     $('carRecords').addEventListener('click', e => {
       const b = e.target.closest('[data-del]');
-      const rec = b && (S.cn ? carCn : carRecords).find(r => r.id === +b.dataset.del);
+      const rec = b && carRecords.find(r => rowId(r) === b.dataset.del);
       if (rec) deleteRecord(rec, () => { renderCarRecords(); refreshMarks(); });
     });
 
-    ['fFrom', 'fTo'].forEach(id => $(id).addEventListener('change', loadLog));
-    document.querySelectorAll('.fper').forEach(b => b.addEventListener('click', () => setPeriod(b.dataset.p)));
+    logStrip = WeekStrip.create($('logWeeks'), { onChange: setDates, preset: periodOf });
+    document.querySelectorAll('.fper').forEach(b => b.addEventListener('click', () => setDates(...periodOf(b.dataset.p))));
     ['logRefresh', 'logRefresh2'].forEach(id => $(id).addEventListener('click', loadLog));
+    $('logTiles').addEventListener('click', e => {
+      const b = e.target.closest('button[data-k]');
+      if (!b) return;
+      const k = b.dataset.k, set = tileToggle(LFILT[k], b.dataset.v, tileValues(k));
+      if (set) LFILT[k] = set; else delete LFILT[k];
+      logViewChanged();
+    });
     $('logTabs').addEventListener('click', e => {
       const b = e.target.closest('.dtab');
       if (!b) return;
@@ -1465,7 +1930,24 @@
     let qTimer = 0;
     $('fQ').addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTimeout(logViewChanged, 200); });
     $('fClearAll').addEventListener('click', clearLogView);
-    $('logExport').addEventListener('click', exportLog);
+    $('logExport').addEventListener('click', openExport);
+    $('expClose').addEventListener('click', closeReview);
+    $('expDlg').addEventListener('cancel', e => { e.preventDefault(); closeReview(); });
+    $('expQuick').addEventListener('click', e => { const b = e.target.closest('button'); if (b) pickQuick(b.dataset.n); });
+    $('expWeeks').addEventListener('click', e => { const b = e.target.closest('button'); if (b) pickWeek(b.dataset.w); });
+    $('expMake').addEventListener('click', makeExport);
+    $('repOpen').addEventListener('click', openReport);
+    $('repClose').addEventListener('click', closeReview);
+    $('repDlg').addEventListener('cancel', e => { e.preventDefault(); closeReview(); });
+    $('repPer').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { REP.week = b.dataset.p === 'week'; repDays(); } });
+    $('repDate').addEventListener('change', repDays);
+    $('repDays').addEventListener('click', e => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      REP.off.has(b.dataset.d) ? REP.off.delete(b.dataset.d) : REP.off.add(b.dataset.d);
+      paintRep();
+    });
+    $('repMake').addEventListener('click', makeReport);
     // шапка таблицы: заголовок — сортировка (на телефоне заголовок тянут за ширину — не сортируем), ▾ — фильтр
     document.querySelector('table.sp-log thead').addEventListener('click', e => {
       const b = e.target.closest('.lfbtn');
@@ -1476,7 +1958,8 @@
     $('logBody').addEventListener('click', e => {
       if (e.target.id === 'logRetry') { loadLog(); return; }
       if (e.target.id === 'logClearCols') { clearLogView(); return; }
-      if (e.target.matches('.sp-thumb')) { PhotoZoom.open(e.target.src, e.target.alt); return; }   // маленькое фото — сразу крупно
+      // маленькое фото — сразу крупно; фото несколько — окно записи, там видны все
+      if (e.target.matches('.sp-thumb:only-child')) { PhotoZoom.open(e.target.src, e.target.alt); return; }
       const tr = e.target.closest('tr[data-id]');
       if (!tr) return;
       const rec = tabRows().find(r => rowId(r) === tr.dataset.id);
@@ -1488,6 +1971,12 @@
       if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('tr[data-id]')) { e.preventDefault(); e.target.click(); }
     });
     $('revClose').addEventListener('click', closeReview);
+    $('revPhotos').addEventListener('click', e => {
+      const b = e.target.closest('[data-n]');
+      if (!b) return;
+      $('revPhoto').src = photoUrl(revRec, +b.dataset.n);
+      for (const x of $('revPhotos').children) x.setAttribute('aria-pressed', x === b);
+    });
     $('revPhotoBtn').addEventListener('click', () => PhotoZoom.open($('revPhoto').src, photoAlt(revRec)));
     $('revDlg').addEventListener('cancel', e => { e.preventDefault(); closeReview(); });
     window.addEventListener('popstate', closeDialogs);
@@ -1497,6 +1986,7 @@
     $('volForm').addEventListener('submit', e => { e.preventDefault(); saveVolumes(); });
     $('revSave').addEventListener('click', saveReview);
     $('revCat').addEventListener('change', showAutoSource);
+    $('revPsrc').addEventListener('change', showAutoSource);
     // окно записи закрыто: в журнале подсвечена строка, откуда пришли (на телефоне — среди десятков похожих)
     $('revDlg').addEventListener('close', () => {
       if ($('tabLog').hidden || !logRows.length) return;
@@ -1513,7 +2003,7 @@
       if (b) forgetToken(b.dataset.forget);
     });
     window.addEventListener('hashchange', () => {
-      if (location.hash === '#log' || location.hash === '#rec') showTab(location.hash.slice(1));
+      if (['#log', '#an', '#rec'].includes(location.hash)) showTab(location.hash.slice(1));
     });
   }
 
@@ -1534,14 +2024,14 @@
     }
     // ширина колонок журнала на телефоне — своя у каждого (static/col-resize.js)
     if (window.ColResize) ColResize.attach(document.querySelector('table.sp-log'), { key: 'studs-log', enabled: compactMQ });
-    $('volOpen').hidden = !C.can_review;
+    ['volOpen', 'logExport', 'repOpen'].forEach(id => { $(id).hidden = !C.can_tools; });   // как и удаление — по доступу
     renderImgList();
     renderTokenList();
     initMap();
 
     const prev = restore();
     const CAM_LOST = 'Страница перезапустилась во время съёмки — телефону не хватило памяти. Снимите ещё раз или сфотографируйте камерой телефона и выберите фото из галереи.';
-    if (prev && (prev.vinKey || prev.cn)) {
+    if (prev && prev.vinKey) {
       S = prev;
       if (S.scheme && !schemeByCode[S.scheme]) S.scheme = '';
       if (!Array.isArray(S.sels)) S.sels = S.sel ? [S.sel] : [];   // сохранено прежней версией (одна шпилька)
@@ -1559,9 +2049,7 @@
     }
 
     // «Шпильки» всегда открываются на «Записать» (оператор пришёл записать дефект); «Журнал» — по ссылке /studs#log
-    const tab = location.hash === '#log' ? 'log' : 'rec';
-    showTab(tab);
-    if (tab !== 'log') updateNewCount();
+    showTab({ '#log': 'log', '#an': 'an' }[location.hash] || 'rec');
   }
 
   // для проверок в браузере/тестах: чтение VIN из текста QR

@@ -1,0 +1,68 @@
+/* «Лента недель» (static/week-strip.js): «Шпильки» → «Журнал» и «Аналитика» → «Шпильки».
+   Цвета — переменные страницы; у панели «Аналитики» (.smp) фон, текст и линии названы иначе — берём те, что есть. */
+.ws{--ws-h:60px;--ws-line:var(--line,var(--border));--ws-ink:var(--ink,var(--text));--ws-surf:var(--surf,var(--bg));--ws-pop:var(--panel,var(--card));position:relative;min-width:0;color:var(--ws-ink)}
+.ws-scroll{display:flex;gap:4px;overflow-x:auto;padding:2px 2px 6px;scrollbar-width:thin;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
+.ws-w{flex:1 0 44px;min-width:44px;max-width:76px;display:flex;flex-direction:column;align-items:center;padding:4px 2px 5px;border:1px solid transparent;border-radius:8px;background:none;color:inherit;font:inherit;line-height:1.2;cursor:pointer}
+.ws-w:hover{background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.ws-n{margin-bottom:3px;font-size:13px;font-weight:700;font-variant-numeric:tabular-nums}
+.ws-bar{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;width:100%;height:calc(var(--ws-h) + 20px);margin-bottom:4px;border-bottom:1px solid var(--ws-line)}
+.ws-bar i{display:block;width:72%;max-width:38px;border-radius:4px 4px 0 0;background:color-mix(in srgb,var(--accent) 38%,transparent);transition:height .2s ease}
+.ws-w.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent)}
+.ws-w.on .ws-bar i{background:var(--accent)}
+.ws-w.part{border-style:dashed}
+.ws-w.part .ws-bar i{background:color-mix(in srgb,var(--accent) 62%,transparent)}
+.ws-k{font-size:12.5px;font-weight:700}
+.ws-d{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.ws-cap{flex:1 1 130px;min-width:0;display:flex;flex-direction:column;font-size:12.5px;line-height:1.3;color:var(--muted)}
+.ws-cap b{color:var(--ws-ink);font-size:13px}
+.ws-foot{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
+.ws-btns{display:flex;flex-wrap:wrap;gap:2px;padding:3px;border:1px solid var(--ws-line);border-radius:23px;background:var(--ws-surf)}
+.ws-b{padding:4px 11px;border:1px solid transparent;border-radius:20px;background:none;color:inherit;font:inherit;font-size:12px;cursor:pointer}
+.ws-b[aria-pressed="true"]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 16%,transparent)}
+.ws-cal{position:absolute;z-index:60;top:calc(100% + 6px);left:0;width:340px;max-width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--ws-line);border-radius:16px;background:var(--ws-pop);box-shadow:0 8px 30px rgb(0 0 0 / .28);scroll-margin:8px 0 12px;transform-origin:20% 0;animation:ws-in .16s cubic-bezier(.23,1,.32,1)}
+@keyframes ws-in{from{opacity:0;transform:translateY(-4px) scale(.98)}}
+.ws-cal[hidden]{display:none}
+/* «Свои даты» — колёсики: видно пять дней, выбранный — посередине, на плашке. Высота дня 44px — та же, что ROW в week-strip.js */
+.ws-wheels[hidden],.ws-month[hidden]{display:none}
+/* «Свои даты» мышью — календарь: под днём — сколько дефектов, выбранный период — сплошной полосой */
+.ws-mh{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;font-size:14px}
+.ws-go{width:40px;height:40px;border:0;border-radius:12px;background:none;color:inherit;font:inherit;font-size:20px;line-height:1;cursor:pointer}
+.ws-go:disabled{opacity:.3;cursor:default}
+.ws-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px 0;text-align:center}
+.ws-days span{padding-bottom:4px;font-size:12px;color:var(--muted)}
+.ws-days button{min-height:40px;padding:3px 0 2px;border:1px solid transparent;border-radius:10px;background:none;color:inherit;font:inherit;font-size:14px;line-height:1.2;font-variant-numeric:tabular-nums;cursor:pointer}
+.ws-days small{display:block;min-height:14px;font-size:11.5px;color:var(--muted)}
+.ws-days i{min-height:40px}
+.ws-days button:disabled{opacity:.35;cursor:default}
+.ws-days [aria-current]{color:var(--accent);font-weight:700}
+.ws-days .in{border-radius:0;background:color-mix(in srgb,var(--accent) 16%,transparent)}
+.ws-days .in small{color:color-mix(in srgb,var(--ws-ink) 72%,var(--muted))}
+.ws-days .a,.ws-days .z{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 34%,transparent);color:var(--ws-ink);font-weight:700}
+.ws-days .a{border-radius:10px 0 0 10px} .ws-days .z{border-radius:0 10px 10px 0} .ws-days .a.z{border-radius:10px}
+@media(hover:hover) and (pointer:fine){.ws-go:not(:disabled):hover,.ws-days button:not(:disabled,.in):hover{background:color-mix(in srgb,var(--accent) 10%,transparent)}}
+.ws-wheels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.ws-wheel{position:relative;min-width:0}
+.ws-wn{display:block;padding:0 12px 4px;font-size:12.5px;font-weight:700;color:var(--muted)}
+.ws-wheel::after{content:'';position:absolute;left:0;right:0;bottom:88px;height:44px;border-radius:12px;background:color-mix(in srgb,var(--accent) 16%,transparent);pointer-events:none}
+.ws-wheel ul{height:220px;margin:0;padding:88px 0;box-sizing:border-box;overflow-x:hidden;overflow-y:auto;list-style:none;border-radius:12px;scroll-snap-type:y mandatory;overscroll-behavior:contain;scrollbar-width:none;-webkit-overflow-scrolling:touch;cursor:grab;-webkit-user-select:none;user-select:none;-webkit-mask-image:linear-gradient(transparent,black 26%,black 74%,transparent);mask-image:linear-gradient(transparent,black 26%,black 74%,transparent)}
+.ws-wheel ul::-webkit-scrollbar{display:none}
+.ws-wheel ul.grab{scroll-snap-type:none;cursor:grabbing}
+.ws-wheel li{display:flex;align-items:center;justify-content:space-between;gap:6px;height:44px;margin:0;padding:0 12px;scroll-snap-align:center;font-size:15px;line-height:1;white-space:nowrap;color:var(--muted);font-variant-numeric:tabular-nums}
+.ws-wheel li small{font-size:13px}
+.ws-wheel li.on{color:var(--ws-ink)}
+.ws-wheel li.on small{font-weight:700}
+.ws-done{display:block;width:100%;min-height:44px;margin-top:10px;border:0;border-radius:22px;background:color-mix(in srgb,var(--accent) 22%,var(--ws-pop));color:var(--ws-ink);font:inherit;font-size:14px;font-weight:700;cursor:pointer;transition:transform .16s cubic-bezier(.23,1,.32,1),background-color .16s ease}
+.ws-done:active{transform:scale(.97)}
+@media(hover:hover) and (pointer:fine){.ws-done:hover{background:color-mix(in srgb,var(--accent) 34%,var(--ws-pop))}}
+/* на выделенном фоне серый бледнеет — берём ближе к цвету текста */
+.ws-w.on .ws-d{color:color-mix(in srgb,var(--ws-ink) 72%,var(--muted))}
+@media (pointer:coarse),(max-width:768px){
+  .ws-b{min-height:44px;font-size:13px}
+}
+/* телефон: колёсики раскрываются на месте, во всю ширину — не вылезают за экран */
+@media (max-width:640px){
+  .ws-foot .ws-btns{flex:1 1 100%}
+  .ws-cap{flex-flow:row wrap;gap:0 8px}
+  .ws-cal{position:static;flex:1 1 100%;width:auto;box-shadow:none}
+}
+@media (prefers-reduced-motion:reduce){ .ws-bar i{transition:none} .ws-cal{animation:none} .ws-done:active{transform:none} }

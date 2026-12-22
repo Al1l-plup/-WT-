@@ -37,6 +37,17 @@ PROBABLE_SOURCES = {
     'assembly': 'Цех сборки',
 }
 
+# «Шпильки поставщика»: участки, которые выбирает оператор (решение 2026-12-22) — места, где реестр цеха отмечал
+# источник «Поставщик/Китай», без BODY SIDE. Код — «Расположение» реестра, он же в базе и в «Журнале»; подпись — на кнопке
+# (WHEEL HOUSE в реестре — задняя, FR WHEEL HOUSE — передняя: без подписи их путают).
+CHINA_AREAS = {
+    'ENGINE COMP': 'ENGINE COMP',
+    'FR WHEEL HOUSE': 'FR WHEEL HOUSE (перед)',
+    'FRONT FLOOR': 'FRONT FLOOR',
+    'REAR FLOOR': 'REAR FLOOR',
+    'WHEEL HOUSE': 'WHEEL HOUSE (задний)',
+}
+
 # Кто разбирает записи (ставит категорию): ИТО и УЗК (ключ отдела — 'ОТК') + WeldTeam.
 REVIEW_DEPTS = frozenset({'ИТО', 'ОТК', 'WeldTeam'})
 # Кто загружает картинки схем.
@@ -44,6 +55,7 @@ SCHEME_ADMIN_DEPTS = frozenset({'WeldTeam'})
 # Повтор той же шпильки той же машины в это окно — не новая запись (двойное нажатие, повтор
 # отправки после обрыва связи).
 DUPLICATE_WINDOW_MINUTES = 10
+PHOTOS_MAX = 10            # фото в одной записи (из галереи можно выбрать несколько)
 
 
 def vin_key(raw) -> str:

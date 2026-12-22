@@ -7,8 +7,10 @@
   <meta name="description" content="WeldTeam MES — система управления точечной сваркой цеха BS">
   <title>Аналитика дефектов — WeldTeam MES</title>
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/liquid.css?v=1">
   <script src="/static/theme.js"></script>
   <script src="/static/page-state.js?v=1"></script>
+  <script src="/static/liquid.js?v=2" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
 <body>
@@ -32,10 +34,6 @@
   <div class="page-head">
     <h1>Аналитика дефектов</h1>
     <p>Фильтрация по периоду, бренду и станции</p>
-    <div class="an-tabs" role="tablist" aria-label="Раздел аналитики" style="display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.75rem">
-      <a class="view-btn active" href="/analytics" role="tab" aria-selected="true" style="text-decoration:none">Дефекты сварки</a>
-      <a class="view-btn" href="/analytics/studs" role="tab" aria-selected="false" style="text-decoration:none">Шпильки</a>
-    </div>
   </div>
 
   <!-- ── ФИЛЬТРЫ ── -->
@@ -43,7 +41,7 @@
     <div class="card-title">Параметры выборки</div>
 
     <!-- Пресеты периода -->
-    <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:.75rem">
+    <div class="lq-track" id="periods" style="flex-wrap:wrap;margin-bottom:.75rem" data-liquid>
       <button class="view-btn active" data-period="month">Этот месяц</button>
       <button class="view-btn" data-period="3m">3 месяца</button>
       <button class="view-btn" data-period="6m">6 месяцев</button>

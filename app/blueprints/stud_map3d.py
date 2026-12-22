@@ -5,15 +5,14 @@
                                    /studs/3d#A01-RF-60 (грузятся только узлы участка).
   ?ctx=record                    — во фрейме «Записать»: только 3D, нажатие на шпильку открывает запись
                                    (window.__smRecordStud у страницы «Шпильки»); &lock=1 — модель машины, без
-                                   выбора модели; &empty=1 — пустая модель, без шпилек, номеров и участков
-                                   («Китайские шпильки»).
+                                   выбора модели.
   ?ctx=analytics&weeks=N         — во фрейме «Аналитика» → «Шпильки»: шпильки раскрашены по числу дефектов из
                                    журнала «Шпильки» за N последних недель (0 — за всё время).
 * /studs/3d/data/<модель>/<файл> — данные модели из папки данных сервера data/studmap3d/<модель>/
                                    (НЕ в git — модели сделаны из CAD кузовов OEM): studs.json, catalog.json,
                                    models/<узел>.glb. Другие файлы папки не отдаются. defects.json — не файл:
                                    считается из журнала (stud_defect) на каждый запрос.
-* /studs/3d/js/<файл>            — код карты (app/static/studmap3d.js, studmap3d-bvh.js) и three.js (app/static/vendor/three-r180/),
+* /studs/3d/js/<файл>            — код карты (app/static/studmap3d.js, studmap3d-bvh.js, studmap3d-worst.js, studmap3d-cube.js) и three.js (app/static/vendor/three-r180/),
                                    сжатые gzip на лету: на телефон идёт ~0,3 МБ вместо ~1 МБ.
 
 Модели не загружаются через сайт: папку studmap3d кладут в папку данных сервера. Новая модель — новая
@@ -30,9 +29,11 @@ import re
 import threading
 import time
 from collections import Counter
+from itertools import chain
 
 from flask import Blueprint, Response, abort, current_app, jsonify, render_template, request, send_from_directory
 
+from app import stud_history
 from app import studs as st
 from app.db import get_db
 
@@ -41,6 +42,7 @@ bp = Blueprint('stud_map3d', __name__)
 ORDER = ('CS55p', 'A13T', 'A01', 'P01')        # Changan, Chery, GWM — порядок кнопок моделей
 # схема раздела «Шпильки» (stud_scheme.code) → модель 3D-карты; номер шпильки у них общий — номер цеха
 SCHEME_MODEL = {'A13T': 'A13T', 'A01': 'A01', 'P01G': 'P01', 'CS55': 'CS55p'}
+MODEL_SCHEME = {m: s for s, m in SCHEME_MODEL.items()}
 # участок на карте (код станции цеха: FF, FF-30, EC-10, WH, UB-80) → станция в записи и «Журнале» — так же,
 # как в колонке «Расположение» реестра цеха и в миграции 0035
 STATION_NAMES = {'EC': 'ENGINE COMP', 'FF': 'FRONT FLOOR', 'RF': 'REAR FLOOR', 'WH': 'WHEEL HOUSE',
@@ -49,7 +51,7 @@ CTX = ('record', 'analytics')
 NO_CATEGORY = 'Вид не указан'
 _MODEL = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$')
 _GLB = re.compile(r'^models/[A-Za-z0-9][A-Za-z0-9_-]{0,31}\.glb$')
-_JS = re.compile(r'^(studmap3d(-bvh)?\.js|vendor/three-r180/[A-Za-z0-9_./-]+\.js)$')
+_JS = re.compile(r'^(studmap3d(-bvh|-worst|-cube)?\.js|vendor/three-r180/[A-Za-z0-9_./-]+\.js)$')
 _lock = threading.Lock()
 _index_cache = {}          # папка данных → (подпись файлов, список моделей)
 _gz_cache = {}             # путь → ((mtime, size), сжатые байты)
@@ -180,9 +182,15 @@ def stud_station(scheme_code, label):
 _JOURNAL_SQL = """
     SELECT d.id, d.created_at, d.vin_key, d.scheme_code, COALESCE(s.shop_no, CAST(d.stud_no AS TEXT)) AS label,
            COALESCE(NULLIF(d.station, ''), NULLIF(s.station, '')) AS station, d.category, d.reviewed_at, s.part,
-           d.source, w.stud_line AS operator_line
+           d.probable_source, d.source, w.stud_line AS operator_line, 0 AS supplier
     FROM stud_defect d LEFT JOIN stud s ON s.stud_no = d.stud_no
     LEFT JOIN worker w ON w.UniqueID = d.created_by
+"""
+# шпильки поставщика (app/blueprints/studs.py) — такие же дефекты, только без номера: на карте — по станции
+_SUPPLIER_SQL = """
+    SELECT d.id, d.created_at, d.vin_key, d.scheme_code, '' AS label, d.station, d.category, d.reviewed_at, NULL AS part,
+           'supplier' AS probable_source, d.card_qr, d.source, w.stud_line AS operator_line, 1 AS supplier
+    FROM stud_china d LEFT JOIN worker w ON w.UniqueID = d.created_by
 """
 
 
@@ -209,13 +217,12 @@ def weeks_arg():
 
 def journal_rows(weeks=0, today=None):
     """Записи журнала «Шпильки» за период — как их видит карта: день, неделя, модель карты, номер, станция
-    (своя у записи → у шпильки в базе → по 3D-карте) и вид дефекта подписью."""
+    (своя у записи → у шпильки в базе → по 3D-карте), вид дефекта подписью и qty — сколько шпилек: у записи сайта
+    одна, у строки прошлых недель из Excel (app/stud_history.py) может быть несколько."""
     since = period_start(weeks, today)
-    sql, args = _JOURNAL_SQL, ()
-    if since:
-        sql, args = sql + ' WHERE d.created_at >= ?', (since.isoformat(),)
+    where, args = (' WHERE d.created_at >= ?', (since.isoformat(),)) if since else ('', ())
     rows = []
-    for r in get_db().execute(sql + ' ORDER BY d.id', args):
+    for r in chain.from_iterable(get_db().execute(sql + where + ' ORDER BY d.id', args) for sql in (_JOURNAL_SQL, _SUPPLIER_SQL)):
         d = dict(r)
         try:
             d['day'] = dt.date.fromisoformat(str(d['created_at'])[:10])
@@ -227,7 +234,15 @@ def journal_rows(weeks=0, today=None):
         d['category_label'] = st.CATEGORIES.get(d['category'] or '', d['category'] or '') or NO_CATEGORY
         # источник — участок оператора (FL / TRIM): записанный в записи, у старых — текущий у оператора
         d['line'] = d['source'] if d['source'] in st.SOURCES else (d['operator_line'] if d['operator_line'] in st.SOURCES else None)
+        d['qty'] = 1
         rows.append(d)
+    for h in stud_history.rows(get_db(), since and since.isoformat()):
+        scheme, day = MODEL_SCHEME.get(h['model']), dt.date.fromisoformat(h['day'])
+        shop = model_studs(h['model']).get(map_no(h['stud'])) or {}
+        rows.append({**h, 'day': day, 'week': week_key(day), 'scheme_code': scheme, 'label': h['stud'],
+                     'model': h['model'] if scheme else None, 'part': shop.get('part'),
+                     'station': h['station'] or stud_station(scheme, h['stud']),
+                     'category_label': st.CATEGORIES.get(h['category'], NO_CATEGORY)})
     return rows
 
 
@@ -239,17 +254,17 @@ def model_defects(model, rows):
     for r in rows:
         if r['model'] != model:
             continue
-        n += 1
+        n += r['qty']
         weeks.add(r['week'])
         no = map_no(r['label'])
         if no not in studs:
-            unnum[r['station'] or 'не указано'] += 1
+            unnum[r['station'] or 'не указано'] += r['qty']
             continue
         s = per.setdefault(no, {'total': 0, 'cats': Counter(), 'weeks': Counter(), 'zones': Counter(), 'last': ''})
-        s['total'] += 1
-        s['cats'][r['category_label']] += 1
-        s['weeks'][r['week']] += 1
-        s['zones'][r['station'] or 'не указано'] += 1
+        s['total'] += r['qty']
+        s['cats'][r['category_label']] += r['qty']
+        s['weeks'][r['week']] += r['qty']
+        s['zones'][r['station'] or 'не указано'] += r['qty']
         s['last'] = max(s['last'], r['day'].isoformat())
     return {'model': model, 'source': 'Журнал «Шпильки»', 'generated': dt.date.today().isoformat(), 'rows': n,
             'weeks': sorted(weeks), 'unnumbered': dict(unnum),
@@ -291,8 +306,7 @@ def page():
         models = {k: {**v, 'defects': stamp} for k, v in models.items()}
         defq = f'&weeks={weeks_arg()}'
     return render_template('stud_map3d.html', index={'order': index['order'], 'models': models}, ctx=ctx,
-                           lock=bool(ctx) and request.args.get('lock') == '1',
-                           empty=ctx == 'record' and request.args.get('empty') == '1', defq=defq)
+                           lock=bool(ctx) and request.args.get('lock') == '1', defq=defq)
 
 
 @bp.route('/studs/3d/data/<model>/<path:fname>')

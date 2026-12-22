@@ -1,8 +1,10 @@
 """«Шпильки → Журнал → Выгрузка в Excel»: шесть листов в форме реестра цеха, формулы и готовые значения."""
 import datetime as dt
 import io
+import json
 import re
 import sqlite3
+import subprocess
 import zipfile
 from pathlib import Path
 
@@ -194,9 +196,7 @@ def test_endpoint_exports_whole_journal(app, client, anon_client):
 def test_button_in_journal(client):
     page = client.get('/studs').get_data(as_text=True)
     log = page[page.index('id="tabLog"'):]
-    assert '>Выгрузка в Excel</button>' in log and '.flt-per .btn,#fClearAll,#logExport,#volOpen{width:100%;min-height:44px}' in page
-    js = (ROOT / 'app' / 'static' / 'studs.js').read_text(encoding='utf-8')
-    assert "fetch('/api/studs/export.xlsx')" in js and "$('logExport').addEventListener('click', exportLog);" in js
+    assert '>Выгрузка в Excel</button>' in log and '#fClearAll,#logExport,#repOpen,#volOpen{width:100%;min-height:44px}' in page
 
 
 def test_sheets_are_named_ga_and_bs_everywhere():
@@ -212,3 +212,115 @@ def test_sheets_are_named_ga_and_bs_everywhere():
                 for f in re.findall(r'<(?:c:)?(?:f|formula1|formula2)>([^<]*)<', z.read(part).decode('utf-8')):
                     used |= {a or b for a, b in re.findall(r"'([^']+)'!|([A-Za-z]+)!", f)}
     assert used - {'data'} == set(SHEETS) - {'data'}
+
+
+# ── выгрузка за выбранные недели (просьба 2026-12-23) ───────────────────────────────────────────────────────────
+
+def test_chosen_weeks_only():
+    """В файле — только выбранные недели: и реестр, и анализ, и дашборд; недели можно брать вразбивку."""
+    recs = [_rec(1, '2026-11-24'), _rec(2, '2026-12-01'), _rec(3, '2026-12-08'), _rec(4, '2026-12-09', 'FL'),
+            _rec(5, '2026-12-01', None), _rec(6, '2026-12-08', None)]
+    wb = _open(ex.build(recs, TODAY, weeks=['2026-W48', '2026-W50']))
+    ga = wb['Реестр дефектов GA']
+    assert [ga.cell(r, 2).value for r in range(2, ga.max_row + 1)] == ['7001', '7003']
+    assert wb['Без участка'].max_row == 2 and wb['Реестр дефектов BS'].max_row == 2
+    wk = _rows(wb['WEEKLY ANALYSIS GA'])
+    assert [v for v in wk['Показатель'] if v] == ['W48', 'W50'] and wk['Общее количество дефектов'][:2] == [1, 1]
+    assert wb['DASHBOARD GA']['B4'].value == 'W50'
+    f = _open(ex.build(recs, TODAY, weeks=['2026-W48', '2026-W50']), values=False)['DASHBOARD GA']
+    pick = [d for d in f.data_validations.dataValidation if 'B4' in str(d.sqref)][0]
+    assert pick.formula1.endswith('$B$2:$C$2')                             # в списке недель — только они
+
+
+def test_change_is_always_to_the_previous_week():
+    """«Изменение к прошлой неделе» считается к настоящей прошлой неделе, даже если её в файле нет."""
+    recs = [_rec(1, '2026-11-24'), _rec(2, '2026-12-01'), _rec(3, '2026-12-08'), _rec(4, '2026-12-09'), _rec(5, '2026-12-10')]
+    vol = {'TRIM': {'2026-W48': 20, '2026-W49': 50, '2026-W50': 40}}
+    data = ex.build(recs, TODAY, vol, ['2026-W50'])
+    wb = _open(data)
+    assert _rows(wb['WEEKLY ANALYSIS GA'])['Изменение к прошлой неделе, %'][0] == 4           # (3 − 1) / 50
+    assert wb['DASHBOARD GA']['G6'].value == 4
+    assert _open(data, values=False)['WEEKLY ANALYSIS GA']['B9'].value == '=(B4-1)/50*100'
+    gap = _rows(_open(ex.build(recs, TODAY, vol, ['2026-W48', '2026-W50']))['WEEKLY ANALYSIS GA'])
+    assert gap['Изменение к прошлой неделе, %'][:2] == ['-', 4]            # до W48 объёма нет; W50 — к W49, а не к W48
+
+
+def test_weeks_from_address():
+    assert ex.parse_weeks('') is None and ex.parse_weeks(None) is None
+    assert ex.parse_weeks('2026-W51,2026-W09,2026-W51') == ['2026-W09', '2026-W51']
+    for bad in ('W51', '2026-W54', '2026-W00', '2026-W51,', '2026-W5x', ','.join(f'{y}-W{w:02d}' for y in (2024, 2025, 2026) for w in range(1, 53))):
+        with pytest.raises(ex.BadWeeks):
+            ex.parse_weeks(bad)
+    assert ex.weeks_name(['2026-W51']) == 'W51' and ex.weeks_name(['2026-W49', '2026-W51', '2026-W52', '2026-W53', '2027-W01']) == 'W49 W51-W01'
+
+
+def test_endpoint_exports_chosen_weeks(client):
+    from tests.test_studs import _post_record
+    _post_record(client)
+    now = ex.week_key(dt.date.today())
+    r = client.get(f'/api/studs/export.xlsx?weeks={now}')
+    assert r.status_code == 200 and f'Stud Defect Register {now[5:]} {dt.date.today()}.xlsx' in r.headers['Content-Disposition']
+    old = client.get('/api/studs/export.xlsx?weeks=2025-W10')
+    assert old.status_code == 404 and old.get_json()['message'] == 'За выбранные недели записей нет'
+    assert client.get('/api/studs/export.xlsx?weeks=W51').status_code == 400
+
+
+def _export_js(tmp_path, code):
+    """Окно выгрузки — на настоящем коде studs.js: недели, выбор и адрес файла."""
+    js = (ROOT / 'app/static/studs.js').read_text(encoding='utf-8')
+    part = js[js.index("  // «Выгрузка в Excel»"):js.index("  // «Объём производства»")]
+    src = tmp_path / 'exp.cjs'
+    src.write_text("""
+global.window = {}; global.document = { createElement: () => ({}) };
+""" + (ROOT / 'app/static/week-strip.js').read_text(encoding='utf-8') + """
+const WeekStrip = window.WeekStrip, els = {}, asked = [], saved = [];
+const $ = id => els[id] || (els[id] = { value: '', innerHTML: '', textContent: '', disabled: false, scrollTop: 0, scrollHeight: 9, showModal() { this.open = true; },
+  querySelectorAll() { return this.kids || (this.kids = []); } });
+let logDays = { '2026-10-20': {}, '2026-12-16': {} }, logToday = '2026-12-23';
+const loadDays = async () => {}, isoLocal = () => '2026-12-23', history = { pushState() {} }, esc = s => s;
+const say = (el, type, html) => { el.innerHTML = html && type + ': ' + html; }, saveFile = (b, name) => saved.push(name);
+let reply = { ok: true, headers: { get: h => h === 'Content-Type' ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'attachment; filename="Stud W51.xlsx"' }, blob: async () => 1 };
+global.fetch = async url => { asked.push(url); return reply; };
+""" + part + "\n(async () => {\nconst out = [];\n" + code + "\nprocess.stdout.write(JSON.stringify(out));\n})();", encoding='utf-8')
+    r = subprocess.run(['node', str(src)], capture_output=True)
+    assert r.returncode == 0, r.stderr.decode('utf-8')
+    return json.loads(r.stdout.decode('utf-8'))
+
+
+def test_window_opens_on_the_week_of_the_journal(tmp_path):
+    got = _export_js(tmp_path, """
+await openExport(); out.push([EXP.weeks.length, EXP.weeks[0].key, EXP.all, $('expMake').textContent, $('expMake').disabled, $('expDlg').open]);
+$('fFrom').value = '2026-12-14'; $('fTo').value = '2026-12-20'; await openExport(); out.push([EXP.all, [...EXP.on], $('expMake').textContent]);
+$('fFrom').value = $('fTo').value = '2026-12-22'; await openExport(); out.push([[...EXP.on]]);
+$('fFrom').value = $('fTo').value = '2026-01-05'; await openExport(); out.push([EXP.all, $('expMake').textContent]);""")
+    assert got == [[10, '2026-W43', True, 'Скачать: все недели', False, True], [False, ['2026-W51'], 'Скачать: W51'], [['2026-W52']],
+                   [True, 'Скачать: все недели']]
+
+
+def test_window_picks_weeks_and_asks_for_them(tmp_path):
+    got = _export_js(tmp_path, """
+await openExport();
+pickWeek('2026-W51'); out.push($('expMake').textContent);                                  // из «Все» — сразу только она
+pickWeek('2026-W49'); pickWeek('2026-W50'); pickWeek('2026-W45'); out.push($('expMake').textContent);
+await makeExport(); out.push(asked.pop(), saved.pop(), $('expStatus').innerHTML);
+['2026-W45', '2026-W49', '2026-W50', '2026-W51'].forEach(pickWeek); out.push([$('expMake').textContent, $('expMake').disabled]);
+pickQuick('1'); out.push($('expMake').textContent); pickQuick('4'); out.push($('expMake').textContent);
+pickQuick('all'); await makeExport(); out.push(asked.pop());
+reply = { ok: false, status: 404, headers: { get: () => 'application/json' }, json: async () => ({ message: 'За выбранные недели записей нет' }) };
+await makeExport(); out.push([$('expStatus').innerHTML, saved.length, $('expMake').disabled]);
+reply = { ok: true, headers: { get: () => 'text/html' }, json: async () => { throw 1; } };
+await makeExport(); out.push($('expStatus').innerHTML);""")
+    assert got == ['Скачать: W51', 'Скачать: W45, W49–W51', '/api/studs/export.xlsx?weeks=2026-W45,2026-W49,2026-W50,2026-W51', 'Stud W51.xlsx',
+                   'info: Готово: Stud W51.xlsx', ['Выберите неделю', True], 'Скачать: W52', 'Скачать: W49–W52', '/api/studs/export.xlsx',
+                   ['danger: За выбранные недели записей нет', 1, False], 'danger: Файл не выгрузился — обновите страницу и повторите']
+
+
+def test_window_is_on_the_page(client):
+    page = client.get('/studs').get_data(as_text=True)
+    win = page[page.index('<dialog id="expDlg"'):page.index('<dialog id="repDlg"')]
+    for i in ('expClose', 'expQuick', 'expWeeks', 'expStatus', 'expMake'):
+        assert f'id="{i}"' in win, i
+    assert '#expDlg .sp-seg button{flex:auto;white-space:nowrap}' in page
+    js = (ROOT / 'app/static/studs.js').read_text(encoding='utf-8')
+    assert "$('logExport').addEventListener('click', openExport);" in js
+    assert re.search(r"closeDialogs = \(\) => \[[^\]]*'expDlg'", js)        # «назад» на телефоне закрывает окно, а не уводит со страницы

@@ -8,6 +8,8 @@
 же тройка с «BS» — финальная линия (код FL). Записи, у чьего оператора участок не задан, не теряются: они идут отдельным листом
 «Без участка» (листа нет, если таких записей нет). Лист «data» скрыт — в нём списки для выпадающих меню.
 
+Выгружают весь журнал или выбранные недели (build: weeks) — тогда во всех листах только они.
+
 Недельный анализ и дашборд — формулами по листу реестра. Готовые значения записаны вместе с формулами,
 поэтому цифры и графики видны и в просмотре без пересчёта (телефон, «Защищённый просмотр»).
 
@@ -53,9 +55,42 @@ EXCEL_DAY0 = dt.date(1899, 12, 30)
 WEEK_FORMULA = 'YEAR(D{0}-WEEKDAY(D{0},2)+4)&"-W"&TEXT(_xlfn.ISOWEEKNUM(D{0}),"00")'   # 01.01.2027 — это 2026-W53
 
 
+class BadWeeks(ValueError):
+    """Недели выгрузки не читаются."""
+
+
 def week_key(day):
     year, week, _ = day.isocalendar()
     return f'{year}-W{week:02d}'
+
+
+def _shift(week, n):
+    """Неделя через n недель от этой (n < 0 — раньше)."""
+    return week_key(dt.date.fromisocalendar(int(week[:4]), int(week[6:]), 1) + dt.timedelta(weeks=n))
+
+
+def parse_weeks(text):
+    """«2026-W51,2026-W49» → недели по порядку, без повторов; пусто — None, весь журнал."""
+    if not text:
+        return None
+    try:
+        weeks = sorted({_shift(w, 0) for w in text.split(',') if re.fullmatch(r'[0-9]{4}-W[0-9]{2}', w) or int('')})
+    except ValueError as e:                   # не неделя или такой недели в году нет
+        raise BadWeeks('Недели не читаются — откройте окно выгрузки ещё раз') from e
+    if len(weeks) > MAX_WEEKS:
+        raise BadWeeks(f'Не больше {MAX_WEEKS} недель за раз')
+    return weeks
+
+
+def weeks_name(weeks):
+    """Недели в имени файла: «W49 W51-W52»."""
+    runs = []
+    for w in weeks:
+        if runs and _shift(runs[-1][-1], 1) == w:
+            runs[-1].append(w)
+        else:
+            runs.append([w])
+    return ' '.join(r[0][5:] + (f'-{r[-1][5:]}' if len(r) > 1 else '') for r in runs)
 
 
 def probable_source(category, line, chosen=None):
@@ -77,10 +112,10 @@ def weeks_between(first, today):
     return out
 
 
-def week_labels(weeks):
-    """Подписи столбцов: «W50» и дальше до конца формы. Недель больше года — «W50'26», иначе номера совпадут."""
-    monday = dt.date.fromisocalendar(int(weeks[0][:4]), int(weeks[0][6:]), 1)
-    keys = [week_key(monday + dt.timedelta(weeks=i)) for i in range(max(FORM_WEEKS, len(weeks)))]
+def week_labels(weeks, chosen=False):
+    """Подписи столбцов: «W50» и дальше до конца формы (у выбранных недель — только они). Номера совпали, потому что
+    недель больше года, — «W50'26»."""
+    keys = weeks if chosen else [_shift(weeks[0], i) for i in range(max(FORM_WEEKS, len(weeks)))]
     many = len({k[5:] for k in keys}) < len(keys)
     return [k[5:] + (f"'{k[2:4]}" if many else '') for k in keys]
 
@@ -181,7 +216,7 @@ def _register(book, ln, rows, sheet, table):
     for i, r in enumerate(rows, 1):
         n = i + 1
         values = {'A': i, 'B': r['vin'], 'C': r['model'], 'D': (r['at'].date() - EXCEL_DAY0).days,
-                  'E': round((r['at'].hour * 60 + r['at'].minute) / 1440, 6),
+                  'E': round((r['at'].hour * 60 + r['at'].minute) / 1440, 6) if r['timed'] else '',
                   ln.cat: r['category_label'], ln.src: r['source'], ln.loc: r['station'], ln.qty: r['count'],
                   'N' if ln.fl else 'P': r['stud']}
         if not ln.fl:
@@ -222,11 +257,12 @@ class _Grid(dict):
         return f, [self.get((r, c)) for r in range(r1, r2 + 1) for c in range(c1, c2 + 1)]
 
 
-def _weekly(book, ln, rows, weeks, volumes):
-    """Лист WEEKLY ANALYSIS. Возвращает значения листа и где лежат блоки «Модель» и «Участок»."""
+def _weekly(book, ln, rows, weeks, volumes, every=None):
+    """Лист WEEKLY ANALYSIS. Возвращает значения листа и где лежат блоки «Модель» и «Участок».
+    every — строки всех недель, если выгружают выбранные: с ними сравнивают неделю, чьей прошлой в файле нет."""
     sheet = ln.sheets[1]
     form = _form_rows(book[sheet])
-    labels = week_labels(weeks)
+    labels = week_labels(weeks, every is not None)
     grid, out = _Grid(ln.week), []
 
     def add(sample, title=None, cells=()):
@@ -273,10 +309,17 @@ def _weekly(book, ln, rows, weeks, volumes):
     sums(7, None, ln.src, 'source', BODY_SHOP)
     if not ln.fl:
         sums(8, None, ln.src, 'source', ASSEMBLY)
-    change = [('-', None)]                    # формула реестра: прирост дефектов к объёму прошлой недели
-    for i in range(1, len(weeks)):
-        p, c, v = _col(i), _col(i + 1), bodies[i - 1]
-        change.append(((totals[i] - totals[i - 1]) / v * 100 if v else '', f'IF(N({p}3)=0,"",({c}4-{p}4)/{p}3*100)'))
+    change = []                               # формула реестра: прирост дефектов к объёму прошлой недели
+    for i, w in enumerate(weeks):
+        p, c, last = _col(i), _col(i + 1), _shift(w, -1)
+        if i and weeks[i - 1] == last:
+            v = bodies[i - 1]
+            change.append(((totals[i] - totals[i - 1]) / v * 100 if v else '', f'IF(N({p}3)=0,"",({c}4-{p}4)/{p}3*100)'))
+        elif every is not None and volumes.get(last):       # прошлой недели в файле нет — её числа прямо в формуле
+            was, v = _count(every, last), volumes[last]
+            change.append(((totals[i] - was) / v * 100, f'({c}4-{was})/{v}*100'))
+        else:
+            change.append(('-', None))
     at = add(len(out) + 1, cells=change)
     add(at + 1)
     block(at + 2, at + 8, list(CATEGORIES.values()), ln.cat, 'category_label')
@@ -335,7 +378,7 @@ def _dashboard(book, ln, weeks, grid, blocks, today):
             formula = f[1].replace('&lt;', '<').replace('&gt;', '>').replace('&amp;', '&') if f else None
             return _cell(ref, m[1], value, formula)
         xml = re.sub(rf'<c r="{ref}"(?: s="(\d+)")?(?:/>|>(.*?)</c>)', fill, xml, count=1, flags=re.S)
-    last = _col(max(FORM_WEEKS, len(weeks)))
+    last = _col(max(c for r, c in grid if r == 2))          # до последней подписанной недели
     book[ln.sheets[2]] = re.sub(r'(<formula1>.*?\$B\$2:\$)[A-Z]+(\$2</formula1>)', rf'\g<1>{last}\g<2>', xml)
 
     n = len(weeks)
@@ -437,28 +480,36 @@ def _row(rec, fl):
     at = dt.datetime.fromisoformat(rec['created_at'])
     stud = str(rec['stud'] or '')
     station = rec['station'] or ''
-    return {'at': at, 'week': week_key(at.date()), 'vin': str(rec['vin_key'] or '')[-4:], 'model': rec['model'] or '',
+    return {'at': at, 'timed': len(rec['created_at']) > 10,        # у прошлых недель из Excel времени может не быть
+            'week': week_key(at.date()), 'vin': str(rec['vin_key'] or '')[-4:], 'model': rec['model'] or '',
             'category_label': CATEGORIES.get(rec['category'], ''),
             'source': probable_source(rec['category'], 'FL' if fl else None, rec.get('probable_source')),
-            'station': STATION_LABEL.get(station, station), 'stud': int(stud) if stud.isdigit() else stud, 'count': 1,
+            'station': STATION_LABEL.get(station, station), 'stud': int(stud) if stud.isdigit() else stud, 'count': rec.get('qty', 1),
             'operator': (rec['operator'] or '').split(' ')[0], 'photo': rec['photo']}     # в реестре — только фамилия
 
 
-def build(records, today=None, volumes=None):
+def build(records, today=None, volumes=None, weeks=None):
     """Книга Excel (bytes). records — записи журнала: id, created_at, vin_key, model, category, line
-    (FL / TRIM / None), probable_source (код или None), station, stud, operator, photo (путь к файлу или None).
-    volumes — объём производства, если известен: {'TRIM': {'2026-W50': 548}, 'FL': {…}}."""
+    (FL / TRIM / None), probable_source (код или None), station, stud, operator, photo (путь к файлу или None),
+    qty — сколько шпилек в записи (нет — одна; больше бывает у прошлых недель из Excel).
+    volumes — объём производства, если известен: {'TRIM': {'2026-W50': 548}, 'FL': {…}}.
+    weeks — выгрузить только эти недели (parse_weeks), можно вразбивку; None — весь журнал."""
     today = today or dt.date.today()
     records = sorted(records, key=lambda r: (r['created_at'], r['id']))
     book = _Book()
-    lost = [_row(r, False) for r in records if r['line'] not in ('TRIM', 'FL')]
+
+    def chosen(rows):
+        return rows if weeks is None else [r for r in rows if r['week'] in weeks]
+
+    lost = chosen([_row(r, False) for r in records if r['line'] not in ('TRIM', 'FL')])
     if lost:
         _register(book, _Line(False), lost, *book.add_register(NO_LINE))
     for code in ('TRIM', 'FL'):
         ln = _Line(code == 'FL')
-        rows = [_row(r, ln.fl) for r in records if r['line'] == code]
+        every = [_row(r, ln.fl) for r in records if r['line'] == code]
+        rows = chosen(every)
         _register(book, ln, rows, ln.sheets[0], ln.table)
-        weeks = weeks_between(min((r['at'].date() for r in rows), default=today), today)
-        grid, blocks = _weekly(book, ln, rows, weeks, (volumes or {}).get(code, {}))
-        _dashboard(book, ln, weeks, grid, blocks, today)
+        cols = weeks or weeks_between(min((r['at'].date() for r in rows), default=today), today)
+        grid, blocks = _weekly(book, ln, rows, cols, (volumes or {}).get(code, {}), every if weeks else None)
+        _dashboard(book, ln, cols, grid, blocks, today)
     return book.data()

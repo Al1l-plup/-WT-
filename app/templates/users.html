@@ -16,6 +16,9 @@
     .rowbtn{cursor:pointer;padding:6px 11px;border:1px solid var(--border);border-radius:6px;background:var(--card);font-size:13px;color:inherit}
     .rowbtn:hover{border-color:var(--accent)}
     .u-line{display:block;margin-top:6px}
+    .u-right{display:flex;align-items:center;gap:7px;margin-top:6px;font-size:13px;white-space:nowrap;cursor:pointer}
+    .u-right input{width:16px;height:16px;margin:0;accent-color:var(--accent)}
+    .u-right:has(:disabled){opacity:.6;cursor:default}
     .u-dept,.u-role,.u-line,.fld-in{padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:inherit;font-size:13px}
     #tempDlg,#areaDlg,#tgDlg{border:1px solid var(--border);border-radius:12px;background:var(--card);color:inherit;max-width:440px;width:92%;padding:0}
     #tempDlg::backdrop,#areaDlg::backdrop,#tgDlg::backdrop{background:rgba(0,0,0,.5)}
@@ -39,7 +42,7 @@
       .ucol-acts{min-width:160px}
     }
     @media (max-width:640px){
-      .rowbtn,.u-dept,.u-role,.fld-in{min-height:44px}
+      .rowbtn,.u-dept,.u-role,.fld-in,.u-right{min-height:44px}
       .u-dept,.u-role,.fld-in{font-size:16px}   /* поля от 16px — iOS не увеличивает страницу */
     }
   </style>
@@ -74,6 +77,9 @@
        и тем, у кого нет входа на сайт (раздел «Только Telegram» ниже).</p>
     <p><b>Шпильки: BS / GA</b> (под отделом) — участок, на котором человек записывает недостающие
        шпильки: это <b>источник</b> его записей в «Шпильки» → «Журнал» (BS — финальная линия, GA — сборка).</p>
+    <p><b>Шпильки: доступ</b> (в столбце «Роль»). <b>Кнопки журнала</b> — «Объём производства», «Выгрузка в Excel»,
+       «Отчёт PDF»; <b>Удаление записей</b> — кнопка «Удалить запись». Без галочки кнопок
+       у человека нет. У админа есть и то и другое.</p>
   </div>
 
   <div id="alert"></div>
@@ -197,7 +203,7 @@ async function load(){
       <td data-label="Отдел"><select class="u-dept" aria-label="Отдел" ${u.role==='admin'?'title="Админ определяется по почте"':''}>${deptOptions(u.department)}</select>
         <select class="u-line" aria-label="Участок шпилек — источник записей" title="Участок шпилек — источник записей оператора в «Журнале» шпилек">${lineOptions(u.stud_line)}</select></td>
       <td data-label="Зоны" class="ucol-zones">${zonesCell(u)}</td>
-      <td data-label="Роль">${role}</td>
+      <td data-label="Роль">${role}${rightBox(u, 'stud_tools', 'Кнопки журнала')}${rightBox(u, 'stud_delete', 'Удаление записей')}</td>
       <td data-label="Статус">${status}</td>
       <td data-label="Действия" class="ucol-acts"><div class="acts">
         ${roleBtn}
@@ -220,6 +226,12 @@ function deptOptions(sel){
 function lineOptions(sel){
   return '<option value="">шпильки: —</option>' + Object.entries(LINES)
     .map(([k, v]) => `<option value="${escapeHtml(k)}" ${k===sel?'selected':''}>шпильки: ${escapeHtml(v)}</option>`).join('');
+}
+
+// Личный доступ в «Шпильки» → «Журнал»: кнопки и удаление записей; у админа есть всегда
+function rightBox(u, key, label){
+  const adm = u.is_root || u.role === 'admin';
+  return `<label class="u-right"><input type="checkbox" data-right="${key}" ${adm || u[key] ? 'checked' : ''} ${adm ? 'disabled' : ''}>${label}</label>`;
 }
 
 function roleOptions(sel){
@@ -259,6 +271,7 @@ function bindRows(tbody){
     if (aEl) aEl.onclick = () => openAreas(USERS_BY_ID[id]);
     const lEl = tr.querySelector('.u-line');
     if (lEl) lEl.onchange = e => saveLine(id, e.target.value);
+    tr.querySelectorAll('[data-right]').forEach(b => { b.onchange = () => saveRight(id, b.dataset.right, b.checked); });
     const rEl = tr.querySelector('.u-role');
     if (rEl) rEl.onchange = e => saveAreaRole(id, e.target.value);
     const iEl = tr.querySelector('.act-invite');
@@ -332,6 +345,13 @@ async function saveLine(id, line){
   const [r, d] = await putUser(id, {stud_line: line || null});
   if (r.ok) alertMsg('success', line ? `Участок шпилек: ${escapeHtml(LINES[line] || line)} — источник его записей` : 'Участок шпилек снят');
   else alertMsg('danger', d.message || 'Ошибка');
+  load();
+}
+
+async function saveRight(id, key, on){
+  const what = key === 'stud_delete' ? 'Удаление записей шпилек' : 'Кнопки журнала шпилек';
+  const [r, d] = await putUser(id, {[key]: on});
+  if (r.ok) alertMsg('success', `${what}: доступ ${on ? 'дан' : 'снят'}`); else alertMsg('danger', d.message || 'Ошибка');
   load();
 }
 

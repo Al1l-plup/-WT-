@@ -439,10 +439,93 @@ def test_photo_opens_large_and_zooms(client):
     assert re.search(r'\.pz\{[^}]*touch-action:none', page)                    # страница под фото не увеличивается
     assert re.search(r'\.pz-x\{[^}]*width:48px;height:48px', page)                   # кнопка — под палец
     js = (ROOT / 'app' / 'static' / 'studs.js').read_text(encoding='utf-8')
-    assert "e.target.matches('.sp-thumb')) { PhotoZoom.open(" in js and "$('revPhotoBtn').addEventListener('click', () => PhotoZoom.open(" in js
+    assert "e.target.matches('.sp-thumb:only-child')) { PhotoZoom.open(" in js and "$('revPhotoBtn').addEventListener('click', () => PhotoZoom.open(" in js
     zoom = client.get('/static/photo-zoom.js').get_data(as_text=True)
     for part in ("addEventListener('wheel'", 'passive: false', "addEventListener('cancel'", 'e.stopImmediatePropagation()', 's > 1 ? 1 / s : TAP_ZOOM', 'Закрыть фото'):
         assert part in zoom, part
+
+
+def test_record_card_is_short_and_close_is_always_seen(client):
+    """Карточка записи (просьба 2026-12-22): ✕ не уезжает при прокрутке, на компьютере фото слева, данные справа, кнопки
+    «Удалить» и «Сохранить» — всегда внизу окна."""
+    page = client.get('/studs').get_data(as_text=True)
+    head = re.search(r'#revDlg \.dh,#volDlg \.dh,#expDlg \.dh,#repDlg \.dh\{([^}]*)\}', page).group(1)
+    assert 'position:sticky;top:0' in head and 'background:var(--card)' in head            # под шапкой ничего не просвечивает
+    foot = re.search(r'#revDlg \.df\{([^}]*)\}', page).group(1)
+    assert 'position:sticky;bottom:0' in foot and 'background:var(--card)' in foot
+    card = page[page.index('<dialog id="revDlg"'):page.index('<dialog id="volDlg"')]
+    photo, text, buttons = card.index('class="rev-ph"'), card.index('class="rev-tx"'), card.index('class="df" id="revFoot"')
+    assert photo < card.index('id="revPhotoBtn"') < card.index('id="revPhotos"') < text
+    assert text < card.index('id="revInfo"') < card.index('id="revForm"') < card.index('id="revStatus"') < buttons
+    assert buttons < card.index('id="revDelete"') < card.index('id="revSave"')
+    assert re.search(r'@media\(min-width:760px\)\{[^@]*#revDlg\.with-photo \.db\{display:grid', page)
+    js = (ROOT / 'app' / 'static' / 'studs.js').read_text(encoding='utf-8')
+    assert "dlg.classList.toggle('with-photo', !!rec.has_photo);" in js                       # без фото — одна колонка
+    assert "$('revFoot').hidden = $('revSave').hidden && $('revDelete').hidden;" in js        # нечего нажать — нет и полосы
+    assert '`Шпилька ${rec.stud_label} · ${model}`' in js
+
+
+def _post_photos(c, *photos, **over):
+    data = {'vin': VIN, 'scheme_code': 'A13T', 'stud_no': '4021', 'category': 'missing', **over,
+            'photo': [(io.BytesIO(p), f'{i}.jpg') for i, p in enumerate(photos)]}
+    return c.post('/api/studs/records', data=data, content_type='multipart/form-data')
+
+
+def test_several_gallery_photos_in_one_record(app, client, register_client):
+    """Из галереи можно отметить несколько фото (просьба 2026-12-22): все в одной записи, первое — как раньше
+    (таблица, Excel), остальные открываются в окне записи; удаляются вместе с записью."""
+    shots = [JPEG + bytes([n]) for n in range(3)]
+    rec = _post_photos(client, *shots).get_json()['record']
+    assert rec['photos'] == 3 and rec['has_photo'] and 'more_photos' not in rec
+    url = f"/api/studs/records/{rec['id']}/photo"
+    assert [client.get(url + s).data for s in ('', '/1', '/2')] == shots
+    assert client.get(url + '/3').status_code == 404
+    assert _post_record(client, stud_no=4030).get_json()['record']['photos'] == 1
+    folder = Path(app.config['DB_PATH']).parent / 'uploads' / 'studs' / 'photos'
+    assert len(list(folder.iterdir())) == 4
+    admin = register_client(department='WeldTeam', login=ADMIN_EMAIL)
+    assert admin.delete(f"/api/studs/records/{rec['id']}").get_json()['status'] == 'success'
+    assert len(list(folder.iterdir())) == 1
+    with _db(app) as con:
+        assert con.execute('SELECT COUNT(*) FROM stud_photo').fetchone()[0] == 0
+
+
+def test_bad_or_too_many_photos_leave_nothing(app, client):
+    """Одно из фото не снимок или их больше предела — не записано ничего, файлов не осталось."""
+    r = _post_photos(client, JPEG, b'not an image at all')
+    assert r.status_code == 400 and 'снимок' in r.get_json()['message']
+    r = _post_photos(client, *[JPEG] * (st.PHOTOS_MAX + 1))
+    assert r.status_code == 400 and f'не больше {st.PHOTOS_MAX}' in r.get_json()['message']
+    assert client.get('/api/studs/records').get_json()['records'] == []
+    folder = Path(app.config['DB_PATH']).parent / 'uploads' / 'studs' / 'photos'
+    assert not folder.is_dir() or not list(folder.iterdir())
+
+
+def test_stud_photo_migration_is_idempotent(app, client):
+    """0042: новая пустая таблица — повтор безвреден, откат убирает её с триггерами, записи и первое фото на месте."""
+    rec = _post_photos(client, JPEG, PNG).get_json()['record']
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from sqlalchemy import create_engine, text
+    mod = _migration('0042_stud_photos')
+    assert (mod.revision, mod.down_revision) == ('0042', '0041')
+    with create_engine('sqlite:///' + app.config['DB_PATH']).connect() as con, Operations.context(MigrationContext.configure(con)):
+        mod.upgrade()
+        assert con.execute(text('SELECT COUNT(*) FROM stud_photo')).scalar() == 1
+        mod.downgrade()
+        assert not con.execute(text("SELECT name FROM sqlite_master WHERE name LIKE '%stud_photo%'")).fetchall()
+        assert con.execute(text('SELECT photo FROM stud_defect WHERE id=:i'), {'i': rec['id']}).scalar()
+        con.rollback()
+
+
+def test_gallery_is_a_button_under_the_camera(client):
+    """«Выбрать из галереи» — кнопка под камерой, одна и для одного, и для нескольких фото; до вида дефекта выключена."""
+    page = client.get('/studs').get_data(as_text=True)
+    sheet = page[page.index('id="sheet"'):page.index('id="fileQrCam"')]
+    assert sheet.index('id="photoBtn"') < sheet.index('id="photoGalleryBtn" disabled>🖼️ Выбрать из галереи</button>')
+    js = (ROOT / 'app' / 'static' / 'studs.js').read_text(encoding='utf-8')
+    assert 'id="filePhotoGal" accept="image/*" multiple hidden>' in page and "photos.forEach(f => fd.append('photo', f));" in js
+    assert client.get('/api/studs/catalog').get_json()['photos_max'] == st.PHOTOS_MAX
 
 
 def test_records_say_how_many_there_are(client):
@@ -556,7 +639,8 @@ def test_journal_review_form_has_no_source_choice(app, client):
 # ── удаление ─────────────────────────────────────────────────────────────────
 
 def test_only_admin_deletes_records(app, client, register_client):
-    """Операторам удалять записи нельзя, даже свою и сразу (задача 2026-12-22); не-админам других отделов — тоже."""
+    """Операторам удалять записи нельзя, даже свою и сразу (задача 2026-12-22); другим отделам без личного доступа — тоже
+    (доступ — tests/test_studs_rights.py)."""
     prod = register_client(department='Производство')
     rid = _post_record(prod).get_json()['record']['id']
     with _db(app) as con:
@@ -564,7 +648,7 @@ def test_only_admin_deletes_records(app, client, register_client):
     path = Path(app.config['DB_PATH']).parent / 'uploads' / 'studs' / 'photos' / photo
     for who in (prod, register_client(department='Производство'), register_client(department='ОТК'), client):
         r = who.delete(f'/api/studs/records/{rid}')
-        assert r.status_code == 403 and 'только администратор' in r.get_json()['message']
+        assert r.status_code == 403 and 'доступ даёт администратор' in r.get_json()['message']
         assert who.delete('/api/studs/records/999999').status_code == 403
     assert path.is_file()
     admin = register_client(department='WeldTeam', login=ADMIN_EMAIL)
@@ -575,7 +659,7 @@ def test_only_admin_deletes_records(app, client, register_client):
 def test_delete_button_is_for_admin_only(app):
     with open(os.path.join(app.static_folder, 'studs.js'), encoding='utf-8') as f:
         js = f.read()
-    assert 'const canDelete = () => !!(C && C.is_admin);' in js and 'own_delete' not in js
+    assert 'const canDelete = () => !!(C && C.can_delete);' in js and 'own_delete' not in js
     assert "$('revDelete').hidden = !canDelete();" in js and '${canDelete() ? `<button' in js
 
 
@@ -668,6 +752,6 @@ def test_studs_js_syntax_and_vin_parsing():
     # ключ картинки шпильки — то же правило, что app.studs.part_image_key
     assert "`${s.part}_${s.colour}`" in src and 'renderLegend(v)' in src
     # машина — по ВСЕМУ тексту верхнего QR (VIN и модель разбирает сервер), сырой QR уходит с записью
-    assert 'takeCar({ qr: r.text })' in src and "fd.append('card_qr', S.qr)" in src
+    assert 'openCar({ qr: r.text })' in src and 'takeCar(ask)' in src and "fd.append('card_qr', S.qr)" in src
     # из двух QR на снимке берём верхний (в нём «|» — комплектация, ОТТС, модель); нет его — нижний (только VIN)
     assert "found.find(t => vinFromText(t) && t.includes('|'))" in src and 'function pickCard(found)' in src

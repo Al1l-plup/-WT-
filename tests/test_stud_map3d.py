@@ -252,7 +252,7 @@ def test_station_views_from_data(app):
 
 @pytest.mark.skipif(shutil.which('node') is None, reason='node недоступен')
 def test_scripts_have_no_syntax_errors(app, tmp_path):
-    for name, ext in (('studmap3d.js', '.mjs'), ('studmap3d-loader.js', '.js')):
+    for name, ext in (('studmap3d.js', '.mjs'), ('studmap3d-worst.js', '.mjs'), ('studmap3d-cube.js', '.mjs'), ('studmap3d-loader.js', '.js')):
         p = tmp_path / ('check' + ext)
         shutil.copy(os.path.join(app.static_folder, name), p)
         r = subprocess.run(['node', '--check', str(p)], capture_output=True, text=True)
@@ -318,9 +318,9 @@ def test_record_page_prefetches_map_code(app, client):
 
 def test_fps_meter_passes_through(app, client):
     with open(os.path.join(app.static_folder, 'studs.js'), encoding='utf-8') as f:
-        assert "'/studs/3d?ctx=record&lock=1' + (S.cn ? '&empty=1' : '') + FPSQ + '#'" in f.read()
+        assert "'/studs/3d?ctx=record&lock=1' + FPSQ + '#'" in f.read()
     _model(app, 'A13T')
-    assert client.get('/analytics/studs?fps=1').status_code == 200
+    assert client.get('/studs?fps=1').status_code == 200
     with open(os.path.join(app.static_folder, 'stud_analytics.js'), encoding='utf-8') as f:
         assert r"const FPSQ = /[?&]fps=1\b/.test(location.search) ? '&fps=1' : '';" in f.read()
 
