@@ -942,6 +942,31 @@
     $('fToggle').setAttribute('aria-expanded', String(open));
   }
 
+  // «Выгрузка в Excel»: весь журнал в форме реестра цеха (/api/studs/export.xlsx); фильтры на неё не влияют
+  async function exportLog() {
+    const btn = $('logExport'), label = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'Готовлю файл…';
+    try {
+      const r = await fetch('/api/studs/export.xlsx');
+      // вход истёк — вместо файла придёт страница входа
+      if (!r.ok || !(r.headers.get('Content-Type') || '').includes('spreadsheetml')) throw new Error();
+      const name = /filename="?([^";]+)/.exec(r.headers.get('Content-Disposition') || '');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(await r.blob());
+      a.download = name ? name[1] : 'Stud Defect Register.xlsx';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    } catch {
+      toast('Файл не выгрузился — обновите страницу и повторите', true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = label;
+    }
+  }
+
   function setNewCount(n) {
     const b = $('newCount');
     b.hidden = !(C && C.can_review && n);
@@ -1197,6 +1222,7 @@
     let qTimer = 0;
     $('fQ').addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTimeout(loadLog, 350); });
     $('fColClear').addEventListener('click', clearLogView);
+    $('logExport').addEventListener('click', exportLog);
     // шапка таблицы: заголовок — сортировка (на телефоне заголовок тянут за ширину — не сортируем), ▾ — фильтр
     document.querySelector('table.sp-log thead').addEventListener('click', e => {
       const b = e.target.closest('.lfbtn');

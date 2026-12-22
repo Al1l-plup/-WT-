@@ -175,7 +175,7 @@
       .sp-ftoggle{display:inline-flex;flex:none;min-height:44px}
       .sp-log tr.lfr,.sp-fhint{display:none}
       .sp-log thead tr:first-child th[data-col]{cursor:default}
-      #fColClear{flex-basis:100% !important;min-height:44px}
+      #fColClear,#logExport{flex-basis:100% !important;min-height:44px}
       .sp-filters:not(.open) .ff{display:none}
       .sp-filters.open .ff{flex:1 1 45%}
       .sp-colw{display:block;flex-basis:100% !important}
@@ -358,6 +358,7 @@
         <div class="fgroup ff"><label class="lbl" for="fScheme">Модель</label><select id="fScheme"><option value="">Все модели</option></select></div>
         <div class="fgroup ff"><label class="lbl" for="fFrom">С даты</label><input type="date" id="fFrom"></div>
         <div class="fgroup ff"><label class="lbl" for="fTo">По дату</label><input type="date" id="fTo"></div>
+        <button class="btn btn-ghost ff" type="button" id="logExport" title="Весь журнал: реестр, недельный анализ и дашборд по TRIM и FL">Выгрузка в Excel</button>
         <button class="btn btn-ghost btn-sm ff" type="button" id="fColClear" hidden>✕ Сбросить фильтры таблицы</button>
         <span class="sp-fhint">↕ клик по заголовку — сортировка (▲ / ▼ / сброс) · ▾ — фильтр: поиск + галочки</span>
         <div class="sp-colw ff">
@@ -419,6 +420,6 @@
 <script src="/static/page-state.js?v=1"></script>
 <script src="/static/col-resize.js?v=1"></script>
 <script src="/static/col-filter.js?v=1"></script>
-<script src="/static/studs.js?v=33"></script>
+<script src="/static/studs.js?v=34"></script>
 </body>
 </html>

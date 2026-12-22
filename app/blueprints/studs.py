@@ -7,12 +7,14 @@ QR читается в телефоне (static/vendor/jsQR.js) — фото QR 
   схемы видов      — data/uploads/studs/views/<view_key>.<ext>      (A13T-top.jpg)
   вид шпилек       — data/uploads/studs/parts/<деталь>_<цвет>.<ext> (09170071_blue.png), для легенды.
 """
+import io
 import os
 import uuid
 from datetime import datetime, timedelta
 
 from flask import Blueprint, current_app, jsonify, render_template, request, send_file, session
 
+from app import stud_export
 from app import studs as st
 from app.blueprints import stud_map3d as sm3
 from app.db import get_db
@@ -330,6 +332,30 @@ def records():
     sql = _RECORD_SQL + (' WHERE ' + ' AND '.join(where) if where else '') + ' ORDER BY d.id DESC LIMIT ?'
     rows = [_row_out(r) for r in get_db().execute(sql, (*args, limit))]
     return jsonify({'status': 'success', 'records': rows})
+
+
+@bp.route('/api/studs/export.xlsx')
+def records_export():
+    """Весь журнал одним файлом Excel в форме реестра цеха (app/stud_export.py): TRIM и FL — реестр,
+    WEEKLY ANALYSIS, DASHBOARD. Фильтры журнала не действуют: недельный анализ верен только по всем записям."""
+    db = get_db()
+    photos = {r['id']: r['photo'] for r in db.execute("SELECT id, photo FROM stud_defect WHERE COALESCE(photo,'') <> ''")}
+    folder = _dir('photos')
+    recs = []
+    for r in db.execute(_RECORD_SQL + ' ORDER BY d.id'):
+        d = _row_out(r)
+        photo = photos.get(d['id'])
+        recs.append({'id': d['id'], 'created_at': d['created_at'], 'vin_key': d['vin_key'],
+                     'model': sm3.SCHEME_MODEL.get(d['scheme_code'], d['scheme_code']), 'category': d['category'],
+                     'line': d['source_label'] or None, 'station': d['station'], 'stud': d['stud_label'],
+                     'operator': d['operator'], 'photo': os.path.join(folder, os.path.basename(photo)) if photo else None})
+    try:
+        data = stud_export.build(recs)
+    except Exception as e:  # noqa: BLE001
+        return api_error(e)
+    return send_file(io.BytesIO(data), as_attachment=True, max_age=0,
+                     download_name=f'Stud Defect Register {datetime.now():%Y-%m-%d}.xlsx',
+                     mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 
 
 @bp.route('/api/studs/records', methods=['POST'])
