@@ -102,6 +102,11 @@ def part_image_key(part, colour) -> str | None:
     return f'{part}_{colour}' if part and colour else None
 
 
+# «Объём производства» (кузовов за неделю) — участки, как источник записи журнала
+VOLUME_LINES = ('TRIM', 'FL')
+VOLUME_MAX = 99999
+
+
 def can_review(dept, is_admin) -> bool:
     return bool(is_admin) or dept in REVIEW_DEPTS
 

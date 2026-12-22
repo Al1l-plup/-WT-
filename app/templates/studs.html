@@ -135,14 +135,22 @@
     .sp-thumb{width:56px;height:42px;object-fit:cover;border-radius:4px;background:var(--card2);display:block}
     .sp-log tr{cursor:pointer}
     .sp-log .sht,.sp-log .sp-new,.sp-ftoggle,.sp-colw{display:none}
-    #revDlg{max-width:min(720px,96vw);width:100%;border:1px solid var(--border);border-radius:var(--r);background:var(--card);color:var(--text);padding:0}
-    #revDlg::backdrop{background:rgba(0,0,0,.6)}
-    #revDlg .dh{display:flex;justify-content:space-between;align-items:center;padding:12px 14px;border-bottom:1px solid var(--border)}
-    #revDlg .db{padding:14px}
+    #volDlg{max-width:min(420px,96vw)}
+    #revDlg{max-width:min(720px,96vw)}
+    #revDlg,#volDlg{width:100%;border:1px solid var(--border);border-radius:var(--r);background:var(--card);color:var(--text);padding:0}
+    #revDlg::backdrop,#volDlg::backdrop{background:rgba(0,0,0,.6)}
+    #revDlg .dh,#volDlg .dh{display:flex;justify-content:space-between;align-items:center;padding:12px 14px;border-bottom:1px solid var(--border)}
+    #revDlg .db,#volDlg .db{padding:14px}
     #revDlg .photo{width:100%;max-height:60vh;object-fit:contain;background:#000;border-radius:var(--r-sm);display:block}
     #revDlg dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:12px 0;font-size:13px}
     #revDlg dt{color:var(--muted)}
     #revDlg textarea{width:100%;min-height:60px}
+    #volDlg .note{margin:0 0 8px}
+    #volDlg .btn-full{margin-top:12px;min-height:44px}
+    .sp-vollist{max-height:52vh;overflow:auto;-webkit-overflow-scrolling:touch}
+    .sp-vollist th{position:sticky;top:0;background:var(--card);z-index:1}
+    .sp-vollist td{padding:4px 6px;white-space:nowrap}
+    .sp-vollist input{width:100%;min-width:0;min-height:44px;font-size:16px;text-align:center}
     /* z-index выше карты «во весь экран» (1000): «VIN … · модель» после QR видно поверх неё */
     #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:1100;background:#1a7f37;color:#fff;padding:10px 16px;border-radius:8px;font-weight:600;box-shadow:0 4px 16px rgba(0,0,0,.4);max-width:92vw;display:none}
     #toast.err{background:#cf222e}
@@ -175,7 +183,7 @@
       .sp-ftoggle{display:inline-flex;flex:none;min-height:44px}
       .sp-log tr.lfr,.sp-fhint{display:none}
       .sp-log thead tr:first-child th[data-col]{cursor:default}
-      #fColClear,#logExport{flex-basis:100% !important;min-height:44px}
+      #fColClear,#logExport,#volOpen{flex-basis:100% !important;min-height:44px}
       .sp-filters:not(.open) .ff{display:none}
       .sp-filters.open .ff{flex:1 1 45%}
       .sp-colw{display:block;flex-basis:100% !important}
@@ -359,6 +367,7 @@
         <div class="fgroup ff"><label class="lbl" for="fFrom">С даты</label><input type="date" id="fFrom"></div>
         <div class="fgroup ff"><label class="lbl" for="fTo">По дату</label><input type="date" id="fTo"></div>
         <button class="btn btn-ghost ff" type="button" id="logExport" title="Весь журнал: реестр, недельный анализ и дашборд по TRIM и FL">Выгрузка в Excel</button>
+        <button class="btn btn-ghost ff" type="button" id="volOpen" title="Кузовов за неделю — для процента дефектности в выгрузке" hidden>Объём производства</button>
         <button class="btn btn-ghost btn-sm ff" type="button" id="fColClear" hidden>✕ Сбросить фильтры таблицы</button>
         <span class="sp-fhint">↕ клик по заголовку — сортировка (▲ / ▼ / сброс) · ▾ — фильтр: поиск + галочки</span>
         <div class="sp-colw ff">
@@ -414,12 +423,24 @@
   </div>
 </dialog>
 
+<dialog id="volDlg" aria-labelledby="volTitle">
+  <form method="dialog" id="volForm" novalidate>
+    <div class="dh"><b id="volTitle">Объём производства</b><button class="btn btn-ghost btn-sm" type="button" id="volClose" aria-label="Закрыть">✕</button></div>
+    <div class="db">
+      <p class="note">Сколько кузовов сделали за неделю. По этим числам выгрузка в Excel считает процент дефектности.</p>
+      <div class="sp-vollist"><table class="tbl"><thead><tr><th>Неделя</th><th>TRIM</th><th>FL</th></tr></thead><tbody id="volBody"></tbody></table></div>
+      <div class="sp-status" id="volStatus" role="status" aria-live="polite"></div>
+      <button class="btn btn-primary btn-full" type="submit" id="volSave">Сохранить</button>
+    </div>
+  </form>
+</dialog>
+
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script src="/static/vendor/jsQR.js"></script>
 <script src="/static/page-state.js?v=1"></script>
 <script src="/static/col-resize.js?v=1"></script>
 <script src="/static/col-filter.js?v=1"></script>
-<script src="/static/studs.js?v=34"></script>
+<script src="/static/studs.js?v=35"></script>
 </body>
 </html>

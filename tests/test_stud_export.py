@@ -181,6 +181,6 @@ def test_endpoint_exports_whole_journal(app, client, anon_client):
 def test_button_in_journal(client):
     page = client.get('/studs').get_data(as_text=True)
     log = page[page.index('id="tabLog"'):]
-    assert '>Выгрузка в Excel</button>' in log and '#fColClear,#logExport{flex-basis:100% !important;min-height:44px}' in page
+    assert '>Выгрузка в Excel</button>' in log and '#fColClear,#logExport,#volOpen{flex-basis:100% !important;min-height:44px}' in page
     js = (ROOT / 'app' / 'static' / 'studs.js').read_text(encoding='utf-8')
     assert "fetch('/api/studs/export.xlsx')" in js and "$('logExport').addEventListener('click', exportLog);" in js

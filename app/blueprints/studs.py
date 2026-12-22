@@ -10,7 +10,7 @@ QR читается в телефоне (static/vendor/jsQR.js) — фото QR 
 import io
 import os
 import uuid
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from flask import Blueprint, current_app, jsonify, render_template, request, send_file, session
 
@@ -334,6 +334,66 @@ def records():
     return jsonify({'status': 'success', 'records': rows})
 
 
+def _volumes(db):
+    """Объём производства: {'TRIM': {'2026-W50': 548}, 'FL': {…}}."""
+    out = {line: {} for line in st.VOLUME_LINES}
+    for r in db.execute('SELECT line, week, bodies FROM stud_volume'):
+        out[r['line']][r['week']] = r['bodies']
+    return out
+
+
+def _volume_weeks(db):
+    """Недели журнала — те же, что столбцы выгрузки: от первой записи до текущей, свежие сверху."""
+    first = db.execute('SELECT MIN(created_at) FROM stud_defect').fetchone()[0]
+    today = date.today()
+    return stud_export.weeks_between(date.fromisoformat(first[:10]) if first else today, today)[::-1]
+
+
+@bp.route('/api/studs/volumes')
+def volumes():
+    """Объём производства (кузовов за неделю) по TRIM и FL для окна «Объём производства»."""
+    db = get_db()
+    known = _volumes(db)
+    return jsonify({'status': 'success', 'weeks': [
+        {'week': w, **{line: known[line].get(w) for line in st.VOLUME_LINES}} for w in _volume_weeks(db)]})
+
+
+@bp.route('/api/studs/volumes', methods=['PUT'])
+def volumes_save():
+    """Сохранить изменённые клетки: {items: [{line, week, bodies}]}; bodies пустой — убрать число.
+    Всё или ничего: одна неверная клетка — не сохраняется ни одна. Права — как у разбора записей."""
+    uid, dept, is_admin = _ctx()
+    if not st.can_review(dept, is_admin):
+        return _err('Объём производства вводят ИТО, УЗК и WeldTeam', 403)
+    db = get_db()
+    weeks = set(_volume_weeks(db))
+    items = (request.get_json(silent=True) or {}).get('items')
+    if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
+        return _err('Нет данных для сохранения')
+    rows = []
+    for i in items:
+        line, week, raw = i.get('line'), i.get('week'), str(i.get('bodies') or '').strip()
+        if line not in st.VOLUME_LINES or week not in weeks:
+            return _err('Неизвестная неделя или участок — обновите страницу')
+        if raw and not (raw.isascii() and raw.isdigit() and 0 < int(raw) <= st.VOLUME_MAX):
+            return _err(f'{week[5:]}, {line}: число кузовов — целое, от 1 до {st.VOLUME_MAX}')
+        rows.append((line, week, int(raw) if raw else None))
+    try:
+        for line, week, bodies in rows:
+            if bodies is None:
+                db.execute('DELETE FROM stud_volume WHERE line=? AND week=?', (line, week))
+            else:
+                db.execute('INSERT INTO stud_volume (line, week, bodies, updated_at, updated_by) VALUES (?,?,?,?,?) '
+                           'ON CONFLICT (line, week) DO UPDATE SET bodies=excluded.bodies, '
+                           'updated_at=excluded.updated_at, updated_by=excluded.updated_by',
+                           (line, week, bodies, _now(), uid))
+        db.commit()
+    except Exception as e:  # noqa: BLE001
+        db.rollback()
+        return api_error(e)
+    return jsonify({'status': 'success', 'message': 'Сохранено'})
+
+
 @bp.route('/api/studs/export.xlsx')
 def records_export():
     """Весь журнал одним файлом Excel в форме реестра цеха (app/stud_export.py): TRIM и FL — реестр,
@@ -350,7 +410,7 @@ def records_export():
                      'line': d['source_label'] or None, 'station': d['station'], 'stud': d['stud_label'],
                      'operator': d['operator'], 'photo': os.path.join(folder, os.path.basename(photo)) if photo else None})
     try:
-        data = stud_export.build(recs)
+        data = stud_export.build(recs, volumes=_volumes(db))
     except Exception as e:  # noqa: BLE001
         return api_error(e)
     return send_file(io.BytesIO(data), as_attachment=True, max_age=0,

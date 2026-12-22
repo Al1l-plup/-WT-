@@ -17,7 +17,7 @@ def test_module_api_and_include_order():
     assert 'window.ColFilter = { open, close, compare }' in COLF
     col, js = STUDS.find('/static/col-filter.js?v='), STUDS.find('/static/studs.js?v=')
     assert -1 < col < js, 'col-filter.js подключается до studs.js'
-    assert '/static/studs.js?v=34' in STUDS, 'studs.js поменялся — подними ?v'
+    assert '/static/studs.js?v=35' in STUDS, 'studs.js поменялся — подними ?v'
 
 
 def test_every_log_column_can_be_sorted_and_filtered():

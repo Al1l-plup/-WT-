@@ -967,6 +967,42 @@
     }
   }
 
+  // «Объём производства»: кузовов за неделю по TRIM и FL (/api/studs/volumes) — для процента в выгрузке
+  async function openVolumes() {
+    const btn = $('volOpen');
+    btn.disabled = true;
+    try {
+      const r = await fetch('/api/studs/volumes').then(readJson);
+      if (r.status !== 'success') throw new Error();
+      const cell = (w, line) => `<td><input type="text" inputmode="numeric" maxlength="5" autocomplete="off" data-week="${esc(w.week)}" data-line="${line}" value="${w[line] || ''}" aria-label="${line}, ${esc(w.week.slice(5))}"></td>`;
+      $('volBody').innerHTML = r.weeks.map(w => `<tr><td>${esc(w.week.slice(5))} <small class="text-muted">${esc(w.week.slice(0, 4))}</small></td>${cell(w, 'TRIM')}${cell(w, 'FL')}</tr>`).join('');
+      say($('volStatus'), 'info', '');
+      $('volDlg').showModal();
+      history.pushState({ studsDlg: 1 }, '');
+    } catch {
+      toast('Не открылось — обновите страницу и повторите', true);
+    } finally { btn.disabled = false; }
+  }
+
+  async function saveVolumes() {
+    const btn = $('volSave');
+    if (btn.disabled) return;
+    const items = [...document.querySelectorAll('#volBody input')].filter(i => i.value.trim() !== i.defaultValue)
+      .map(i => ({ week: i.dataset.week, line: i.dataset.line, bodies: i.value.trim() }));
+    if (!items.length) { closeReview(); return; }
+    btn.disabled = true;
+    try {
+      const res = await fetch('/api/studs/volumes', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items }),
+      }).then(readJson);
+      if (res.status !== 'success') { say($('volStatus'), 'danger', esc(res.message || 'Не сохранено')); return; }
+      toast('Сохранено');
+      closeReview();
+    } catch {
+      say($('volStatus'), 'danger', 'Нет связи с сервером — не сохранено, повторите');
+    } finally { btn.disabled = false; }
+  }
+
   function setNewCount(n) {
     const b = $('newCount');
     b.hidden = !(C && C.can_review && n);
@@ -1009,9 +1045,11 @@
     }
   }
 
+  const closeDialogs = () => ['revDlg', 'volDlg'].forEach(id => { if ($(id).open) $(id).close(); });
+
   function closeReview() {
     if (history.state && history.state.studsDlg) history.back();
-    else if ($('revDlg').open) $('revDlg').close();
+    else closeDialogs();
   }
 
   async function saveReview() {
@@ -1064,7 +1102,8 @@
       const skipped = (res.skipped || []).map(s => `${esc(s.name)} — ${esc(s.reason)}`).join('<br>');
       say($('imgStatus'), res.status === 'success' ? 'success' : 'danger', esc(res.message || 'Ошибка') + (skipped ? '<br>' + skipped : ''));
       await loadCatalog();
-      renderImgList();
+      $('volOpen').hidden = !C.can_review;
+    renderImgList();
       if (S.scheme) renderMap();
       $('imgFiles').value = '';
     } catch {
@@ -1243,7 +1282,11 @@
     });
     $('revClose').addEventListener('click', closeReview);
     $('revDlg').addEventListener('cancel', e => { e.preventDefault(); closeReview(); });
-    window.addEventListener('popstate', () => { if ($('revDlg').open) $('revDlg').close(); });
+    window.addEventListener('popstate', closeDialogs);
+    $('volOpen').addEventListener('click', openVolumes);
+    $('volClose').addEventListener('click', closeReview);
+    $('volDlg').addEventListener('cancel', e => { e.preventDefault(); closeReview(); });
+    $('volForm').addEventListener('submit', e => { e.preventDefault(); saveVolumes(); });
     $('revSave').addEventListener('click', saveReview);
     // окно записи закрыто: в журнале подсвечена строка, откуда пришли (на телефоне — среди десятков похожих)
     $('revDlg').addEventListener('close', () => {
@@ -1286,6 +1329,7 @@
     updateFilterCount();
     // ширина колонок журнала на телефоне — своя у каждого (static/col-resize.js)
     if (window.ColResize) ColResize.attach(document.querySelector('table.sp-log'), { key: 'studs-log', enabled: compactMQ });
+    $('volOpen').hidden = !C.can_review;
     renderImgList();
     renderTokenList();
     initMap();
