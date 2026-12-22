@@ -17,7 +17,7 @@ def test_module_api_and_include_order():
     assert 'window.ColFilter = { open, close, compare }' in COLF
     col, js = STUDS.find('/static/col-filter.js?v='), STUDS.find('/static/studs.js?v=')
     assert -1 < col < js, 'col-filter.js подключается до studs.js'
-    assert '/static/studs.js?v=39' in STUDS, 'studs.js поменялся — подними ?v'
+    assert '/static/studs.js?v=40' in STUDS, 'studs.js поменялся — подними ?v'
 
 
 def test_every_log_column_can_be_sorted_and_filtered():
@@ -56,7 +56,7 @@ def test_board_like_defects():
     """Как в «Дефектах»: вкладки с числом записей, период, обновление, сброс всего, поиск по столбцам."""
     log = STUDS[STUDS.index('id="logCard"'):STUDS.index('id="imgCard"')]
     tabs = re.findall(r'class="dtab" data-tab="(\w+)"', log)
-    assert tabs == ['new', 'all', 'ga', 'bs', 'done', 'none'] and log.count('<span class="cnt">0</span>') == len(tabs)
+    assert tabs == ['new', 'all', 'ga', 'bs', 'done', 'cn', 'none'] and log.count('<span class="cnt">0</span>') == len(tabs)
     assert re.findall(r"^    (\w+): (?:r|\(\)) =>", STUDS_JS[STUDS_JS.index('const LOG_TABS'):STUDS_JS.index('const LOG_COLS')], re.M) == tabs
     assert re.findall(r'data-p="(\w+)"', log) == ['today', 'week', 'month']
     assert 'placeholder="🔎 поиск по столбцам"' in log and 'id="logRefresh"' in log and 'id="fClearAll"' in log
@@ -89,7 +89,7 @@ def test_filters_survive_navigation_and_count_on_phone():
     # даты, которые поставила кнопка периода или сброс, а не человек, — тоже запоминаются
     assert STUDS_JS.count('if (logSnap) logSnap();') == 2
     # «Фильтры · N» на телефоне считает и фильтры шапки — иначе строки «пропадают» без причины
-    assert 'const n = cols + dated + (LSORT.col ? 1 : 0);' in STUDS_JS
+    assert 'const n = cols + dated + (own.some(c => c.k === LSORT.col) ? 1 : 0);' in STUDS_JS
 
 
 def test_limit_is_explicit_and_explained():
@@ -97,7 +97,7 @@ def test_limit_is_explicit_and_explained():
     api = (ROOT / 'app' / 'blueprints' / 'studs.py').read_text(encoding='utf-8')
     assert 'const LOG_PAGE = 300;' in STUDS_JS and 'rows.slice(0, logShown)' in STUDS_JS
     assert 'const LOG_LOAD = 5000;' in STUDS_JS and 'RECORDS_MAX = 5000' in api
-    assert 'if (logTotal > logRows.length)' in STUDS_JS and 'id="logMore"' in STUDS
+    assert ': [logTotal, logRows.length];' in STUDS_JS and 'if (total > got)' in STUDS_JS and 'id="logMore"' in STUDS
 
 
 def test_empty_values_sort_last_both_directions():

@@ -431,7 +431,7 @@ def test_probable_source_migration_keeps_records(app, client):
 
 
 def test_photo_opens_large_and_zooms(client):
-    """Фото дефекта (просьба 2026-12-22) открывается крупно из окна записи и из таблицы: пальцами, колесом, закрыть — ✕ и Esc.
+    """Фото дефекта (просьба 2026-12-22) открывается крупно из окна записи и из таблицы: пальцами, колесом, двойным нажатием; закрыть — ✕ и Esc.
     Скрипт — до studs.js: «назад» закрывает сначала фото, карточка под ним остаётся."""
     page = client.get('/studs').get_data(as_text=True)
     assert page.index('/static/photo-zoom.js?v=') < page.index('/static/studs.js?v=')
@@ -441,7 +441,7 @@ def test_photo_opens_large_and_zooms(client):
     js = (ROOT / 'app' / 'static' / 'studs.js').read_text(encoding='utf-8')
     assert "e.target.matches('.sp-thumb')) { PhotoZoom.open(" in js and "$('revPhotoBtn').addEventListener('click', () => PhotoZoom.open(" in js
     zoom = client.get('/static/photo-zoom.js').get_data(as_text=True)
-    for part in ("addEventListener('wheel'", 'passive: false', "addEventListener('cancel'", 'e.stopImmediatePropagation()', 'Закрыть фото'):
+    for part in ("addEventListener('wheel'", 'passive: false', "addEventListener('cancel'", 'e.stopImmediatePropagation()', 's > 1 ? 1 / s : TAP_ZOOM', 'Закрыть фото'):
         assert part in zoom, part
 
 

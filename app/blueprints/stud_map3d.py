@@ -5,7 +5,8 @@
                                    /studs/3d#A01-RF-60 (грузятся только узлы участка).
   ?ctx=record                    — во фрейме «Записать»: только 3D, нажатие на шпильку открывает запись
                                    (window.__smRecordStud у страницы «Шпильки»); &lock=1 — модель машины, без
-                                   выбора модели.
+                                   выбора модели; &empty=1 — пустая модель, без шпилек, номеров и участков
+                                   («Китайские шпильки»).
   ?ctx=analytics&weeks=N         — во фрейме «Аналитика» → «Шпильки»: шпильки раскрашены по числу дефектов из
                                    журнала «Шпильки» за N последних недель (0 — за всё время).
 * /studs/3d/data/<модель>/<файл> — данные модели из папки данных сервера data/studmap3d/<модель>/
@@ -290,7 +291,8 @@ def page():
         models = {k: {**v, 'defects': stamp} for k, v in models.items()}
         defq = f'&weeks={weeks_arg()}'
     return render_template('stud_map3d.html', index={'order': index['order'], 'models': models}, ctx=ctx,
-                           lock=bool(ctx) and request.args.get('lock') == '1', defq=defq)
+                           lock=bool(ctx) and request.args.get('lock') == '1',
+                           empty=ctx == 'record' and request.args.get('empty') == '1', defq=defq)
 
 
 @bp.route('/studs/3d/data/<model>/<path:fname>')

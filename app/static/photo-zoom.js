@@ -1,7 +1,7 @@
 /* Просмотр фото во весь экран с приближением: PhotoZoom.open(адрес, подпись).
 
-   Телефон — двумя пальцами, компьютер — колесом мыши (к месту под пальцами или курсором); приближенное
-   фото двигают пальцем или мышью. Закрывается кнопкой ✕, клавишей Esc и «назад» на телефоне.
+   Телефон — двумя пальцами, компьютер — колесом мыши (к месту под пальцами или курсором); двойное нажатие
+   приближает и возвращает; приближенное фото двигают пальцем или мышью. Закрывается кнопкой ✕, клавишей Esc и «назад» на телефоне.
 
    - Сама страница не увеличивается и не листается: жесты забирает окно (touch-action:none в стилях страницы,
      wheel и gesturestart с preventDefault).
@@ -11,9 +11,11 @@
   'use strict';
 
   const MAX = 8;                       // во сколько раз можно приблизить
+  const TAP_ZOOM = 3;                  // двойным нажатием
   const pts = new Map();               // пальцы (и мышь) на фото: pointerId → {x, y}
   let dlg, stage, img, note;
   let s = 1, x = 0, y = 0;             // масштаб и сдвиг от середины окна
+  let down = null, tap = null;         // начало нажатия и прошлое короткое нажатие — для двойного
   let skipPop = false;                 // окно закрыл сам браузер — свой history.back() странице не нужен
 
   function build() {
@@ -36,7 +38,9 @@
       if (e.button) return;
       stage.setPointerCapture(e.pointerId);
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      down = pts.size === 1 ? { x: e.clientX, y: e.clientY, t: e.timeStamp } : null;   // второй палец — уже не нажатие
     });
+    stage.addEventListener('pointerup', onTap);
     stage.addEventListener('pointermove', onMove);
     for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) stage.addEventListener(t, e => pts.delete(e.pointerId));
     stage.addEventListener('wheel', e => {
@@ -64,6 +68,20 @@
     apply();
   }
 
+  // Два коротких нажатия в одно место: приблизить к нему, а приближенное — вернуть целиком. Считаем сами:
+  // dblclick на телефонах с выключенным масштабом страницы приходит не всегда.
+  function onTap(e) {
+    const near = (a, d) => Math.hypot(e.clientX - a.x, e.clientY - a.y) < d;
+    const short = down && e.timeStamp - down.t < 300 && near(down, 10);
+    down = null;
+    if (!short) { tap = null; return; }
+    if (tap && e.timeStamp - tap.t < 350 && near(tap, 30)) {
+      tap = null;
+      zoomAt(e.clientX, e.clientY, s > 1 ? 1 / s : TAP_ZOOM);
+      apply();
+    } else tap = { x: e.clientX, y: e.clientY, t: e.timeStamp };
+  }
+
   // точка (cx, cy) экрана остаётся на месте
   function zoomAt(cx, cy, k) {
     const r = stage.getBoundingClientRect(), px = cx - r.left - r.width / 2, py = cy - r.top - r.height / 2;
@@ -83,7 +101,7 @@
   function open(src, alt) {
     if (!dlg) build();
     if (dlg.open) return;
-    pts.clear(); s = 1; x = y = 0;
+    pts.clear(); down = tap = null; s = 1; x = y = 0;
     img.hidden = false; note.hidden = true;
     img.alt = alt || 'Фото';
     img.src = src;

@@ -6,6 +6,8 @@ QR читается в телефоне (static/vendor/jsQR.js) — фото QR 
 Картинки в git не хранятся (чертежи OEM, снимки с водяными знаками), их загружает WeldTeam:
   схемы видов      — data/uploads/studs/views/<view_key>.<ext>      (A13T-top.jpg)
   вид шпилек       — data/uploads/studs/parts/<деталь>_<цвет>.<ext> (09170071_blue.png), для легенды.
+
+«Китайские шпильки» — записи без номера шпильки: только VIN и фото (таблица stud_china, в конце файла).
 """
 import io
 import os
@@ -281,6 +283,12 @@ def _station(scheme_code, label, own):
     return sm3.stud_station(scheme_code, label)
 
 
+def _set_line(d):
+    src = d['source'] if d['source'] in st.SOURCES else d.get('operator_line')
+    d['line'] = src if src in st.SOURCES else None
+    d['source_label'] = st.SOURCES.get(d['line'], '')
+
+
 def _row_out(r):
     d = dict(r)
     if not d.get('station'):                 # запись без станции (сделана до того, как станцию стали выводить) — выводим её
@@ -289,9 +297,7 @@ def _row_out(r):
     d['category_label'] = st.CATEGORIES.get(d['category'] or '', d['category'] or '')
     # источник — участок оператора: записанный в записи, у старых записей — текущий у оператора.
     # line — код из базы (FL / TRIM), по нему делит листы выгрузка; source_label — подпись на экране (BS / GA)
-    src = d['source'] if d['source'] in st.SOURCES else d.get('operator_line')
-    d['line'] = src if src in st.SOURCES else None
-    d['source_label'] = st.SOURCES.get(d['line'], '')
+    _set_line(d)
     # столбцы реестра цеха (Excel) — теми же словами, что в выгрузке
     d['model'] = sm3.SCHEME_MODEL.get(d['scheme_code'], d['scheme_code'])
     d['station_label'] = stud_export.STATION_LABEL.get(d['station'], d['station'])
@@ -575,4 +581,166 @@ def record_delete(rid):
             os.remove(os.path.join(_dir('photos'), os.path.basename(r['photo'])))
         except OSError:
             pass
+    return jsonify({'status': 'success', 'message': 'Запись удалена'})
+
+
+# ── «Китайские шпильки»: фото по VIN ────────────────────────────────────────
+# Шпилька без номера цеха: оператор даёт только VIN и фото, вид дефекта ставят при разборе. Записи — в своей
+# таблице (stud_china), поэтому в проценты, «Аналитику» и выгрузку в Excel не попадают.
+
+_CHINA_SQL = """
+    SELECT d.id, d.created_at, d.created_by, d.vin, d.vin_key, d.scheme_code, d.source, d.card_qr,
+           d.category, d.comment, d.reviewed_at, sc.title AS scheme_title,
+           TRIM(COALESCE(w.surname,'') || ' ' || COALESCE(w.name,'')) AS operator, w.stud_line AS operator_line,
+           TRIM(COALESCE(rw.surname,'') || ' ' || COALESCE(rw.name,'')) AS reviewer
+    FROM stud_china d
+    LEFT JOIN stud_scheme sc ON sc.code = d.scheme_code
+    LEFT JOIN worker w ON w.UniqueID = d.created_by
+    LEFT JOIN worker rw ON rw.UniqueID = d.reviewed_by
+"""
+
+
+def _china_out(r):
+    d = dict(r)
+    _set_line(d)
+    token = st.parse_card_qr(d.pop('card_qr'))['model_token']
+    # модели нет на сайте (схемы шпилек для неё нет) — как она названа в QR
+    d['model'] = sm3.SCHEME_MODEL.get(d['scheme_code'], d['scheme_code']) or token or ''
+    d['category_label'] = st.CATEGORIES.get(d['category'] or '', d['category'] or '')
+    d['week'] = stud_export.week_key(datetime.fromisoformat(d['created_at']).date())
+    d['has_photo'] = d['china'] = True
+    return d
+
+
+def _china(db, rid):
+    r = db.execute(_CHINA_SQL + ' WHERE d.id=?', (rid,)).fetchone()
+    return _china_out(r) if r else None
+
+
+@bp.route('/api/studs/china')
+def china_records():
+    """Записи «Китайские шпильки», новые сверху. Фильтры: vin (рабочий ключ), date_from/date_to (YYYY-MM-DD);
+    limit — не больше RECORDS_MAX, total — сколько записей подходит всего."""
+    where, args = [], []
+    for cond, value in (('d.vin_key = ?', st.vin_key(request.args.get('vin'))),
+                        ('d.created_at >= ?', request.args.get('date_from')),
+                        ('d.created_at < ?', request.args.get('date_to') and request.args['date_to'] + 'T99')):
+        if value:
+            where.append(cond)
+            args.append(value)
+    limit = max(1, min(request.args.get('limit', 300, type=int), RECORDS_MAX))
+    cond = ' WHERE ' + ' AND '.join(where) if where else ''
+    db = get_db()
+    rows = [_china_out(r) for r in db.execute(_CHINA_SQL + cond + ' ORDER BY d.id DESC LIMIT ?', (*args, limit))]
+    total = db.execute('SELECT COUNT(*) FROM stud_china d' + cond, args).fetchone()[0]
+    return jsonify({'status': 'success', 'records': rows, 'total': total})
+
+
+@bp.route('/api/studs/china', methods=['POST'])
+def china_create():
+    """Новая запись: VIN (как прочитан) и фото; scheme_code — если модель известна, card_qr — если был QR.
+    Фотографий одной машины может быть несколько. То же самое фото той же машины в течение
+    DUPLICATE_WINDOW_MINUTES — повтор отправки после обрыва связи, а не новая запись."""
+    uid = _ctx()[0]
+    raw_vin = (request.form.get('vin') or '').strip()
+    key = st.vin_key(raw_vin)
+    if not st.is_valid_vin(key):
+        return _err('VIN — 17 знаков: латинские буквы (кроме I, O, Q) и цифры')
+    card_qr = (request.form.get('card_qr') or '').strip()[:st.CARD_QR_MAX] or None
+    if card_qr and st.parse_card_qr(card_qr)['vin'] != key:
+        return _err('VIN не совпадает с QR — отсканируйте QR заново')
+    db = get_db()
+    scheme = (request.form.get('scheme_code') or '').strip() or None
+    if scheme and not db.execute('SELECT 1 FROM stud_scheme WHERE code=?', (scheme,)).fetchone():
+        return _err('Нет такой модели — обновите страницу')
+    f = request.files.get('photo')
+    if not f or not f.filename:
+        return _err('Сделайте фото шпильки')
+    data = f.read()
+    ext = _image_kind(data[:16])
+    if not ext:
+        return _err('Фото не похоже на снимок (нужен JPG/PNG/WEBP)')
+    folder = _dir('china')
+    for r in db.execute('SELECT id, photo FROM stud_china WHERE vin_key=? AND created_at>=?',
+                        (key, _ts_minus(st.DUPLICATE_WINDOW_MINUTES))).fetchall():
+        try:
+            with open(os.path.join(folder, r['photo']), 'rb') as old:
+                same = old.read() == data
+        except OSError:
+            same = False
+        if same:
+            return jsonify({'status': 'success', 'message': 'Это фото уже записано', 'duplicate': True,
+                            'record': _china(db, r['id'])})
+    fname = f'{uuid.uuid4().hex}{ext}'
+    path = os.path.join(folder, fname)
+    try:
+        with open(path, 'wb') as out:
+            out.write(data)
+        cur = db.execute('INSERT INTO stud_china (created_at, created_by, vin, vin_key, scheme_code, source, photo, card_qr) '
+                         'VALUES (?,?,?,?,?,?,?,?)',
+                         (_now(), uid, raw_vin, key, scheme, _operator_line(db, uid), fname, card_qr))
+        db.commit()
+        return jsonify({'status': 'success', 'message': 'Записано: китайская шпилька', 'record': _china(db, cur.lastrowid)})
+    except Exception as e:  # noqa: BLE001
+        db.rollback()
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        return api_error(e)
+
+
+@bp.route('/api/studs/china/<int:rid>/photo')
+def china_photo(rid):
+    r = get_db().execute('SELECT photo FROM stud_china WHERE id=?', (rid,)).fetchone()
+    p = r and os.path.join(_dir('china'), r['photo'])
+    if not p or not os.path.isfile(p):
+        return _err('Фото не найдено', 404)
+    return send_file(p, max_age=86400)
+
+
+@bp.route('/api/studs/china/<int:rid>', methods=['PATCH'])
+def china_review(rid):
+    """Разбор по фото: вид дефекта и комментарий. Права — как у разбора обычных записей."""
+    uid, dept, is_admin = _ctx()
+    if not st.can_review(dept, is_admin):
+        return _err('Разбирают записи ИТО и УЗК', 403)
+    body = request.get_json(silent=True) or {}
+    category = (body.get('category') or '').strip() or None
+    comment = (body.get('comment') or '').strip()[:500] or None
+    if category and category not in st.CATEGORIES:
+        return _err('Неизвестная категория')
+    reviewed = bool(category or comment)
+    db = get_db()
+    try:
+        cur = db.execute('UPDATE stud_china SET category=?, comment=?, reviewed_by=?, reviewed_at=? WHERE id=?',
+                         (category, comment, uid if reviewed else None, _now() if reviewed else None, rid))
+        db.commit()
+    except Exception as e:  # noqa: BLE001
+        db.rollback()
+        return api_error(e)
+    if not cur.rowcount:
+        return _err('Запись не найдена', 404)
+    return jsonify({'status': 'success', 'message': 'Сохранено', 'record': _china(db, rid)})
+
+
+@bp.route('/api/studs/china/<int:rid>', methods=['DELETE'])
+def china_delete(rid):
+    """Удалить ошибочную запись вместе с фото — только администратор, как у обычных записей."""
+    if not _ctx()[2]:
+        return _err('Удалить запись может только администратор', 403)
+    db = get_db()
+    r = db.execute('SELECT photo FROM stud_china WHERE id=?', (rid,)).fetchone()
+    if not r:
+        return _err('Запись не найдена', 404)
+    try:
+        db.execute('DELETE FROM stud_china WHERE id=?', (rid,))
+        db.commit()
+    except Exception as e:  # noqa: BLE001
+        db.rollback()
+        return api_error(e)
+    try:
+        os.remove(os.path.join(_dir('china'), r['photo']))
+    except OSError:
+        pass
     return jsonify({'status': 'success', 'message': 'Запись удалена'})

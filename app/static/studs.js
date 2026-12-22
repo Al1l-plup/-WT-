@@ -39,16 +39,19 @@
   let zoom = 1;
   let zoomChosen = false;        // масштаб по умолчанию выбирается один раз по ширине экрана
   let carRecords = [];
+  let carCn = [];                // «Китайские шпильки» этой машины
   let pendingPhoto = null;
   let sending = false;
   let logRows = [];
+  let cnRows = [];           // журнал «Китайские»: свои записи (/api/studs/china), в остальные вкладки не входят
+  let cnTotal = 0;
   let logSnap = null;        // запомнить поля фильтра, изменённые не человеком (период, сброс)
   let revRec = null;
   let lastLogId = null;      // строка журнала, из которой открыли запись: подсвечена после закрытия окна
 
   // qr — сырой текст QR карты (уходит с записью), token — модель из него (пусто: нижний QR или VIN руками),
-  // noScheme — модель знакома, но схемы шпилек для неё нет
-  function blank() { return { vin: '', vinKey: '', qr: '', token: '', noScheme: false, scheme: '', view: '', sels: [], cat: '', cam: 0, t: 0, recView: '3d' }; }
+  // noScheme — модель знакома, но схемы шпилек для неё нет; cn — «Китайские шпильки»: только VIN и фото
+  function blank() { return { vin: '', vinKey: '', qr: '', token: '', noScheme: false, scheme: '', view: '', sels: [], cat: '', cam: 0, t: 0, recView: '3d', cn: false }; }
   function save() { S.t = Date.now(); try { localStorage.setItem(STORE, JSON.stringify(S)); } catch { /* приватный режим */ } }
   function restore() {
     try {
@@ -321,6 +324,7 @@
   function showMap() {
     if (!has3d() || window.innerWidth >= 700) return;
     $('mapCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (S.cn) { mapFsWanted = false; return; }      // китайские: кнопка фото — под картой, во весь экран её не видно
     const w = mapWin();
     if (w && w.SM && w.SM.ready && w.SM.info().model === mapModelOf(S.scheme)) { mapFsWanted = false; w.SM.fullscreen(true); }
     else mapFsWanted = true;
@@ -329,6 +333,7 @@
   // Нажали шпильку в 3D (или номер в списке): номер на карте — номер цеха (label) в схеме этой машины.
   // Шпилька добавляется к выбранным (нажали ещё раз — снята): одна, две, три… — записываются вместе.
   function onMapPick(no) {
+    if (S.cn) return;                               // китайские: на модели шпилек нет, выбирать нечего
     const w = mapWin();
     if (!S.vinKey || !schemeByCode[S.scheme]) {     // машины ещё нет — сначала QR
       if (w && w.SM) w.SM.fullscreen(false);
@@ -353,12 +358,16 @@
     $('mapTitle').textContent = sc ? '3D · ' + sc.title : '3D-карта шпилек';
     $('viewMode').hidden = true;
     $('mapHint').textContent = 'Нажмите на шпильку, которой нет на машине (в 3D или номер в списке ниже). Повернуть — пальцем, приблизить — двумя пальцами.';
-    $('mapHint').hidden = !three;
+    $('mapHint').hidden = !three || S.cn;
     $('smBox').hidden = !three;
     $('mapNote').hidden = true;
     if (three) {
-      const src = '/studs/3d?ctx=record&lock=1' + FPSQ + '#' + mapModelOf(S.scheme);
-      if (src !== mapSrc) { mapSrc = src; mapFrame.src = src; }
+      const src = '/studs/3d?ctx=record&lock=1' + (S.cn ? '&empty=1' : '') + FPSQ + '#' + mapModelOf(S.scheme);
+      if (src !== mapSrc) {              // replace — без шага в истории: «назад» не вернёт прежнюю карту
+        const w = mapSrc && mapWin();
+        mapSrc = src;
+        if (w) w.location.replace(src); else mapFrame.src = src;
+      }
     }
     markMapDone();
   }
@@ -377,7 +386,7 @@
   function renderNums() {
     const w = mapWin(), box = $('mapNums');
     const info = w && w.SM && w.SM.ready ? w.SM.info() : null;
-    if (!info || $('mapCard').hidden || $('smBox').hidden) { box.hidden = true; return; }
+    if (!info || S.cn || $('mapCard').hidden || $('smBox').hidden) { box.hidden = true; return; }
     box.hidden = false;
     const cur = info.stations.find(x => x.k === info.station) || null;
     $('mapStations').innerHTML = `<button type="button" data-st="" aria-pressed="${!cur}">Весь кузов<span class="cnt">${info.nums.length}</span></button>` +
@@ -405,7 +414,11 @@
     const q = qr != null ? 'qr=' + encodeURIComponent(qr) : 'vin=' + encodeURIComponent(vin);
     const res = await fetch('/api/studs/vin?' + q).then(readJson);
     if (res.status !== 'success') throw new Error(res.message || 'VIN не принят');
+    const cn = S.cn;                 // QR снимают уже после кнопки «Китайские шпильки»
     forget();
+    S.cn = cn;
+    pendingPhoto = null;             // не ушедшее фото прежней машины к новой не относится
+    say($('cnStatus'), '', '');
     S.vin = res.vin || vin;          // сырой VIN: как в QR / как введён
     S.vinKey = res.vin_key;
     S.qr = qr || '';
@@ -418,6 +431,7 @@
     S.view = S.scheme ? (viewsOf(S.scheme)[0] || {}).view_key || '' : '';
     save();
     carRecords = [];
+    carCn = [];
     renderCar();
     loadCarRecords();
   }
@@ -449,6 +463,9 @@
 
   function renderCar() {
     const has = !!S.vinKey;
+    $('cnHead').hidden = !S.cn;
+    $('cnBtn').hidden = S.cn;
+    $('cnCard').hidden = !(S.cn && has);
     $('carEmpty').hidden = has;
     $('carSet').hidden = !has;
     if (!has) {
@@ -460,14 +477,14 @@
     }
     $('vinText').textContent = S.vinKey;   // на экране — стандартный вид; на сервер уходит как введено
     const sc = schemeByCode[S.scheme];
-    $('schemeText').innerHTML = sc ? `${esc(sc.title)} <small>· ${esc(sc.code)}</small>` : '';
-    $('schemePick').hidden = !!sc;
+    $('schemeText').innerHTML = sc ? `${esc(sc.title)} <small>· ${esc(sc.code)}</small>` : S.cn ? esc(S.token) : '';
+    $('schemePick').hidden = !!sc || (S.cn && S.noScheme);
     $('changeModelBtn').hidden = !sc;
     if (!sc) $('schemePickNote').innerHTML = pickNote();
     $('schemeBtns').innerHTML = C.schemes.map(s =>
       `<button class="btn btn-ghost" type="button" data-scheme="${esc(s.code)}">${esc(s.title)}<br><small class="text-muted">${esc(s.code)}</small></button>`).join('');
     // А-лист (картинки схем раздела) — по выбору или если 3D этой модели нет
-    const sheet = !!sc && !has3d();
+    const sheet = !!sc && !has3d() && !S.cn;
     $('schemeCard').hidden = !sheet;
     if (sheet) { renderViews(); renderMap(true); }
     renderCarRecords();
@@ -477,6 +494,7 @@
 
   // почему модель не определилась сама — и что сделать в следующий раз
   function pickNote() {
+    if (S.cn) return 'Модель не определилась. Фото можно сделать и так, а если выбрать модель, откроется её 3D:';
     if (S.noScheme) {
       return `Для модели <b>${esc(S.token)}</b> схемы шпилек на сайте нет. Сообщите WeldTeam. Если схема другой модели точно подходит — выберите её:`;
     }
@@ -674,7 +692,7 @@
   // ── запись: фото и отправка ────────────────────────────────────────────────
 
   function startPhoto(inputId) {
-    if (!S.cat) { $('catBtns').classList.add('need'); return; }
+    if (!S.cn && !S.cat) { $('catBtns').classList.add('need'); return; }
     S.cam = 1;                       // если Chrome выгрузят во время съёмки — увидим после перезапуска
     save();
     const inp = $(inputId);
@@ -686,7 +704,52 @@
     S.cam = 0;
     save();
     pendingPhoto = file;
-    await send();
+    await (S.cn ? sendCn() : send());
+  }
+
+  // «Китайские шпильки»: у шпильки нет номера цеха — оператор даёт только VIN и фото, вид дефекта ставят при
+  // разборе. Режим — до «Новой машины» или «обычная запись»; уже выбранная машина остаётся.
+  function setCn(on) {
+    if (sending) return;
+    Object.assign(S, { cn: on, sels: [], cat: '', cam: 0 });
+    pendingPhoto = null;
+    save();
+    say($('cnStatus'), '', '');
+    renderCar();
+    loadCarRecords();
+  }
+
+  async function sendCn() {
+    if (sending || !pendingPhoto || !S.vinKey) return;
+    sending = true;
+    const key = S.vinKey, btns = ['cnPhotoBtn', 'cnGalleryBtn'];
+    btns.forEach(id => { $(id).disabled = true; });
+    say($('cnStatus'), 'info', 'Отправляю фото…');
+    const fail = html => {
+      if (S.vinKey === key) { say($('cnStatus'), 'danger', html + ' <button class="btn btn-sm btn-primary" type="button" id="cnRetry">Отправить ещё раз</button>'); return; }
+      pendingPhoto = null;           // уже другая машина — повторять с её VIN нельзя
+      toast(`Фото китайской шпильки машины ${key} не записано`, true);
+    };
+    try {
+      const fd = new FormData();
+      fd.append('vin', S.vin);
+      if (S.scheme) fd.append('scheme_code', S.scheme);
+      if (S.qr) fd.append('card_qr', S.qr);
+      fd.append('photo', await shrinkPhoto(pendingPhoto));
+      const res = await fetch('/api/studs/china', { method: 'POST', body: fd }).then(readJson);
+      if (res.status !== 'success') { fail(esc(res.message || 'Не записано.')); return; }
+      pendingPhoto = null;
+      toast((res.duplicate ? '' : '✓ ') + res.message);
+      if (S.vinKey !== key) return;
+      say($('cnStatus'), '', '');
+      if (!carCn.some(r => r.id === res.record.id)) carCn.unshift(res.record);
+      renderCarRecords();
+    } catch {
+      fail('Нет связи с сервером — фото не записано.');
+    } finally {
+      sending = false;
+      btns.forEach(id => { $(id).disabled = false; });
+    }
   }
 
   async function send() {
@@ -742,29 +805,39 @@
   }
 
   async function loadCarRecords() {
-    if (!S.vinKey) return;
+    const key = S.vinKey, cn = S.cn;
+    if (!key) return;
     try {
-      const r = await fetch('/api/studs/records?limit=100&vin=' + encodeURIComponent(S.vinKey)).then(readJson);
-      if (r.status === 'success') { carRecords = r.records; renderCarRecords(); refreshMarks(); }
+      const r = await fetch(`/api/studs/${cn ? 'china' : 'records'}?limit=100&vin=` + encodeURIComponent(key)).then(readJson);
+      if (r.status !== 'success' || key !== S.vinKey) return;
+      if (cn) carCn = r.records; else carRecords = r.records;
+      renderCarRecords();
+      refreshMarks();
     } catch { /* оффлайн — список подтянется позже */ }
   }
 
   const canDelete = () => !!(C && C.is_admin);   // записи удаляет только администратор
 
   function renderCarRecords() {
-    const card = $('carRecordsCard');
-    card.hidden = !S.vinKey || !carRecords.length;
-    $('carRecords').innerHTML = carRecords.map(r =>
-      `<li><span><b>${esc(r.stud_label)}</b> ·${esc(fmtTime(r.created_at))} · ${esc(r.operator || '')}</span>
+    const card = $('carRecordsCard'), rows = S.cn ? carCn : carRecords;
+    card.hidden = !S.vinKey || !rows.length;
+    $('carRecords').innerHTML = rows.map(r =>
+      `<li><span><b>${r.china ? 'Китайская шпилька' : esc(r.stud_label)}</b> ·${esc(fmtTime(r.created_at))} · ${esc(r.operator || '')}</span>
          ${canDelete() ? `<button class="btn btn-ghost btn-sm" type="button" data-del="${r.id}">Удалить</button>` : ''}</li>`).join('');
   }
 
-  async function deleteRecord(id, after) {
+  // запись журнала или «Китайская шпилька» (china) — свои адреса, номера записей у них могут совпасть
+  const recUrl = r => `/api/studs/${r.china ? 'china' : 'records'}/${r.id}`;
+  const rowId = r => (r.china ? 'c' : '') + r.id;
+  const photoAlt = r => r.china ? 'Фото китайской шпильки' : `Фото шпильки ${r.stud_label}`;
+
+  async function deleteRecord(rec, after) {
     if (!confirm('Удалить эту запись вместе с фото?')) return false;
-    const r = await fetch('/api/studs/records/' + id, { method: 'DELETE' }).then(readJson).catch(() => ({ status: 'error', message: 'Нет связи с сервером' }));
+    const r = await fetch(recUrl(rec), { method: 'DELETE' }).then(readJson).catch(() => ({ status: 'error', message: 'Нет связи с сервером' }));
     if (r.status !== 'success') { toast(r.message || 'Не удалено', true); return false; }
-    carRecords = carRecords.filter(x => x.id !== id);
-    logRows = logRows.filter(x => x.id !== id);
+    const left = rows => rows.filter(x => x.id !== rec.id);
+    if (rec.china) { carCn = left(carCn); cnRows = left(cnRows); cnTotal--; }
+    else { carRecords = left(carRecords); logRows = left(logRows); }
     toast('Запись удалена');
     if (after) after();
     return true;
@@ -782,6 +855,7 @@
     ga: r => r.line === 'TRIM',
     bs: r => r.line === 'FL',
     done: r => !!r.reviewed_at,
+    cn: () => false,                  // «Китайские» — не из этих записей, а свои: cnRows
     none: r => !r.line,
   };
   // val — значение для галочек, сортировки и поиска; sort — свой ключ сортировки (время — до минуты, фильтр — по дню)
@@ -808,21 +882,26 @@
   let logTotal = 0;                    // подходит записей на сервере: больше загруженных — журнал об этом говорит
   let logShown = LOG_PAGE;
 
-  const tabRows = () => logRows.filter(LOG_TABS[LTAB]);
+  const rowsOf = tab => tab === 'cn' ? cnRows : logRows.filter(LOG_TABS[tab]);
+  const tabRows = () => rowsOf(LTAB);
+  // у китайской шпильки нет номера, расположения и предполагаемого источника — этих столбцов на её вкладке нет
+  // (studs.html: .sp-log.cn), их фильтры и сортировка на ней не действуют
+  const CN_NO = ['psrc', 'station', 'qty', 'stud'];
+  const tabCols = () => LTAB === 'cn' ? LOG_COLS.filter(c => !CN_NO.includes(c.k)) : LOG_COLS;
 
   // поиск — по всему, что видно в строке и в её подсказках: дата и так («22.12.2026»), и как в базе
   function logHay(r) {
     const d = r.created_at || '';
-    return LOG_COLS.map(c => c.k === 'photo' || c.k === 'qty' ? '' : c.val(r))
+    return tabCols().map(c => c.k === 'photo' || c.k === 'qty' ? '' : c.val(r))
       .concat(fmtTime(d), `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}`, r.scheme_title || '', r.view_title || '', r.comment || '')
       .join('\n').toLowerCase();
   }
 
   function viewRows() {
-    let rows = tabRows().filter(r => LOG_COLS.every(c => !LFILT[c.k] || LFILT[c.k].has(String(c.val(r)))));
+    let rows = tabRows().filter(r => tabCols().every(c => !LFILT[c.k] || LFILT[c.k].has(String(c.val(r)))));
     const q = $('fQ').value.trim().toLowerCase();
     if (q) rows = rows.filter(r => logHay(r).includes(q));
-    const c = window.ColFilter && LSORT.col && logCol(LSORT.col);
+    const c = window.ColFilter && LSORT.col && tabCols().find(x => x.k === LSORT.col);
     if (c) {
       const key = c.sort || c.val;
       rows = rows.slice().sort((a, b) => ColFilter.compare(key(a), key(b), c.num, LSORT.dir));
@@ -918,22 +997,24 @@
     loadLog();
   }
 
-  function logQuery() {
+  function logQuery(kind) {
     const p = new URLSearchParams({ status: 'all', limit: String(LOG_LOAD) });
     if ($('fFrom').value) p.set('date_from', $('fFrom').value);
     if ($('fTo').value) p.set('date_to', $('fTo').value);
-    return '/api/studs/records?' + p.toString();
+    return `/api/studs/${kind}?` + p.toString();
   }
 
   let logAsk = 0;   // ответ на прежний период, пришедший позже нового, не показываем
   async function loadLog() {
     const ask = ++logAsk;
     try {
-      const r = await fetch(logQuery()).then(readJson);
+      const [r, cn] = await Promise.all(['records', 'china'].map(k => fetch(logQuery(k)).then(readJson)));
       if (ask !== logAsk) return;
-      if (r.status !== 'success') throw new Error(r.message);
+      if (r.status !== 'success' || cn.status !== 'success') throw new Error(r.message || cn.message);
       logRows = r.records;
       logTotal = r.total;
+      cnRows = cn.records;
+      cnTotal = cn.total;
       logShown = LOG_PAGE;
       renderLog();
       if (!$('fFrom').value && !$('fTo').value) setNewCount(logRows.filter(LOG_TABS.new).length);
@@ -946,7 +1027,7 @@
   function renderLogTabs() {
     if (LTAB === 'none' && !logRows.some(LOG_TABS.none)) LTAB = 'all';   // всем задали BS / GA — вкладки больше нет
     document.querySelectorAll('#logTabs .dtab').forEach(b => {
-      const n = logRows.filter(LOG_TABS[b.dataset.tab]).length, on = b.dataset.tab === LTAB;
+      const n = rowsOf(b.dataset.tab).length, on = b.dataset.tab === LTAB;
       b.querySelector('.cnt').textContent = n;
       b.classList.toggle('active', on);
       b.setAttribute('aria-pressed', String(on));
@@ -963,21 +1044,23 @@
     const parts = [...CAT_ORDER, ''].filter(k => cnt[k]).map(k => `${esc(C.categories[k] || 'категория не указана')} — <b>${cnt[k]}</b>`);
     const all = tabRows().length;
     $('logSum').hidden = false;
-    $('logSum').innerHTML = `Дефектов ${period}: <b>${rows.length}</b>${rows.length < all ? ` из ${all}` : ''}${parts.length ? ` (${parts.join(' · ')})` : ''}`;
+    $('logSum').innerHTML = `${LTAB === 'cn' ? 'Китайских шпилек' : 'Дефектов'} ${period}: <b>${rows.length}</b>${rows.length < all ? ` из ${all}` : ''}${parts.length ? ` (${parts.join(' · ')})` : ''}${LTAB === 'cn' ? '. В проценты, «Аналитику» и Excel не входят' : ''}`;
   }
 
   function renderLogMore(n) {
     const parts = [];
     if (n > logShown) parts.push(`<button class="btn btn-ghost btn-sm" type="button" id="logNext">Показать ещё ${Math.min(LOG_PAGE, n - logShown)}</button><span>Показано ${logShown} из ${n}</span>`);
-    if (logTotal > logRows.length) parts.push(`<span>Загружены последние ${logRows.length} записей из ${logTotal}, числа на вкладках — по ним. Более ранние — задайте «С даты / По дату».</span>`);
+    const [total, got] = LTAB === 'cn' ? [cnTotal, cnRows.length] : [logTotal, logRows.length];
+    if (total > got) parts.push(`<span>Загружены последние ${got} записей из ${total}, числа на вкладках — по ним. Более ранние — задайте «С даты / По дату».</span>`);
     $('logMore').hidden = !parts.length;
     $('logMore').innerHTML = parts.join('');
   }
 
   function renderLog() {
-    const body = $('logBody'), rows = viewRows();
-    renderLogHead();
     renderLogTabs();
+    const body = $('logBody'), rows = viewRows();
+    document.querySelector('table.sp-log').classList.toggle('cn', LTAB === 'cn');
+    renderLogHead();
     renderLogSum(rows);
     renderLogMore(rows.length);
     updateFilterCount(rows.length);
@@ -991,15 +1074,15 @@
     // .lng — на компьютере, .sht — в строке телефона (studs.html); фото на телефоне — только в окне записи
     const compact = compactMQ.matches;
     // № — место строки в том порядке, что сейчас на экране: сортировка и фильтр нумеруют заново
-    body.innerHTML = rows.slice(0, logShown).map((r, i) => `<tr data-id="${r.id}" tabindex="0" aria-haspopup="dialog"${r.id === lastLogId ? ' class="board-row-active"' : ''}>
+    body.innerHTML = rows.slice(0, logShown).map((r, i) => `<tr data-id="${rowId(r)}" tabindex="0" aria-haspopup="dialog"${rowId(r) === lastLogId ? ' class="board-row-active"' : ''}>
       <td class="rn">${i + 1}</td>
       <td data-col="line">${esc(r.source_label || '—')}</td>
       <td data-col="vin" title="${esc(r.vin)}"><span style="font-family:ui-monospace,Consolas,monospace">${esc(r.vin)}</span></td>
-      <td data-col="model" title="${esc(r.scheme_title || '')}">${esc(r.model)}</td>
+      <td data-col="model" title="${esc(r.scheme_title || '')}">${esc(r.model || '—')}</td>
       <td data-col="when"><span class="lng">${esc(fmtDay(r.created_at))}</span><span class="sht">${esc(fmtShort(r.created_at))}</span></td>
       <td data-col="week" title="${esc(r.week)}">${esc(r.week.slice(5))}</td>
       <td data-col="cat"${r.reviewed_at ? '' : ' title="не разобрано"'}>${r.reviewed_at ? '' : '<i class="sp-new"></i>'}${r.category ? esc(r.category_label) : '—'}</td>
-      <td data-col="photo">${r.has_photo && !compact ? `<img class="sp-thumb" loading="lazy" src="/api/studs/records/${r.id}/photo" alt="Фото шпильки ${esc(r.stud_label)}">` : (r.has_photo ? '📷' : '—')}</td>
+      <td data-col="photo">${r.has_photo && !compact ? `<img class="sp-thumb" loading="lazy" src="${recUrl(r)}/photo" alt="${esc(photoAlt(r))}">` : (r.has_photo ? '📷' : '—')}</td>
       <td data-col="psrc"${r.probable_source ? '' : ' class="auto" title="Поставлен сайтом по категории дефекта — выбрать другой можно в окне записи"'}>${esc(r.probable_source_label)}</td>
       <td data-col="station" title="${esc(r.station_label || '')}">${esc(r.station_label || '—')}</td>
       <td data-col="qty">1</td>
@@ -1009,16 +1092,16 @@
 
   // «Фильтры · N» на телефоне: сколько условий сужают список (поиск и вкладка видны и так)
   function updateFilterCount(shown) {
-    const cols = Object.keys(LFILT).length, dated = $('fFrom').value || $('fTo').value ? 1 : 0;
-    const n = cols + dated + (LSORT.col ? 1 : 0);
+    const own = tabCols(), cols = own.filter(c => LFILT[c.k]).length, dated = $('fFrom').value || $('fTo').value ? 1 : 0;
+    const n = cols + dated + (own.some(c => c.k === LSORT.col) ? 1 : 0);
     $('fCount').textContent = n ? '· ' + n : '';
     const clear = $('fClearAll');
     clear.textContent = cols ? `✕ Сбросить все фильтры (${cols})` : '✕ Сбросить все фильтры';
     clear.disabled = !(n || $('fQ').value.trim());
     // телефон: сортировка и фильтры столбцов — в этом же окне, шапка таблицы там занята шириной колонок
-    $('fSort').innerHTML = '<option value="">— новые сверху —</option>' + LOG_COLS.flatMap(c => [1, -1].map(d =>
+    $('fSort').innerHTML = '<option value="">— новые сверху —</option>' + own.flatMap(c => [1, -1].map(d =>
       `<option value="${c.k}:${d}"${LSORT.col === c.k && LSORT.dir === d ? ' selected' : ''}>${esc(colName(c.k))} ${d === 1 ? '▲' : '▼'}</option>`)).join('');
-    $('fColBtns').innerHTML = LOG_COLS.map(c => `<button type="button" class="btn btn-ghost${LFILT[c.k] ? ' on' : ''}" data-col="${c.k}">${esc(colName(c.k))}${LFILT[c.k] ? ' · ' + LFILT[c.k].size : ''} <span aria-hidden="true">▾</span></button>`).join('');
+    $('fColBtns').innerHTML = own.map(c => `<button type="button" class="btn btn-ghost${LFILT[c.k] ? ' on' : ''}" data-col="${c.k}">${esc(colName(c.k))}${LFILT[c.k] ? ' · ' + LFILT[c.k].size : ''} <span aria-hidden="true">▾</span></button>`).join('');
     $('fToggle').title = `В списке: ${shown}`;
   }
 
@@ -1105,15 +1188,17 @@
   // Диалог разбора: «назад» на Android закрывает диалог, а не уводит со страницы.
   function openReview(rec) {
     revRec = rec;
-    lastLogId = rec.id;
+    lastLogId = rowId(rec);
     const dlg = $('revDlg');
-    $('revTitle').textContent = `Шпилька ${rec.stud_label} ·${rec.scheme_title || rec.scheme_code}`;
-    $('revPhoto').src = rec.has_photo ? `/api/studs/records/${rec.id}/photo` : '';
+    const model = rec.scheme_title || rec.scheme_code || rec.model || '—';
+    $('revTitle').textContent = rec.china ? `Китайская шпилька · ${model}` : `Шпилька ${rec.stud_label} ·${model}`;
+    $('revPhoto').src = rec.has_photo ? recUrl(rec) + '/photo' : '';
+    $('revPsrc').closest('.fgroup').hidden = !!rec.china;
     $('revPhotoBtn').hidden = !rec.has_photo;
     const info = [['GA / BS', rec.source_label || '— (у оператора не задано BS / GA)'], ['VIN код', rec.vin],
-      ['Модель', `${rec.model} · ${rec.scheme_title || rec.scheme_code}`], ['Дата выявления', `${fmtDay(rec.created_at)} · ${rec.week.slice(5)}`],
-      ['Расположение', rec.station_label || '—'],
-      ['Исполнитель', rec.operator || '—'], ['Вид', rec.view_title], ['Артикул', rec.part]];
+      ['Модель', rec.model && rec.model !== model ? `${rec.model} · ${model}` : model], ['Дата выявления', `${fmtDay(rec.created_at)} · ${rec.week.slice(5)}`],
+      ...(rec.china ? [] : [['Расположение', rec.station_label || '—']]),
+      ['Исполнитель', rec.operator || '—'], ...(rec.china ? [] : [['Вид', rec.view_title], ['Артикул', rec.part]])];
     if (rec.reviewed_at) info.push(['Разобрал', `${rec.reviewer || '—'} · ${fmtTime(rec.reviewed_at)}`]);
     $('revInfo').innerHTML = info.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v || '—')}</dd>`).join('');
     const opts = (map, cur, order) => '<option value="">— не выбрано —</option>' +
@@ -1126,7 +1211,7 @@
     ['revCat', 'revPsrc', 'revComment'].forEach(id => { $(id).disabled = !can; });
     $('revSave').hidden = !can;
     $('revDelete').hidden = !canDelete();
-    say($('revStatus'), 'info', can ? '' : 'Категорию и источник ставят ИТО и УЗК.');
+    say($('revStatus'), 'info', can ? '' : rec.china ? 'Категорию ставят ИТО и УЗК.' : 'Категорию и источник ставят ИТО и УЗК.');
     if (!dlg.open) {
       dlg.showModal();
       history.pushState({ studsDlg: 1 }, '');
@@ -1150,9 +1235,10 @@
     if (btn.disabled || !revRec) return;
     btn.disabled = true;
     try {
-      const res = await fetch('/api/studs/records/' + revRec.id, {
+      const review = { category: $('revCat').value, comment: $('revComment').value };
+      const res = await fetch(recUrl(revRec), {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ category: $('revCat').value, probable_source: $('revPsrc').value, comment: $('revComment').value }),
+        body: JSON.stringify(revRec.china ? review : { ...review, probable_source: $('revPsrc').value }),
       }).then(readJson);
       if (res.status !== 'success') { say($('revStatus'), 'danger', esc(res.message || 'Не сохранено')); return; }
       toast('Сохранено');
@@ -1272,8 +1358,11 @@
     });
     $('newCarBtn').addEventListener('click', () => {
       forget();
+      pendingPhoto = null;
       carRecords = [];
+      carCn = [];
       say($('qrStatus'), '', '');
+      say($('cnStatus'), '', '');
       renderCar();
       window.scrollTo({ top: 0 });
     });
@@ -1342,10 +1431,16 @@
       if (f) onPhotoFile(f); else { S.cam = 0; save(); }
     }));
     $('selCancelBtn').addEventListener('click', clearPicks);
+    $('cnBtn').addEventListener('click', () => setCn(true));
+    $('cnOff').addEventListener('click', () => setCn(false));
+    $('cnPhotoBtn').addEventListener('click', () => startPhoto('filePhotoCam'));
+    $('cnGalleryBtn').addEventListener('click', () => startPhoto('filePhotoGal'));
+    $('cnStatus').addEventListener('click', e => { if (e.target.id === 'cnRetry') sendCn(); });
     $('sendStatus').addEventListener('click', e => { if (e.target.id === 'retryBtn') send(); });
     $('carRecords').addEventListener('click', e => {
       const b = e.target.closest('[data-del]');
-      if (b) deleteRecord(+b.dataset.del, () => { renderCarRecords(); refreshMarks(); });
+      const rec = b && (S.cn ? carCn : carRecords).find(r => r.id === +b.dataset.del);
+      if (rec) deleteRecord(rec, () => { renderCarRecords(); refreshMarks(); });
     });
 
     ['fFrom', 'fTo'].forEach(id => $(id).addEventListener('change', loadLog));
@@ -1384,7 +1479,7 @@
       if (e.target.matches('.sp-thumb')) { PhotoZoom.open(e.target.src, e.target.alt); return; }   // маленькое фото — сразу крупно
       const tr = e.target.closest('tr[data-id]');
       if (!tr) return;
-      const rec = logRows.find(r => r.id === +tr.dataset.id);
+      const rec = tabRows().find(r => rowId(r) === tr.dataset.id);
       if (rec) openReview(rec);
     });
     // файла фото на сервере нет — слово вместо значка «битая картинка» (error не всплывает — ловим по пути вниз)
@@ -1393,7 +1488,7 @@
       if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('tr[data-id]')) { e.preventDefault(); e.target.click(); }
     });
     $('revClose').addEventListener('click', closeReview);
-    $('revPhotoBtn').addEventListener('click', () => PhotoZoom.open($('revPhoto').src, `Фото шпильки ${revRec.stud_label}`));
+    $('revPhotoBtn').addEventListener('click', () => PhotoZoom.open($('revPhoto').src, photoAlt(revRec)));
     $('revDlg').addEventListener('cancel', e => { e.preventDefault(); closeReview(); });
     window.addEventListener('popstate', closeDialogs);
     $('volOpen').addEventListener('click', openVolumes);
@@ -1410,7 +1505,7 @@
       if (tr) { tr.focus({ preventScroll: true }); tr.scrollIntoView({ block: 'nearest' }); }
     });
     $('revDelete').addEventListener('click', async () => {
-      if (revRec && await deleteRecord(revRec.id)) { closeReview(); renderLog(); }
+      if (revRec && await deleteRecord(revRec)) { closeReview(); renderLog(); }
     });
     $('imgUpload').addEventListener('click', uploadImages);
     $('tokenList').addEventListener('click', e => {
@@ -1445,7 +1540,8 @@
     initMap();
 
     const prev = restore();
-    if (prev && prev.vinKey) {
+    const CAM_LOST = 'Страница перезапустилась во время съёмки — телефону не хватило памяти. Снимите ещё раз или сфотографируйте камерой телефона и выберите фото из галереи.';
+    if (prev && (prev.vinKey || prev.cn)) {
       S = prev;
       if (S.scheme && !schemeByCode[S.scheme]) S.scheme = '';
       if (!Array.isArray(S.sels)) S.sels = S.sel ? [S.sel] : [];   // сохранено прежней версией (одна шпилька)
@@ -1453,8 +1549,8 @@
       S.sels = S.sels.filter(n => studByNo[n]);
       renderCar();
       loadCarRecords();
-      if (S.sels.length && S.cam) {
-        openSheet('Страница перезапустилась во время съёмки — телефону не хватило памяти. Снимите ещё раз или сфотографируйте камерой телефона и выберите фото из галереи.');
+      if ((S.cn || S.sels.length) && S.cam) {
+        if (S.cn) say($('cnStatus'), 'warn', CAM_LOST); else openSheet(CAM_LOST);
         S.cam = 0;
         save();
       }

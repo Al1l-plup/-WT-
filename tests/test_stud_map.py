@@ -438,7 +438,8 @@ def test_studs_page_uses_new_map(app, client):
     with open(os.path.join(app.static_folder, 'studs.js'), encoding='utf-8') as f:
         js = f.read()
     # 3D — только когда машина выбрана и у модели есть 3D; до QR — кнопка «3D-карта шпилек» в шапке
-    assert "$('mapCard').hidden = !three;" in js and "'/studs/3d?ctx=record&lock=1' + FPSQ + '#' + mapModelOf(S.scheme)" in js
+    assert "$('mapCard').hidden = !three;" in js
+    assert "'/studs/3d?ctx=record&lock=1' + (S.cn ? '&empty=1' : '') + FPSQ + '#' + mapModelOf(S.scheme)" in js
     assert 'href="/studs/3d"' in page
     # «Шпильки» открываются на «Записать»; «Журнал» — по ссылке /studs#log
     assert "const tab = location.hash === '#log' ? 'log' : 'rec';" in js and 'TAB_STORE' not in js

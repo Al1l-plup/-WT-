@@ -20,7 +20,7 @@
   <link rel="prefetch" href="/studs/3d/js/vendor/three-r180/addons/loaders/GLTFLoader.js">
   <link rel="prefetch" href="/studs/3d/js/vendor/three-r180/addons/libs/meshopt_decoder.module.js">
   <link rel="prefetch" href="/studs/3d/js/vendor/three-r180/addons/utils/BufferGeometryUtils.js">
-  <link rel="prefetch" href="/studs/3d/js/studmap3d.js?v=18">
+  <link rel="prefetch" href="/studs/3d/js/studmap3d.js?v=19">
   <link rel="prefetch" href="/studs/3d/js/studmap3d-bvh.js?v=2">
   <link rel="prefetch" href="/static/studmap3d-loader.js?v=4">
   <script src="/static/theme.js"></script>
@@ -85,6 +85,9 @@
     .sp-selhead{display:flex;gap:12px;align-items:center}
     .sp-selhead .lg-pic{width:44px;height:54px}
     .sp-sheet{position:sticky;bottom:0;z-index:50;background:var(--card);border:1px solid var(--accent);border-radius:var(--r) var(--r) 0 0;padding:12px 14px calc(12px + env(safe-area-inset-bottom));box-shadow:0 -6px 20px rgba(0,0,0,.35);margin:0 -2px}
+    .sp-cnhead{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 12px;margin-bottom:10px;font-size:16px}
+    .sp-cnbtn{min-height:44px;margin-top:12px}
+    .sp-cn{margin-bottom:1rem}
     .sp-sheet h3{font-size:17px;margin-bottom:2px}
     .sp-sheet .meta{color:var(--muted);font-size:13px;margin-bottom:10px}
     /* вид дефекта — до фото: выбрал → фото → запись сразу уходит */
@@ -157,6 +160,8 @@
     #revForm .g2{gap:.75rem;margin-bottom:.75rem} #revForm .g2 .fgroup{margin-bottom:0}
     .sp-log .auto{color:var(--muted)}             /* источник поставил сайт, человек не выбирал */
     .sp-log .empty-row td{white-space:normal}
+    /* вкладка «Китайские»: столбцов, которых у такой записи нет, не показываем (studs.js: CN_NO) */
+    .sp-log.cn [data-col=psrc],.sp-log.cn [data-col=station],.sp-log.cn [data-col=qty],.sp-log.cn [data-col=stud]{display:none}
     /* точка — запись ещё не разобрана (та же, что на вкладке) */
     .sp-new{display:inline-block;flex:none;width:7px;height:7px;border-radius:50%;background:var(--warn,#d29922);vertical-align:middle}
     .sp-log .sp-new{margin-right:5px}
@@ -340,6 +345,7 @@
   <!-- ── Запись (оператор) ── -->
   <section id="tabRec" role="tabpanel" aria-labelledby="tabRecBtn">
     <div class="card" id="carCard">
+      <div class="sp-cnhead" id="cnHead" hidden><b>Китайские шпильки</b><button class="linkish" type="button" id="cnOff">обычная запись</button></div>
       <div id="carEmpty">
         <button class="btn btn-primary btn-full sp-big" type="button" id="qrBtn">📷 Сфотографировать QR</button>
         <p class="note">Снимите крупно <b>верхний QR</b> на контрольной карте (справа, «Multifilling + OTTC QR») — по нему сайт узнаёт VIN и модель. Фото QR никуда не отправляется — телефон только читает код.</p>
@@ -365,6 +371,7 @@
           <button class="linkish" type="button" id="changeModelBtn">сменить модель</button>
         </div>
       </div>
+      <button class="btn btn-ghost btn-full sp-cnbtn" type="button" id="cnBtn">Китайские шпильки</button>
     </div>
 
     <div class="card" id="mapCard" hidden>
@@ -400,6 +407,15 @@
       <div class="sp-mapwrap" id="mapWrap"><div class="sp-map" id="map"></div></div>
       <div class="sp-legend" id="legend" aria-label="Какие шпильки на этом виде"></div>
       <p class="note">Нажмите на кружок шпильки, которой нет на машине.</p>
+    </div>
+
+    <!-- «Китайские шпильки»: шпилька без номера цеха — только фото, вид дефекта ставят при разборе -->
+    <div class="sp-sheet sp-cn" id="cnCard" hidden>
+      <button class="btn btn-primary btn-full sp-big" type="button" id="cnPhotoBtn">📷 Фото китайской шпильки</button>
+      <div class="sp-links">
+        <button class="linkish" type="button" id="cnGalleryBtn">выбрать из галереи</button> · можно несколько фото
+      </div>
+      <div class="sp-status" id="cnStatus" role="status" aria-live="polite"></div>
     </div>
 
     <div class="card sp-car" id="carRecordsCard" hidden>
@@ -444,6 +460,7 @@
         <button type="button" class="dtab" data-tab="ga">GA <span class="cnt">0</span></button>
         <button type="button" class="dtab" data-tab="bs">BS <span class="cnt">0</span></button>
         <button type="button" class="dtab" data-tab="done"><span class="lng">✓ Разобранные</span><span class="sht">Разобр.</span> <span class="cnt">0</span></button>
+        <button type="button" class="dtab" data-tab="cn" title="Кнопка «Китайские шпильки»: фото по VIN без номера шпильки. В проценты, «Аналитику» и Excel не входят">Китайские <span class="cnt">0</span></button>
         <button type="button" class="dtab" data-tab="none" title="У оператора не задано BS / GA — ставит администратор на «Пользователях»" hidden>⚠ Без GA / BS <span class="cnt">0</span></button>
       </div>
       <div class="sp-filters" id="logFilters">
@@ -540,7 +557,7 @@
 <script src="/static/page-state.js?v=1"></script>
 <script src="/static/col-resize.js?v=1"></script>
 <script src="/static/col-filter.js?v=1"></script>
-<script src="/static/photo-zoom.js?v=1"></script>
-<script src="/static/studs.js?v=39"></script>
+<script src="/static/photo-zoom.js?v=2"></script>
+<script src="/static/studs.js?v=40"></script>
 </body>
 </html>

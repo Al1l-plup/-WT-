@@ -16,6 +16,8 @@ const ASM=MI.assemblies||[];
 // on the site the same map sits in a frame: ctx 'record' («Шпильки» → «Записать»: tap a stud → the page records it)
 // or 'analytics' («Аналитика» → «Шпильки»: studs coloured by defects from the journal); the page talks to window.SM
 const CTX=window.STUDMAP_CTX||'',REC=CTX==='record';
+// «Китайские шпильки» (&empty=1): the bare body — no studs, numbers or fasteners, nothing to pick
+const EMPTY=!!window.STUDMAP_EMPTY;
 let DONE=new Set(),PICK=new Set();const changeCbs=[];const changed=()=>changeCbs.forEach(f=>{try{f()}catch(e){console.warn(e)}});
 // neutral body colours (no blue): silver or wet asphalt; studs are gold so they stand out on either
 const SHADE={asphalt:['#6a6f75','#71767c','#666b71','#6d7278','#63686e'],silver:['#b4b9bf','#bbc0c6','#aeb3b9','#b8bdc3','#b1b6bc']};
@@ -23,7 +25,7 @@ const BODY={asphalt:{c:ASM.map((a,i)=>SHADE.asphalt[i%5]),hw:'#43474c',m:.3,r:.4
 let body='silver';try{body=localStorage.getItem('studmap-body2')||'silver'}catch(e){}if(!BODY[body])body='silver';
 const asmName=k=>(ASM.find(a=>a.k===k)||{}).n||k;
 const KIND={reg:{n:'Шпильки по реестру',o:'Шпилька по реестру',c:'#c9961e',s:0},stud:{n:'Крепёж из CAD (кандидаты)',o:'Крепёж из CAD',c:'#c9b86a',s:8},nut:{n:'Гайки из CAD',o:'Гайка из CAD',c:'#4fc1c6',s:7},weld:{n:'Точки контактной сварки',o:'Точка контактной сварки',c:'#e8452c',s:5},manual:{n:'Свои точки',o:'Своя точка',c:'#9aa8ff',s:10}};
-const layers={reg:true,stud:false,nut:false,weld:false,manual:true};
+const layers={reg:!EMPTY,stud:false,nut:false,weld:false,manual:!EMPTY};
 const catName=c=>String(c).split(' / ')[0];
 const pl=(n,a,b,c)=>{const m=n%10,h=n%100;return m===1&&h!==11?a:m>=2&&m<=4&&(h<12||h>14)?b:c};
 let STUDS={stations:{},studs:[],notes:{}},station='',labelsOn=true,onlyDef=false,occPending=true,moveT=0;const cadUsed=new Set();
@@ -174,7 +176,7 @@ function addModel(k,g){
   for(const [kind,list] of Object.entries(parts)){if(!list.length)continue;
     const merged=list.length>1?mergeGeometries(list,false):list[0];if(merged!==list[0])list.forEach(x=>x.dispose());
     const hw=kind==='hw',cg=creased(merged,hw?40:35);merged.dispose();cg.computeBoundingSphere();
-    const mesh=new THREE.Mesh(cg,hw?hwMat:mats[k]);mesh.matrixAutoUpdate=false;mesh.userData.asm=k;mesh.userData.hw=hw;
+    const mesh=new THREE.Mesh(cg,hw?hwMat:mats[k]);mesh.matrixAutoUpdate=false;mesh.userData.asm=k;mesh.userData.hw=hw;mesh.visible=!(hw&&EMPTY);
     mesh.raycast=bvhRaycast;queueBVH(mesh);
     grp.add(mesh);pickMeshes.push(mesh);tris+=cg.attributes.position.count/3}
   grp.visible=asmOn[k]!==false;groups[k]=grp;scene.add(grp);loaded++;occPending=true;moveT=0;status();req();

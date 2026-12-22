@@ -318,7 +318,7 @@ def test_record_page_prefetches_map_code(app, client):
 
 def test_fps_meter_passes_through(app, client):
     with open(os.path.join(app.static_folder, 'studs.js'), encoding='utf-8') as f:
-        assert "'/studs/3d?ctx=record&lock=1' + FPSQ + '#'" in f.read()
+        assert "'/studs/3d?ctx=record&lock=1' + (S.cn ? '&empty=1' : '') + FPSQ + '#'" in f.read()
     _model(app, 'A13T')
     assert client.get('/analytics/studs?fps=1').status_code == 200
     with open(os.path.join(app.static_folder, 'stud_analytics.js'), encoding='utf-8') as f:
@@ -375,8 +375,8 @@ def test_total_studs_on_map(app, client):
     Число считается из studs.json модели, в коде его нет; меняется вместе с участком и моделью."""
     _model(app, 'A13T')
     html = client.get('/studs/3d').get_data(as_text=True)
-    assert html.index('id="pick"') < html.index('id="total"') < html.index('class="legend"')
-    assert 'html.fs .pick:not([hidden])~.bl{' in html                       # кнопка «Записать (N)» число не закрывает
+    assert html.index('class="legend"') < html.index('id="ro"') < html.index('id="total"')   # справа внизу, под координатами точки
+    assert '.total[hidden],html.ctx-record .total{display:none}' in html    # в «Записать» числа нет
     with open(os.path.join(app.static_folder, 'studmap3d.js'), encoding='utf-8') as f:
         js = f.read()
     assert 'all=STUDS.studs.length,n=STUDS.studs.filter(s=>s.station===station).length' in js
