@@ -2,8 +2,11 @@
 можно тащить пальцем или мышью. Один файл static/liquid.js + liquid.css на журнал, аналитику и 3D: переключатель
 помечен data-liquid, сами страницы о ползунке не знают — он нажимает их же кнопки."""
 import re
+import shutil
 import subprocess
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 JS = ROOT / 'app/static/liquid.js'
@@ -14,6 +17,8 @@ def _read(rel):
 
 
 def _node(tmp_path, body):
+    if shutil.which('node') is None:
+        pytest.skip('node недоступен')
     f = tmp_path / 'liquid.test.js'
     f.write_text("const assert = require('assert');\nglobal.window = {};\n" + JS.read_text(encoding='utf-8')
                  + "\nconst L = window.Liquid;\n" + body, encoding='utf-8')

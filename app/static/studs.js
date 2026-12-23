@@ -1555,6 +1555,108 @@
     } finally { btn.disabled = false; }
   }
 
+  // «Загрузить из Excel»: прошлые недели из реестра цеха (/api/studs/history). Сначала сверка — что на сайте уже есть,
+  // что похоже, чего нет, — в базу ничего не пишется; потом «Добавить». Похожие добавляются, только если отмечены.
+  // Реестр — файлом или ссылкой SharePoint (её скачивает сервер, app/stud_link.py); ссылку помнит этот браузер.
+  const REG_STORE = 'studs-register-url';
+  let regSrc = null, regInfo = null, regBusy = false;               // regSrc — {file} или {url}
+  function openRegister() {
+    regSrc = regInfo = null;
+    try { $('regUrl').value = localStorage.getItem(REG_STORE) || ''; } catch { /* приватный режим */ }
+    $('regBody').innerHTML = '';
+    $('regSave').hidden = true;
+    $('regPick').textContent = 'Выбрать файл Excel';
+    say($('regStatus'), 'info', '');
+    $('regDlg').showModal();
+    history.pushState({ studsDlg: 1 }, '');
+  }
+
+  async function postRegister(more) {
+    const fd = new FormData();
+    Object.entries({ ...regSrc, ...more }).forEach(([k, v]) => fd.append(k, v));
+    const res = await fetch('/api/studs/history', { method: 'POST', body: fd }).then(readJson);
+    if (res.status !== 'success') throw new Error(res.message || 'Файл не принят');
+    return res;
+  }
+
+  const regPicked = () => [...document.querySelectorAll('#regBody input:checked')].map(i => i.value);
+  function paintRegSave() {
+    const n = regInfo ? regInfo.count.new + regPicked().length : 0;
+    const photos = regInfo ? regInfo.photos : 0;           // фото — и к новым записям, и к загруженным раньше без него
+    $('regSave').hidden = !regInfo || !(n || photos || regInfo.volumes.length);
+    $('regSave').disabled = regBusy;
+    $('regSave').textContent = n ? `Добавить записей: ${n}` : photos ? `Добавить фото: ${photos}` : 'Добавить объём производства';
+  }
+
+  function regLock(on) {
+    regBusy = on;
+    ['regPick', 'regGo', 'regUrl'].forEach(id => { $(id).disabled = on; });
+    paintRegSave();
+  }
+
+  async function checkRegister(src) {
+    if (regBusy || src.file === undefined && src.url === undefined) return;
+    if (src.url === '') { say($('regStatus'), 'danger', 'Вставьте ссылку на реестр'); $('regUrl').focus(); return; }
+    regSrc = src;
+    regInfo = null;
+    $('regBody').innerHTML = '';
+    regLock(true);
+    say($('regStatus'), 'info', src.url ? 'Скачиваю реестр и сверяю с сайтом — до минуты…' : 'Сверяю с записями сайта…');
+    try {
+      regInfo = await postRegister();
+      say($('regStatus'), 'info', '');
+      renderRegister();
+      if (src.url) { try { localStorage.setItem(REG_STORE, src.url); } catch { /* приватный режим */ } }
+    } catch (e) {
+      say($('regStatus'), 'danger', esc(e instanceof TypeError ? 'Нет связи с сервером — повторите' : e.message));
+    } finally {
+      regLock(false);
+      if (src.file) $('regPick').textContent = 'Выбрать другой файл';
+    }
+  }
+
+  function renderRegister() {
+    const { count, weeks, similar, volumes, skipped, sources, photos } = regInfo;
+    const num = v => `<td class="n${v ? '' : ' z'}">${v}</td>`;
+    const total = k => weeks.reduce((n, w) => n + w[k], 0);
+    const have = w => w.same + w.loaded;
+    const side = s => `<td><b>${esc(s.stud || 'без номера')}</b><small>${esc([s.line, s.station].filter(Boolean).join(' · ') || '—')}</small></td>`;
+    const notes = [
+      count.new ? `Новых записей — <b>${count.new}</b>, добавлю их.` : 'Новых записей нет.',
+      count.same + count.loaded ? `Уже на сайте — <b>${count.same + count.loaded}</b>, повторять не буду.` : '',
+      count.similar ? `Похожих — <b>${count.similar}</b>, сам не добавляю: проверьте ниже.` : '',
+      count.later ? `Текущая неделя — ${count.later}, не беру: её ведёт сайт.` : '',
+      photos ? `Фото из Excel — <b>${photos}</b>, добавлю к записям.` : '',
+      volumes.length ? `Объём производства: ${volumes.map(w => esc(w.slice(5))).join(', ')} — впишу в пустые клетки.` : '',
+      skipped.length ? `Пропущено: ${skipped.map(esc).join('; ')}.` : ''].filter(Boolean);
+    $('regBody').innerHTML = `<div class="alert alert-info">${notes.join('<br>')}</div>
+      <h4>Дефектов по неделям</h4>
+      <div class="sp-reg"><table class="tbl"><thead><tr><th>Неделя</th><th class="n">В Excel</th><th class="n">На сайте</th><th class="n">Похожие</th><th class="n">Новые</th></tr></thead>
+        <tbody>${weeks.map(w => `<tr><td>${esc(w.week.slice(5))} · ${esc(sources[w.line])}</td>${num(w.total)}${num(have(w))}${num(w.similar)}${num(w.new)}</tr>`).join('')}</tbody>
+        <tfoot><tr><td>Всего</td>${num(total('total'))}${num(total('same') + total('loaded'))}${num(total('similar'))}${num(total('new'))}</tr></tfoot></table></div>
+      ${similar.length ? `<h4>Похожие — проверьте</h4>
+      <p class="note">Машина та же, но отличается номер шпильки или количество. Скорее всего, это та же запись. Отметьте, только если это ещё один дефект.</p>
+      <div class="sp-reg"><table class="tbl"><thead><tr><th aria-label="Добавить"></th><th>Машина</th><th>В Excel</th><th>На сайте</th></tr></thead>
+        <tbody>${similar.map(s => `<tr><td><label><input type="checkbox" value="${esc(s.ref)}" aria-label="Добавить: ${esc(s.line)} № ${esc(s.reg_no)}"></label></td><td><b>${esc(s.excel.vin || 'без VIN')}</b> · ${esc(fmtShort(s.excel.day))}<small>${esc(s.excel.category || 'без категории')}${s.qty > 1 ? ` · ${s.qty} шт.` : ''}</small></td>${side(s.excel)}${side(s.site)}</tr>`).join('')}</tbody></table></div>` : ''}`;
+  }
+
+  async function saveRegister() {
+    if (regBusy || !regInfo) return;
+    regLock(true);
+    say($('regStatus'), 'info', 'Добавляю…');
+    try {
+      const res = await postRegister({ apply: '1', stamp: regInfo.stamp, add: JSON.stringify(regPicked()) });
+      toast('✓ ' + res.message);
+      closeReview();
+      loadLog();
+    } catch (e) {
+      // ответ мог не дойти, когда записи уже добавлены: повтор безопасен — сверка их узнает
+      say($('regStatus'), 'danger', esc(e instanceof TypeError ? 'Нет связи с сервером — нажмите «Добавить» ещё раз, повторов не будет' : e.message));
+    } finally {
+      regLock(false);
+    }
+  }
+
   // Диалог разбора: «назад» на Android закрывает диалог, а не уводит со страницы.
   function openReview(rec) {
     revRec = rec;
@@ -1603,7 +1705,7 @@
     $('revPsrc').className = 's-' + ($('revPsrc').value || srcKey(auto));
   }
 
-  const closeDialogs = () => ['revDlg', 'volDlg', 'expDlg', 'repDlg'].forEach(id => { if ($(id).open) $(id).close(); });
+  const closeDialogs = () => ['revDlg', 'volDlg', 'expDlg', 'regDlg', 'repDlg'].forEach(id => { if ($(id).open) $(id).close(); });
 
   function closeReview() {
     if (history.state && history.state.studsDlg) history.back();
@@ -1632,7 +1734,9 @@
   // ── картинки схем (WeldTeam) ───────────────────────────────────────────────
 
   function renderImgList() {
-    $('logExtra').hidden = !C.can_manage;            // «Дополнительно»: внутри только то, что правит WeldTeam
+    // «Дополнительно»: загрузка из Excel — по доступу «Кнопки журнала», картинки и модели — WeldTeam
+    $('logExtra').hidden = !(C.can_manage || C.can_tools);
+    $('regCard').hidden = !C.can_tools;
     $('imgCard').hidden = !C.can_manage;
     if (!C.can_manage) return;
     const badge = has => (has ? '<span class="badge bs">загружена</span>' : '<span class="badge bd">нет</span>');
@@ -1984,6 +2088,14 @@
     $('volClose').addEventListener('click', closeReview);
     $('volDlg').addEventListener('cancel', e => { e.preventDefault(); closeReview(); });
     $('volForm').addEventListener('submit', e => { e.preventDefault(); saveVolumes(); });
+    $('regOpen').addEventListener('click', openRegister);
+    $('regClose').addEventListener('click', closeReview);
+    $('regDlg').addEventListener('cancel', e => { if (e.target !== $('regDlg')) return; e.preventDefault(); closeReview(); });
+    $('regLink').addEventListener('submit', e => { e.preventDefault(); checkRegister({ url: $('regUrl').value.trim() }); });
+    $('regPick').addEventListener('click', () => { $('regFile').value = ''; $('regFile').click(); });
+    $('regFile').addEventListener('change', () => checkRegister({ file: $('regFile').files[0] }));
+    $('regBody').addEventListener('change', paintRegSave);
+    $('regSave').addEventListener('click', saveRegister);
     $('revSave').addEventListener('click', saveReview);
     $('revCat').addEventListener('change', showAutoSource);
     $('revPsrc').addEventListener('change', showAutoSource);

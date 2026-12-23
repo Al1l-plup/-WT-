@@ -4,7 +4,9 @@ import datetime as dt
 import io
 import json
 import re
+import urllib.error
 import zipfile
+from email.message import Message
 from pathlib import Path
 
 import openpyxl
@@ -13,6 +15,7 @@ from PIL import Image
 from test_studs import ADMIN_EMAIL, VIN, _db, _post_record
 
 from app import stud_history as sh
+from app import stud_link
 
 ROOT = Path(__file__).resolve().parents[1]
 HEAD = ['№ ', 'VIN CODE \nкузова', 'Модель автомобиля', 'Дата выявления', 'Время выявления', 'Время устранения',
@@ -390,11 +393,146 @@ def test_photo_migration():
     assert con.execute('SELECT id, day, photo FROM stud_history').fetchall() == [(1, '2026-12-18', None)]
 
 
-def test_page_has_no_load_button():
+def test_load_button_is_in_the_extra_block():
+    """Нужна очень редко (просьба 2026-12-23): не в ряду кнопок журнала, а в самом низу, в «Дополнительно»."""
     page = (ROOT / 'app' / 'templates' / 'studs.html').read_text(encoding='utf-8')
     js = (ROOT / 'app' / 'static' / 'studs.js').read_text(encoding='utf-8')
-    # кнопка «Загрузить из Excel» и её окно убраны (просьба 2026-12-23); загрузка на сервере осталась
-    assert not re.search(r"Загрузить из Excel|regOpen|regDlg|sp-reg", page + js)
+    extra = page[page.index('id="logExtra"'):]
+    extra = extra[:extra.index('</details>')]
+    assert 'id="regCard" hidden' in extra and 'id="regOpen">Загрузить из Excel</button>' in extra
+    assert page.count('id="regOpen"') == 1
+    assert "$('logExtra').hidden = !(C.can_manage || C.can_tools);" in js and "$('regCard').hidden = !C.can_tools;" in js
+    assert "'regDlg'" in js[js.index('const closeDialogs'):][:140]         # «назад» на Android закрывает и это окно
+
+
+LINK = 'https://zavod-my.sharepoint.com/:x:/g/personal/reestr/AbC123?rtime=xyz'
+
+
+class _Reply(io.BytesIO):
+    def __init__(self, url, body, start, end, tag, status=206):
+        super().__init__(body[start:end + 1])
+        self.status, self._url = status, url
+        self.headers = {'Content-Range': f'bytes {start}-{min(end, len(body) - 1)}/{len(body)}', 'ETag': tag} if status == 206 else {}
+
+    def geturl(self):
+        return self._url
+
+
+@pytest.fixture
+def sharepoint(monkeypatch):
+    """SharePoint вместо сети: body — файл, отдаёт кусками; errors — что бросить вместо ответа (по разу); asked — запросы."""
+    state = {'body': b'', 'tag': 'v1', 'status': 206, 'errors': [], 'asked': []}
+
+    def reply(url, start, end):
+        state['asked'].append((url, start, end))
+        if state['errors']:
+            raise state['errors'].pop(0)
+        return _Reply(url, state['body'], start, end, state['tag'], state['status'])
+    monkeypatch.setattr(stud_link, '_opener', lambda: reply)
+    return state
+
+
+def test_register_by_link(app, boss, sharepoint):
+    """Ссылка работает как файл: сверка ничего не пишет, «Добавить» добавляет, повтор — ни одной лишней записи."""
+    sharepoint['body'] = _with_photos(_book(ga=[_line(vin='7001', stud=278), _line(vin='7002', stud=280)]), {2: _shot('red')})
+    r = boss.post('/api/studs/history', data={'url': f' {LINK} '}).get_json()
+    assert (r['status'], r['count']['new'], r['photos']) == ('success', 2, 1)
+    assert {u for u, *_ in sharepoint['asked']} == {'https://zavod-my.sharepoint.com/:x:/g/personal/reestr/AbC123?download=1'}
+    with _db(app) as con:
+        assert con.execute('SELECT COUNT(*) FROM stud_history').fetchone()[0] == 0
+    done = boss.post('/api/studs/history', data={'url': LINK, 'apply': '1', 'stamp': r['stamp']}).get_json()
+    assert (done['added'], done['photos']) == (2, 1)
+    again = boss.post('/api/studs/history', data={'url': LINK}).get_json()
+    assert (again['count']['new'], again['count']['loaded'], again['photos']) == (0, 2, 0)
+
+
+def test_register_changed_after_the_check(app, boss, sharepoint):
+    """Файл по ссылке скачивается второй раз: вставили строку — отмеченные сдвинулись, писать нельзя."""
+    first = [_line(vin='7001', stud=278), _line(vin='7002', stud=280)]
+    sharepoint['body'] = _book(ga=first)
+    stamp = boss.post('/api/studs/history', data={'url': LINK}).get_json()['stamp']
+    sharepoint['body'] = _book(ga=[_line(vin='7003', stud=279), *first])
+    r = boss.post('/api/studs/history', data={'url': LINK, 'apply': '1', 'stamp': stamp})
+    assert r.status_code == 409 and 'изменили' in r.get_json()['message']
+    with _db(app) as con:
+        assert con.execute('SELECT COUNT(*) FROM stud_history').fetchone()[0] == 0
+
+
+@pytest.mark.parametrize('link', [
+    'http://zavod.sharepoint.com/:x:/g/a', 'https://zavod.sharepoint.com.evil.kz/:x:/g/a', 'https://evilsharepoint.com/:x:/g/a',
+    'https://127.0.0.1/:x:/g/a', 'https://a:b@zavod.sharepoint.com/:x:/g/a', 'https://zavod.sharepoint.com:8443/:x:/g/a',
+    'https://zavod.sharepoint.com:x/:x:/g/a', 'https://zavod.sharepoint.com/personal/book.xlsx', 'file:///etc/passwd', 'реестр'])
+def test_only_sharepoint_share_links(boss, sharepoint, link):
+    r = boss.post('/api/studs/history', data={'url': link})
+    assert r.status_code == 400 and 'SharePoint' in r.get_json()['message'] and not sharepoint['asked']
+
+
+def test_redirect_never_leaves_sharepoint():
+    go = stud_link._SharePointOnly().redirect_request
+    req = stud_link.urllib.request.Request('https://zavod.sharepoint.com/:x:/g/a?download=1')
+    assert go(req, None, 302, 'Found', Message(), 'https://zavod.sharepoint.com/personal/book.xlsx').full_url.endswith('/book.xlsx')
+    for away in ('https://login.microsoftonline.com/common', 'http://10.0.0.5/', 'http://zavod.sharepoint.com/book.xlsx',
+                 'https://zavod.sharepoint.com/_layouts/15/Authenticate.aspx?Source=x'):
+        with pytest.raises(sh.BadRegister, match='просят вход'):
+            go(req, None, 302, 'Found', Message(), away)
+
+
+def test_link_troubles_are_told_in_plain_words(boss, sharepoint):
+    def ask(**state):
+        sharepoint.update({'body': b'', 'status': 206, 'errors': [], **state})
+        r = boss.post('/api/studs/history', data={'url': LINK})
+        assert r.status_code == 400
+        return r.get_json()['message']
+
+    def code(n):
+        return urllib.error.HTTPError(LINK, n, 'no', Message(), None)
+    assert 'просят вход' in ask(status=200, body=b'<html>Sign in</html>')
+    assert 'просят вход' in ask(errors=[code(403)])
+    assert 'код 404' in ask(errors=[code(404)])
+    assert 'не достал' in ask(errors=[OSError('нет сети')] * stud_link.TRIES)
+    assert 'не достал' in ask(errors=[code(503)] * stud_link.TRIES)
+    assert 'не открывается' in ask(body=b'not a book')
+    with pytest.raises(sh.BadRegister, match='больше 1 МБ'):
+        sharepoint.update({'body': bytes(2 << 20), 'errors': []})
+        stud_link.fetch(LINK, 1 << 20)
+
+
+def test_only_the_needed_parts_are_read(app, boss, sharepoint, monkeypatch):
+    """Из цеха до SharePoint бывает 0,1 МБ/с, а реестр — 30 МБ фото: сверка читает таблицы, запись — ещё и нужные фото.
+    Кусок не пришёл — спрашиваем его заново."""
+    monkeypatch.setattr(stud_link, 'BLOCK', 4096)
+    noise = [Image.effect_noise((400, 300), 90 + i) for i in range(3)]
+    shots = {}
+    for i, img in enumerate(noise):
+        out = io.BytesIO()
+        img.save(out, 'PNG')
+        shots[i + 2] = out.getvalue()
+    book = _with_photos(_book(ga=[_line(vin=f'700{i}', stud=278) for i in range(3)]), shots)
+    sharepoint.update(body=book, errors=[OSError('пауза')])
+    r = boss.post('/api/studs/history', data={'url': LINK}).get_json()
+    assert (r['count']['new'], r['photos']) == (3, 3)
+    assert len(book) > 200_000 and (len(sharepoint['asked']) - 1) * 4096 < len(book) / 4
+    done = boss.post('/api/studs/history', data={'url': LINK, 'apply': '1', 'stamp': r['stamp']}).get_json()
+    assert (done['added'], done['photos']) == (3, 3)
+    with _db(app) as con:
+        names = [x[0] for x in con.execute('SELECT photo FROM stud_history ORDER BY vin')]
+    folder = Path(app.config['DB_PATH']).parent / 'uploads' / 'studs' / 'history'
+    assert [(folder / n).read_bytes() for n in names] == list(shots.values())
+
+
+def test_parts_of_two_versions_are_not_mixed(sharepoint, monkeypatch):
+    monkeypatch.setattr(stud_link, 'BLOCK', 512)
+    sharepoint['body'] = _book(ga=[_line()])
+    f = stud_link.fetch(LINK, 1 << 20)
+    assert f.read(100) == sharepoint['body'][:100] and (f.seek(-10, io.SEEK_END), f.read()) == (len(sharepoint['body']) - 10, sharepoint['body'][-10:])
+    sharepoint['tag'] = 'v2'
+    with pytest.raises(sh.BadRegister, match='меняют'):
+        sh.read_register(f)
+
+
+def test_link_needs_the_same_access(register_client, sharepoint):
+    ito = register_client(department='ИТО', login='ito@weldteam.kz')
+    assert ito.post('/api/studs/history', data={'url': LINK}).status_code == 403 and not sharepoint['asked']
 
 
 def test_one_car_in_excel_and_on_the_site_is_one_car(app, client, boss, monkeypatch):

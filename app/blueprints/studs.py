@@ -20,7 +20,7 @@ from pathlib import Path
 
 from flask import Blueprint, current_app, jsonify, render_template, request, send_file, session
 
-from app import stud_export, stud_history, stud_report
+from app import stud_export, stud_history, stud_link, stud_report
 from app import studs as st
 from app.blueprints import stud_map3d as sm3
 from app.db import get_db
@@ -722,25 +722,30 @@ def record_delete(rid):
 
 @bp.route('/api/studs/history', methods=['POST'])
 def history_load():
-    """Реестр цеха (file, .xlsx) → записи прошлых недель, которых на сайте нет (app/stud_history.py). Без apply — только
-    сверка, база не меняется. apply=1 — добавить новые и те похожие, что отметил человек (add — JSON-список ref);
-    сверка идёт заново: между показом и нажатием на сайте могла появиться запись. Объём производства — только в
+    """Реестр цеха (file, .xlsx, или url — ссылка SharePoint, app/stud_link.py) → записи прошлых недель, которых на сайте
+    нет (app/stud_history.py). Без apply — только сверка, база не меняется; stamp из её ответа возвращают с apply: по ссылке файл
+    читается заново, и если его успели изменить, отмеченные строки могли сдвинуться. apply=1 — добавить новые и те
+    похожие, что отметил человек (add — JSON-список ref); сверка идёт заново: между показом и нажатием на сайте могла появиться запись. Объём производства — только в
     пустые клетки. Записи сайта не меняются, повторная загрузка того же файла ничего не добавляет. Фото из столбца
     «Изображение» — добавленным строкам и тем, что загружены раньше, но ещё без фото."""
     if not session.get('stud_tools'):
         return _err(_NO_TOOLS, 403)
     uid = _ctx()[0]
-    f = request.files.get('file')
-    if not f or not f.filename:
+    f, link = request.files.get('file'), request.form.get('url')
+    if not link and not (f and f.filename):
         return _err('Выберите файл реестра')
     try:
         add = set(json.loads(request.form.get('add') or '[]'))
     except (ValueError, TypeError):
         return _err('Список отмеченных записей не читается — выберите файл ещё раз')
     try:
-        rows, volumes, skipped = stud_history.read_register(f.stream)
+        book = stud_link.fetch(link, current_app.config['MAX_CONTENT_LENGTH']) if link else f.stream
+        rows, volumes, skipped = stud_history.read_register(book)
     except stud_history.BadRegister as e:
         return _err(str(e))
+    stamp = stud_history.stamp(rows)
+    if request.form.get('stamp', stamp) != stamp:
+        return _err('Реестр за это время изменили — проверьте его ещё раз', 409)
     db = get_db()
     known = [{**_row_out(r), 'day': r['created_at'][:10], 'stud': r['stud_label']} for r in db.execute(_RECORD_SQL)]
     known += [{**c, 'day': c['created_at'][:10], 'stud': ''} for c in _china_rows(db)]
@@ -750,8 +755,15 @@ def history_load():
     volumes = {k: v for k, v in volumes.items() if k[1] < stud_history.week_key(_now()) and k[1] not in have[k[0]]}
     fresh = [r for r in checked if r['status'] == 'new' or r['status'] == 'similar' and r['ref'] in add]
     bare = [r for r in checked if r['status'] == 'loaded' and not r['match']['excel']['photo']]
-    shots = {ref: data for ref, data in stud_history.photos(f.stream, fresh + bare).items() if _image_kind(data[:16])}
-    if request.form.get('apply') == '1':
+    apply = request.form.get('apply') == '1'
+    try:
+        # по ссылке при сверке считаем фото, не скачивая их: качать их дважды долго
+        shots = stud_history.photos(book, fresh + bare, read=apply or not link)
+    except stud_history.BadRegister as e:
+        return _err(str(e))
+    if apply or not link:
+        shots = {ref: data for ref, data in shots.items() if _image_kind(data[:16])}
+    if apply:
         now = _now()
         names = {ref: f'{uuid.uuid4().hex}{_image_kind(data[:16])}' for ref, data in shots.items()}
         try:
@@ -779,7 +791,7 @@ def history_load():
                 'site': side(r['match'], r['match']['vin'][-4:], r['match']['stud'], r['match']['station'], r['match']['category']),
                 'from_excel': bool(r['match'].get('excel'))} for r in checked if r['status'] == 'similar']
     count = {s: sum(r['status'] == s for r in checked) for s in ('new', 'same', 'loaded', 'similar', 'later')}
-    return jsonify({'status': 'success', 'count': count, 'photos': len(shots), 'similar': similar, 'sources': st.SOURCES,
+    return jsonify({'status': 'success', 'stamp': stamp, 'count': count, 'photos': len(shots), 'similar': similar, 'sources': st.SOURCES,
                     'weeks': stud_history.by_week(checked), 'volumes': sorted({w for _, w in volumes}),
                     'skipped': [f'{st.SOURCES[r["line"]]} №{r["reg_no"]}: {why}' for r, why in skipped]})
 

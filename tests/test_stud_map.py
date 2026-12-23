@@ -330,6 +330,8 @@ def test_analytics_tabs_like_in_the_journal(app, client, tmp_path):
     tabs = re.findall(r'data-tab="(\w+)"', page[page.index('id="logTabs"'):page.index('id="anBtn"')])
     assert tabs == ['all', 'ga', 'bs', 'cn', 'none'] == re.findall(r'^    (\w+): ', re.search(r'const TABS = \{.*?\};', js, re.S).group(0), re.M)
     assert page.count('data-line="ga"') == 7 and page.count('data-line="bs"') == 7        # по 6 блоков и кнопка, что их закрывает
+    if shutil.which('node') is None:
+        return
     rules = re.search(r'const TABS = \{.*?\};', js, re.S).group(0)
     (tmp_path / 'tabs.js').write_text(rules + """
       const rows = [{source: 'TRIM'}, {source: 'FL'}, {source: 'TRIM', supplier: true}, {source: null}];

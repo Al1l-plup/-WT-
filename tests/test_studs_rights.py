@@ -120,7 +120,7 @@ def test_page_hides_the_buttons_and_users_page_gives_access():
     assert "['volOpen', 'logExport', 'repOpen'].forEach(id => { $(id).hidden = !C.can_tools; });" in js
     assert 'const canDelete = () => !!(C && C.can_delete);' in js
     users = (ROOT / 'app/templates/users.html').read_text(encoding='utf-8')
-    assert 'Загрузить из Excel' not in users and 'Кнопки журнала' in users and 'Удаление записей' in users and 'saveRight(' in users
+    assert '«Загрузить из Excel»' in users and 'Кнопки журнала' in users and 'Удаление записей' in users and 'saveRight(' in users
 
 
 def test_migration_gives_nobody_access(app, client):

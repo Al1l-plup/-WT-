@@ -449,7 +449,7 @@ def test_record_card_is_short_and_close_is_always_seen(client):
     """Карточка записи (просьба 2026-12-22): ✕ не уезжает при прокрутке, на компьютере фото слева, данные справа, кнопки
     «Удалить» и «Сохранить» — всегда внизу окна."""
     page = client.get('/studs').get_data(as_text=True)
-    head = re.search(r'#revDlg \.dh,#volDlg \.dh,#expDlg \.dh,#repDlg \.dh\{([^}]*)\}', page).group(1)
+    head = re.search(r'#revDlg \.dh,#volDlg \.dh,#expDlg \.dh,#regDlg \.dh,#repDlg \.dh\{([^}]*)\}', page).group(1)
     assert 'position:sticky;top:0' in head and 'background:var(--card)' in head            # под шапкой ничего не просвечивает
     foot = re.search(r'#revDlg \.df\{([^}]*)\}', page).group(1)
     assert 'position:sticky;bottom:0' in foot and 'background:var(--card)' in foot

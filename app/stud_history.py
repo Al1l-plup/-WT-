@@ -15,6 +15,7 @@ POST /api/studs/history добавляет только те записи рее
 её показывают человеку и без него не добавляют.
 """
 import datetime as dt
+import hashlib
 import posixpath
 import re
 import zipfile
@@ -135,6 +136,8 @@ def read_register(file):
     """(строки, объём {(участок, неделя): кузовов}, пропущенные [(строка, почему)]) из файла реестра."""
     try:
         wb = load_workbook(file, read_only=True, data_only=True)
+    except BadRegister:
+        raise                                                 # файл по ссылке (stud_link): что случилось, уже сказано
     except Exception as e:  # noqa: BLE001 — битый, защищённый или не тот файл: openpyxl бросает что угодно
         raise BadRegister('Файл не открывается — нужен реестр цеха в формате .xlsx без пароля') from e
     try:
@@ -155,6 +158,11 @@ def read_register(file):
         return rows, volumes, skipped
     finally:
         wb.close()
+
+
+def stamp(rows):
+    """Отпечаток строк реестра с их местом в файле: другой — файл между сверкой и записью изменили."""
+    return hashlib.sha256(repr([(r['ref'], *(r[k] for k in FIELDS)) for r in rows]).encode()).hexdigest()[:16]
 
 
 # ── фото ────────────────────────────────────────────────────────────────────
@@ -202,9 +210,10 @@ def _cell_images(z):
     return out
 
 
-def photos(file, rows):
-    """{ref: картинка (bytes)} — фото строк rows из столбца «Изображение». Фото — дополнение к записи: части файла с ними
-    устроены не так, как мы знаем, — записи загружаются без фото."""
+def photos(file, rows, read=True):
+    """{ref: картинка (bytes)} — фото строк rows из столбца «Изображение»; read=False — только их места, сами фото не
+    читаем: для сверки нужно их число. Фото — дополнение к записи: части файла с ними устроены не так, как мы знаем, —
+    записи загружаются без фото."""
     wanted = defaultdict(dict)
     for r in rows:
         if r['photo_cell']:
@@ -227,11 +236,18 @@ def photos(file, rows):
                         if c.tag == _MAIN + 'c':
                             image = images[int(c.get('vm')) - 1] if c.get('vm') and c.get('r') in refs else None
                             if image:
-                                out[refs[c.get('r')]] = z.read(image)
+                                out[refs[c.get('r')]] = image
                         elif c.tag == _MAIN + 'row':
                             c.clear()
+            if read:
+                if hasattr(file, 'prefetch'):                 # файл по ссылке: фото — все разом, а не по одному
+                    places = [z.getinfo(name) for name in set(out.values())]
+                    file.prefetch([(i.header_offset, i.header_offset + i.compress_size + 512) for i in places])
+                out = {ref: z.read(name) for ref, name in out.items()}
+    except BadRegister:
+        raise
     except (zipfile.BadZipFile, zlib.error, ElementTree.ParseError, KeyError, IndexError, ValueError, TypeError, StopIteration):
-        return out
+        return {}
     return out
 
 

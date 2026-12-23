@@ -269,14 +269,14 @@
     .sp-log th.rn,.sp-log td.rn{width:36px;color:var(--q);text-align:center;font-variant-numeric:tabular-nums}
     .sp-log th.rn{cursor:default}
     #tabLog .sht,.sp-ftoggle,.sp-colw,.sp-co{display:none}
-    #volDlg,#expDlg,#repDlg{max-width:min(420px,96vw)}
+    #volDlg,#expDlg,#repDlg{max-width:min(420px,96vw)} #regDlg{max-width:min(760px,96vw)}
     #revDlg{max-width:min(720px,96vw)}
-    #revDlg,#volDlg,#expDlg,#repDlg{width:100%;border:1px solid var(--border);border-radius:var(--r);background:var(--card);color:var(--text);padding:0}
-    #revDlg::backdrop,#volDlg::backdrop,#expDlg::backdrop,#repDlg::backdrop{background:rgba(0,0,0,.6)}
-    #revDlg .dh,#volDlg .dh,#expDlg .dh,#repDlg .dh{position:sticky;top:0;z-index:1;background:var(--card);display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid var(--border)}
-    #revDlg .dh .btn,#volDlg .dh .btn,#expDlg .dh .btn,#repDlg .dh .btn{flex:none;min-width:44px;min-height:36px;font-size:16px}
-    @media(max-width:640px){ #revDlg .dh .btn,#volDlg .dh .btn,#expDlg .dh .btn,#repDlg .dh .btn{min-height:44px} }
-    #revDlg .db,#volDlg .db,#expDlg .db,#repDlg .db{padding:14px}
+    #revDlg,#volDlg,#expDlg,#regDlg,#repDlg{width:100%;border:1px solid var(--border);border-radius:var(--r);background:var(--card);color:var(--text);padding:0}
+    #revDlg::backdrop,#volDlg::backdrop,#expDlg::backdrop,#regDlg::backdrop,#repDlg::backdrop{background:rgba(0,0,0,.6)}
+    #revDlg .dh,#volDlg .dh,#expDlg .dh,#regDlg .dh,#repDlg .dh{position:sticky;top:0;z-index:1;background:var(--card);display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid var(--border)}
+    #revDlg .dh .btn,#volDlg .dh .btn,#expDlg .dh .btn,#regDlg .dh .btn,#repDlg .dh .btn{flex:none;min-width:44px;min-height:36px;font-size:16px}
+    @media(max-width:640px){ #revDlg .dh .btn,#volDlg .dh .btn,#expDlg .dh .btn,#regDlg .dh .btn,#repDlg .dh .btn{min-height:44px} }
+    #revDlg .db,#volDlg .db,#expDlg .db,#regDlg .db,#repDlg .db{padding:14px}
     .photo-btn{display:block;width:100%;padding:0;border:0;background:none;cursor:zoom-in}.photo-btn[hidden]{display:none}
     .sp-thumb{cursor:zoom-in}.sp-ph{position:relative;display:inline-block;vertical-align:middle}.sp-phn{position:absolute;right:-6px;bottom:-5px;min-width:16px;padding:0 4px;border-radius:8px;background:rgba(0,0,0,.78);color:#fff;font-size:11px;line-height:16px;text-align:center;pointer-events:none}
     .sp-strip{display:flex;gap:6px;overflow-x:auto;padding:6px 2px 2px}.sp-strip[hidden]{display:none}
@@ -304,7 +304,7 @@
     }
     @media(max-width:759px){ #revDlg .photo{max-height:38vh} }
     #volDlg .note{margin:0 0 8px}
-    #volDlg .btn-full,#expDlg .btn-full,#repDlg .btn-full{margin-top:12px;min-height:44px}
+    #volDlg .btn-full,#expDlg .btn-full,#repDlg .btn-full,#regDlg .btn-full{margin-top:12px;min-height:44px}
     /* «Отчёт PDF»: день или неделя, дата; у недели — её дни, лишние можно снять */
     #expDlg .sp-seg,#repDlg .sp-seg{display:flex;margin-bottom:12px} #expDlg .sp-seg button,#repDlg .sp-seg button{flex:1;min-height:44px}
     #expDlg .sp-seg button{flex:auto;white-space:nowrap}      /* «Последние 4» — в одну строку и на телефоне */
@@ -316,6 +316,18 @@
     /* «Выгрузка в Excel»: недели журнала; за год их много — список прокручивается */
     #expWeeks{max-height:44vh;overflow-y:auto;-webkit-overflow-scrolling:touch} #expWeeks button{font-weight:600} #expWeeks small{font-weight:400;font-size:11px}
     #expStatus:not(:empty){margin-top:12px}
+    /* «Загрузить из Excel»: ссылка или файл, под ними — сверка с сайтом */
+    .sp-regurl{display:flex;gap:8px}.sp-regurl input{flex:1;min-width:0;min-height:44px;font-size:16px}.sp-regurl .btn{flex:none;min-height:44px}
+    #regStatus:not(:empty){margin-top:12px} #regBody .alert{margin-top:12px}
+    #regDlg [hidden]{display:none}
+    .sp-reg{max-height:34vh;overflow:auto;-webkit-overflow-scrolling:touch;border:1px solid var(--border);border-radius:var(--r-sm)}
+    .sp-reg table{margin:0;font-size:13px}.sp-reg th{position:sticky;top:0;background:var(--card);z-index:1}
+    .sp-reg th,.sp-reg td{padding:6px 8px;white-space:nowrap}.sp-reg .n{text-align:right;font-variant-numeric:tabular-nums}
+    .sp-reg td.z{color:var(--muted)}.sp-reg tfoot td{font-weight:600;border-top:1px solid var(--border)}
+    .sp-reg small{display:block;color:var(--muted);font-size:12px;white-space:normal}
+    @media (max-width:480px){.sp-reg th{font-size:10px;letter-spacing:0;padding:6px 5px}.sp-reg td{padding:6px 5px}}
+    .sp-reg label{display:grid;place-items:center;min-width:44px;min-height:44px;margin:-6px -5px;cursor:pointer}.sp-reg input{width:20px;height:20px;margin:0}
+    #regDlg h4{margin:14px 0 6px;font-size:14px}
     .sp-vollist{max-height:52vh;overflow:auto;-webkit-overflow-scrolling:touch}
     .sp-vollist th{position:sticky;top:0;background:var(--card);z-index:1}
     .sp-vollist td{padding:4px 6px;white-space:nowrap}
@@ -323,7 +335,7 @@
     /* z-index выше карты «во весь экран» (1000): «VIN … · модель» после QR видно поверх неё */
     #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:1100;background:#1a7f37;color:#fff;padding:10px 16px;border-radius:8px;font-weight:600;box-shadow:0 4px 16px rgba(0,0,0,.4);max-width:92vw;display:none;pointer-events:none}
     #toast.err{background:#cf222e}
-    /* «Дополнительно» под журналом: картинки схем и модели из QR нужны редко — свёрнуто, видит только WeldTeam */
+    /* «Дополнительно» под журналом: загрузка из Excel, картинки схем и модели из QR нужны редко — свёрнуто */
     .sp-extra{margin-top:1rem}
     .sp-extra>summary{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:8px 14px;border:1px solid var(--border);border-radius:8px;background:var(--card2);color:var(--text);font-size:13px;font-weight:600}
     .sp-extra>.card{margin-top:1rem}
@@ -675,6 +687,11 @@
 
     <details class="sp-extra" id="logExtra" hidden>
       <summary>Дополнительно</summary>
+      <div class="card" id="regCard" hidden>
+        <div class="card-title accent">Прошлые недели из Excel</div>
+        <button class="btn btn-primary btn-sm" type="button" id="regOpen">Загрузить из Excel</button>
+      </div>
+
       <div class="card" id="imgCard" hidden>
         <div class="card-title accent">Картинки схем и шпилек</div>
         <p class="note" style="margin-top:0">Картинки не хранятся в git — загрузите их на этот сервер, можно все файлы сразу. Имя файла: для схемы — ключ вида (<code>A13T-top.jpg</code>), для вида шпильки в легенде — деталь_цвет (<code>09170071_blue.png</code>).</p>
@@ -747,6 +764,21 @@
   </div>
 </dialog>
 
+<dialog id="regDlg" aria-labelledby="regTitle">
+  <div class="dh"><b id="regTitle">Загрузить из Excel</b><button class="btn btn-ghost btn-sm" type="button" id="regClose" aria-label="Закрыть">✕</button></div>
+  <div class="db">
+    <form id="regLink" novalidate>
+      <label class="flbl" for="regUrl">Ссылка на реестр в SharePoint</label>
+      <div class="sp-regurl"><input type="url" id="regUrl" placeholder="https://…" autocomplete="off" spellcheck="false"><button class="btn btn-primary" type="submit" id="regGo">Проверить</button></div>
+    </form>
+    <button class="btn btn-ghost btn-full" type="button" id="regPick">Выбрать файл Excel</button>
+    <input type="file" id="regFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+    <div class="sp-status" id="regStatus" role="status" aria-live="polite"></div>
+    <div id="regBody"></div>
+    <button class="btn btn-primary btn-full" type="button" id="regSave" hidden>Добавить</button>
+  </div>
+</dialog>
+
 <dialog id="repDlg" aria-labelledby="repTitle">
   <div class="dh"><b id="repTitle">Отчёт PDF</b><button class="btn btn-ghost btn-sm" type="button" id="repClose" aria-label="Закрыть">✕</button></div>
   <div class="db">
@@ -773,6 +805,6 @@
 <script src="/static/liquid.js?v=2"></script>
 <script src="/static/week-strip.js?v=6"></script>
 <script src="/static/defect-pics.js?v=4"></script>
-<script src="/static/studs.js?v=66"></script>
+<script src="/static/studs.js?v=67"></script>
 </body>
 </html>

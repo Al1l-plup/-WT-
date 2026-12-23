@@ -17,7 +17,7 @@ def test_module_api_and_include_order():
     assert 'window.ColFilter = { open, close, compare }' in COLF
     col, js = STUDS.find('/static/col-filter.js?v='), STUDS.find('/static/studs.js?v=')
     assert -1 < col < js, 'col-filter.js подключается до studs.js'
-    assert '/static/studs.js?v=66' in STUDS, 'studs.js поменялся — подними ?v'
+    assert '/static/studs.js?v=67' in STUDS, 'studs.js поменялся — подними ?v'
 
 
 def test_every_log_column_can_be_sorted_and_filtered():
@@ -117,6 +117,6 @@ def test_service_cards_are_folded_under_one_button():
     box = box[:box.index('</details>')]
     assert '<summary>Дополнительно</summary>' in box
     assert 'id="imgCard"' in box and 'id="tokenCard"' in box and 'id="logBody"' not in box
-    assert "$('logExtra').hidden = !C.can_manage;" in STUDS_JS
+    assert "$('logExtra').hidden = !(C.can_manage || C.can_tools);" in STUDS_JS
     # подсказка на схеме без картинки ведёт туда, где загрузка теперь лежит
     assert 'Журнал → «Дополнительно» → «Картинки схем»' in STUDS_JS
