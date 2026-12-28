@@ -24,6 +24,7 @@ from app.normalize import clean, code_key, g_number, spot_key, station_key
 
 # Контактная сварка — у неё обязан быть пистолет G. CO2/шпилька/автосварка — без G.
 SPOT_WELDING_TYPES = ('PSW', 'RSW')
+STUD_WELDING_TYPE = 'SW'              # шпилька в WB: «Тип сварки» SW, номер — № шпильки цеха (stud.shop_no)
 
 
 # ── сырые строки WB → рабочие ключи (правила — только app/normalize.py) ──────────
@@ -511,6 +512,9 @@ ISSUE_KINDS = {
     'register_no_station':      'Пистолет в Перечне: станция не определяется',
     'register_dup_g':           'G-номер повторяется в Перечне',
     'gun_not_in_register':      'Пистолета нет в Перечне (а на сайте он есть)',
+    'stud_not_in_wb':           'Шпильки сайта нет в Weld Balance',
+    'stud_two_stations':        'У шпильки две станции в Weld Balance',
+    'wb_stud_not_on_site':      'Шпилька есть в Weld Balance, но её нет на сайте',
 }
 
 # Что не так и что сделать — пояснение типа на странице «Сверка», в терминах того, что
@@ -542,6 +546,12 @@ ISSUE_HELP = {
                                 'исправьте ID.',
     'gun_not_in_register':      'Пистолет есть на сайте (в WB, ТО или дефектах), но его нет в Перечне. '
                                 'Добавьте строку G.xxx в Перечень оборудования.',
+    'stud_not_in_wb':           'Шпилька есть в разделе «Шпильки», а в WB строки с её номером нет. Внесите шпильку '
+                                'в WB: модель, № точки = № шпильки, «Тип сварки» SW, станция.',
+    'stud_two_stations':        'Одна и та же шпилька записана в WB на разных станциях. Оставьте верную станцию в WB; '
+                                'если её правда приваривают на двух — «Принято как есть».',
+    'wb_stud_not_on_site':      'В WB есть шпилька («Тип сварки» SW), которой нет в разделе «Шпильки». Проверьте номер '
+                                'в WB; номер верный — сообщите WeldTeam, чтобы шпильку добавили на сайт.',
 }
 
 
@@ -592,7 +602,8 @@ def _collect_issues(db):
             SELECT k.model_key, k.spot_key, GROUP_CONCAT(DISTINCT w.station_id)
             FROM weld_point w JOIN weld_point_key k ON k.weld_point_id = w.id
             WHERE w.station_id IS NOT NULL AND k.spot_key IS NOT NULL
-            GROUP BY k.model_key, k.spot_key HAVING COUNT(DISTINCT w.station_id) > 1"""):
+            AND UPPER(TRIM(COALESCE(w.welding_type, ''))) <> ?
+            GROUP BY k.model_key, k.spot_key HAVING COUNT(DISTINCT w.station_id) > 1""", (STUD_WELDING_TYPE,)):
         add(f'p2:{code}:{num}', 'point_two_stations', model_code=code, spot_number=num, where_found='WB',
             details=' / '.join(names.get(int(i), i) for i in ids.split(',')))
 
@@ -602,6 +613,8 @@ def _collect_issues(db):
             WHERE wp.station_id IS NOT NULL GROUP BY wp.gun_id HAVING COUNT(DISTINCT wp.station_id) > 1"""):
         add(f'gm:{gid}', 'gun_multi_station', gun_id=gid, g_num=g, where_found='WB',
             details=' / '.join(names.get(int(i), i) for i in ids.split(',')))
+
+    _collect_stud_issues(db, add)
 
     plan = {gid for (gid,) in db.execute('SELECT DISTINCT gun_id FROM maintenance_schedule')}
     for gid, g in db.execute('SELECT UniqueID, g_num FROM gun WHERE UniqueID NOT IN '
@@ -618,6 +631,34 @@ def _collect_issues(db):
         if defect_station(db, did) is None:
             add(f'def:{did}', 'defect_not_in_wb', defect_id=did, where_found='Дефект')
     return issues
+
+
+def _collect_stud_issues(db, add):
+    """Шпильки сайта против WB: связь — модель + № шпильки. Номера шпилек и точек контактной сварки
+    могут совпасть, поэтому в WB смотрим только строки с типом сварки SW."""
+    studs = defaultdict(dict)
+    for code, no, view in db.execute('SELECT s.scheme_code, s.shop_no, v.title FROM stud s '
+                                     'LEFT JOIN stud_view v ON v.view_key = s.view_key '
+                                     'WHERE s.active = 1 AND s.shop_no IS NOT NULL'):
+        studs[code_key(code)][spot_key(no)] = view
+    in_wb = defaultdict(list)
+    for code, no, st in db.execute("""SELECT k.model_key, k.spot_key, k.station_key FROM weld_point w
+                                      JOIN weld_point_key k ON k.weld_point_id = w.id
+                                      WHERE UPPER(TRIM(w.welding_type)) = ? AND k.spot_key IS NOT NULL""", (STUD_WELDING_TYPE,)):
+        in_wb[(code, no)].append(st)
+    for code, nums in studs.items():
+        for no, view in nums.items():
+            if (code, no) not in in_wb:
+                add(f'stud:{code}:{no}', 'stud_not_in_wb', model_code=code, spot_number=no, details=view,
+                    where_found='Шпильки')
+    for (code, no), stations in in_wb.items():
+        names = sorted({st for st in stations if st})
+        if len(names) > 1:
+            add(f'stud2:{code}:{no}', 'stud_two_stations', model_code=code, spot_number=no, where_found='WB',
+                details=' / '.join(names), rows_count=len(stations))
+        if code in studs and no not in studs[code]:
+            add(f'studwb:{code}:{no}', 'wb_stud_not_on_site', model_code=code, spot_number=no, where_found='WB',
+                wb_station=' / '.join(names) or None, rows_count=len(stations))
 
 
 def _collect_register_issues(db, add):
@@ -681,9 +722,11 @@ ISSUE_STATUSES = {'new': 'Новое', 'in_review': 'У инженера', 'assi
 OPEN_ISSUE_STATUSES = ('new', 'in_review', 'assigned')
 
 
-def open_issue_count(db):
-    ph = ','.join('?' * len(OPEN_ISSUE_STATUSES))
-    return db.execute(f'SELECT COUNT(*) FROM wb_issue WHERE status IN ({ph})', OPEN_ISSUE_STATUSES).fetchone()[0]
+def open_issue_count(db, kinds=None):
+    """Открытые строки Сверки; kinds — только этих типов."""
+    kinds = list(ISSUE_KINDS if kinds is None else kinds)
+    return db.execute(f"SELECT COUNT(*) FROM wb_issue WHERE status IN ({','.join('?' * len(OPEN_ISSUE_STATUSES))}) "
+                      f"AND kind IN ({','.join('?' * len(kinds))})", (*OPEN_ISSUE_STATUSES, *kinds)).fetchone()[0]
 
 
 def rebuild_issues(db):
@@ -712,7 +755,7 @@ def rebuild_issues(db):
 
 
 # ── Сверка → Редактор: строки документов, где проблему исправляют ─────────────
-_WbRow = namedtuple('_WbRow', 'source_file model_key station_key g_num gun_id')
+_WbRow = namedtuple('_WbRow', 'source_file model_key station_key g_num gun_id stud')
 _REGISTER_KINDS = ('dup_g_num', 'gun_not_in_wb', 'register_no_station', 'register_dup_g',
                    'register_station_mismatch')
 
@@ -726,10 +769,11 @@ class IssueRows:
     def __init__(self, db):
         self.wb = {}
         self.by_point, self.by_g, self.by_gun, self.by_station = (defaultdict(list) for _ in range(4))
-        for wid, src, gun_id, station_id, mk, sk, g, stk in db.execute(
+        for wid, src, gun_id, station_id, mk, sk, g, stk, stud in db.execute(
                 'SELECT w.id, w.source_file, w.gun_id, w.station_id, k.model_key, k.spot_key, k.g_num, '
-                'k.station_key FROM weld_point w LEFT JOIN weld_point_key k ON k.weld_point_id = w.id'):
-            self.wb[wid] = _WbRow((src or '').lower(), mk, stk, g, gun_id)
+                "k.station_key, UPPER(TRIM(COALESCE(w.welding_type, ''))) = ? FROM weld_point w "
+                'LEFT JOIN weld_point_key k ON k.weld_point_id = w.id', (STUD_WELDING_TYPE,)):
+            self.wb[wid] = _WbRow((src or '').lower(), mk, stk, g, gun_id, stud)
             self.by_point[(mk, sk)].append(wid)
             if g is not None:
                 self.by_g[g].append(wid)
@@ -761,7 +805,9 @@ class IssueRows:
         elif kind == 'wb_spot_no_gun':
             wb = [w for w in self.by_point.get(point, []) if self.wb[w].g_num is None]
         elif kind == 'point_two_stations':
-            wb = self.by_point.get(point, [])
+            wb = [w for w in self.by_point.get(point, []) if not self.wb[w].stud]
+        elif kind in ('stud_two_stations', 'wb_stud_not_on_site'):
+            wb = [w for w in self.by_point.get(point, []) if self.wb[w].stud]
         elif kind == 'g_not_in_directory':
             wb = [w for w in self.by_g.get(it.get('g_num'), []) if self.wb[w].gun_id is None]
         elif kind in ('gun_multi_station', 'gun_not_in_register', 'register_station_mismatch'):

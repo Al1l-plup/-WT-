@@ -29,18 +29,19 @@
 <div class="page">
   <div class="page-head">
     <h1>Обзор данных</h1>
-    <p>Все данные по пистолету, станции или сварочной точке</p>
+    <p>Все данные по {% if guns %}пистолету, {% endif %}станции или сварочной точке</p>
   </div>
 
   <!-- Переключатель режимов -->
   <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-bottom:1.25rem">
-    <button class="view-btn active" data-mode="gun">🔫 Пистолет</button>
-    <button class="view-btn" data-mode="station">🏭 Станция</button>
+    {% if guns %}<button class="view-btn active" data-mode="gun">🔫 Пистолет</button>
+    {% endif %}    <button class="view-btn" data-mode="station">🏭 Станция</button>
     <button class="view-btn" data-mode="spot">🎯 Точка</button>
+    {% if weld3d %}<a class="view-btn" href="/explorer/3d" style="display:inline-flex;align-items:center;text-decoration:none">🚗 3D-кузов</a>{% endif %}
   </div>
 
   <!-- ════════════════════ РЕЖИМ: ПИСТОЛЕТ ════════════════════ -->
-  <div id="mode-gun">
+  <div id="mode-gun"{% if not guns %} class="hidden"{% endif %}>
     <div class="card" style="margin-bottom:1rem">
       <div class="card-title">Поиск пистолета</div>
       <div class="g2" style="gap:.75rem;margin-bottom:.75rem">
@@ -76,7 +77,7 @@
         <div id="gun-editForm" class="hidden" style="margin-top:.75rem">
           <div class="g2">
             <div class="fgroup"><label class="lbl">Номер G.NUM</label><input type="number" id="gun-edit-gnum" min="1"></div>
-            <div class="fgroup">
+            <div class="fgroup"{% if not params %} hidden{% endif %}>
               <label class="lbl">Тип клещей</label>
               <select id="gun-edit-type">
                 <option>AC</option><option>DC</option><option>Ручной ввод</option>
@@ -92,7 +93,7 @@
       </div>
 
       <!-- Активные уставки -->
-      <div class="card" style="margin-bottom:1rem">
+      <div class="card"{% if not params %} hidden{% endif %} style="margin-bottom:1rem">
         <div class="card-title warn">Активные уставки</div>
         <div class="tbl-wrap">
           <table class="tbl tbl-mobile">
@@ -103,7 +104,7 @@
       </div>
 
       <!-- История уставок -->
-      <div class="card" style="margin-bottom:1rem">
+      <div class="card"{% if not params %} hidden{% endif %} style="margin-bottom:1rem">
         <div class="card-title">История уставок (архив)</div>
         <div class="tbl-wrap">
           <table class="tbl tbl-mobile">
@@ -125,7 +126,7 @@
           </div>
         </div>
         <!-- История ТО -->
-        <div class="card">
+        <div class="card"{% if not params %} hidden{% endif %}>
           <div class="card-title success">История ТО</div>
           <div class="tbl-wrap">
             <table class="tbl tbl-mobile">
@@ -185,11 +186,11 @@
 
       <div class="g2" style="margin-bottom:1rem">
         <!-- Пистолеты -->
-        <div class="card">
+        <div class="card"{% if not guns %} hidden{% endif %}>
           <div class="card-title warn">Пистолеты на станции</div>
           <div class="tbl-wrap">
             <table class="tbl tbl-mobile">
-              <thead><tr><th>#</th><th>G.NUM</th><th>Тип</th><th>Реж.</th><th>Ток 1</th><th>Ток 2</th></tr></thead>
+              <thead><tr><th>#</th><th>G.NUM</th>{% if params %}<th>Тип</th><th>Реж.</th><th>Ток 1</th><th>Ток 2</th>{% endif %}</tr></thead>
               <tbody id="st-guns"></tbody>
             </table>
           </div>
@@ -218,7 +219,7 @@
           </div>
         </div>
         <!-- Последние ТО -->
-        <div class="card">
+        <div class="card"{% if not params %} hidden{% endif %}>
           <div class="card-title success">Последние ТО</div>
           <div class="tbl-wrap">
             <table class="tbl tbl-mobile">
@@ -275,17 +276,17 @@
       </div>
 
       <!-- Активная связь -->
-      <div class="card" style="margin-bottom:1rem">
+      <div class="card"{% if not guns %} hidden{% endif %} style="margin-bottom:1rem">
         <div class="card-title warn">Активная связь (пистолет ↔ точка)</div>
         <div id="sp-active-link"></div>
       </div>
 
       <!-- История связей -->
-      <div class="card" style="margin-bottom:1rem">
+      <div class="card"{% if not guns %} hidden{% endif %} style="margin-bottom:1rem">
         <div class="card-title">История связей (архив)</div>
         <div class="tbl-wrap">
           <table class="tbl tbl-mobile">
-            <thead><tr><th>С даты</th><th>По дату</th><th>Статус</th><th>Пистолет</th><th>Реж.</th><th>Ток 1</th><th>Ток 2</th><th>Комментарий</th></tr></thead>
+            <thead><tr><th>С даты</th><th>По дату</th><th>Статус</th><th>Пистолет</th>{% if params %}<th>Реж.</th><th>Ток 1</th><th>Ток 2</th><th>Комментарий</th>{% endif %}</tr></thead>
             <tbody id="sp-history"></tbody>
           </table>
         </div>
@@ -303,7 +304,7 @@
           </div>
         </div>
         <!-- ТО пистолета -->
-        <div class="card">
+        <div class="card"{% if not params %} hidden{% endif %}>
           <div class="card-title success">ТО активного пистолета</div>
           <div class="tbl-wrap">
             <table class="tbl tbl-mobile">
@@ -320,6 +321,8 @@
 
 <script>
 // ─── РЕЖИМЫ ────────────────────────────────────────────────────────
+const GUNS = {{ 'true' if guns else 'false' }};   // УЗК клещи не показываем: сервер их и не присылает (can_see_guns)
+const PARAMS = {{ 'true' if params else 'false' }};   // тип, режим и ТО клещей видит только WeldTeam (can_see_weld_params)
 const modes = ['gun','station','spot'];
 
 function switchMode(mode) {
@@ -368,7 +371,7 @@ document.getElementById('g-stationSel').addEventListener('change', () => {
   gSel.innerHTML = '<option value="">— выберите пистолет —</option>'; gSel.disabled = !v;
   if (!v) return;
   fetch(`/api/guns/${v}`).then(r => r.json()).then(data => {
-    data.forEach(g => gSel.add(new Option(`№${g.g_num} [${g.model}]`, g.UniqueID)));
+    data.forEach(g => gSel.add(new Option(PARAMS ? `№${g.g_num} [${g.model}]` : `№${g.g_num}`, g.UniqueID)));
     gSel.disabled = false;
   });
 });
@@ -404,7 +407,7 @@ function renderGun(d) {
   const g = d.gun;
   document.getElementById('gun-passport').innerHTML = `
     <div class="stat"><div class="stat-val accent">G.${String(g.g_num).padStart(3,'0')}</div><div class="stat-lbl">Номер</div></div>
-    <div class="stat"><div class="stat-val">${escapeHtml(g.gun_type||'—')}</div><div class="stat-lbl">Тип клещей</div></div>
+    ${PARAMS ? `<div class="stat"><div class="stat-val">${escapeHtml(g.gun_type||'—')}</div><div class="stat-lbl">Тип клещей</div></div>` : ''}
     <div class="stat"><div class="stat-val">${escapeHtml(g.brand)}</div><div class="stat-lbl">Бренд / Линия</div></div>
     <div class="stat"><div class="stat-val">${escapeHtml(g.station_name)}</div><div class="stat-lbl">Станция</div></div>
     ${(() => {
@@ -417,13 +420,13 @@ function renderGun(d) {
       return `<div class="stat"><div class="stat-val">${d.spots.length}</div><div class="stat-lbl">Точек всего</div></div>`
         + entries.map(([m,c]) => `<div class="stat"><div class="stat-val">${c}</div><div class="stat-lbl">${escapeHtml(m)}</div></div>`).join('');
     })()}
-    <div class="stat"><div class="stat-val">${d.maintenance_count}</div><div class="stat-lbl">Записей ТО</div></div>
+    ${PARAMS ? `<div class="stat"><div class="stat-val">${d.maintenance_count}</div><div class="stat-lbl">Записей ТО</div></div>` : ''}
     <div class="stat"><div class="stat-val">${d.defect_count}</div><div class="stat-lbl">Дефектов</div></div>
   `;
   document.getElementById('gun-edit-gnum').value = g.g_num;
   document.getElementById('gun-edit-type').value = g.gun_type || 'AC';
 
-  document.getElementById('gun-setups').innerHTML = d.active_setups.length
+  if (PARAMS) document.getElementById('gun-setups').innerHTML = d.active_setups.length
     ? d.active_setups.map(r => `<tr>
         <td data-label="Точка" class="fw-bold">${r.spot_number||'—'}</td>
         <td data-label="Модель" class="text-sm">${escapeHtml(fmtModel(r.model_name,r.model_type))}</td>
@@ -436,7 +439,7 @@ function renderGun(d) {
       </tr>`).join('')
     : '<tr class="empty-row"><td colspan="8">Нет активных уставок</td></tr>';
 
-  document.getElementById('gun-history').innerHTML = d.setup_history.length
+  if (PARAMS) document.getElementById('gun-history').innerHTML = d.setup_history.length
     ? d.setup_history.map(r => `<tr>
         <td data-label="Нач." class="text-sm">${r.start_date||'—'}</td>
         <td data-label="Оконч." class="text-sm text-muted">${r.end_date||'—'}</td>
@@ -456,7 +459,7 @@ function renderGun(d) {
       </tr>`).join('')
     : '<tr class="empty-row"><td colspan="2">Нет точек</td></tr>';
 
-  document.getElementById('gun-maint').innerHTML = d.maintenance.length
+  if (PARAMS) document.getElementById('gun-maint').innerHTML = d.maintenance.length
     ? d.maintenance.map(r => `<tr>
         <td data-label="Дата">${r.to_date}</td>
         <td data-label="Ср. ток" class="fw-bold text-accent">${r.avg_weld} А</td>
@@ -495,7 +498,7 @@ document.getElementById('gun-editSave').addEventListener('click', () => {
   if (!gnum) { showAlert(al, 'warn', 'Введите корректный номер'); return; }
   fetch(`/api/explorer/gun/${gunId}`, {
     method: 'PUT', headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({g_num: gnum, gun_type: gtype})
+    body: JSON.stringify(PARAMS ? {g_num: gnum, gun_type: gtype} : {g_num: gnum})
   }).then(r => r.json()).then(res => {
     if (res.status === 'success') { showAlert(al, 'success', res.message); setTimeout(() => loadGunData(gunId), 800); }
     else showAlert(al, 'danger', res.message);
@@ -538,19 +541,19 @@ function renderStation(d) {
   document.getElementById('st-passport').innerHTML = `
     <div class="stat"><div class="stat-val accent">${escapeHtml(s.station_name)}</div><div class="stat-lbl">Станция</div></div>
     <div class="stat"><div class="stat-val">${escapeHtml(s.brand)}</div><div class="stat-lbl">Бренд</div></div>
-    <div class="stat"><div class="stat-val">${d.guns.length}</div><div class="stat-lbl">Пистолетов</div></div>
+    ${GUNS ? `<div class="stat"><div class="stat-val">${d.guns.length}</div><div class="stat-lbl">Пистолетов</div></div>` : ''}
     <div class="stat"><div class="stat-val">${d.defects_summary.reduce((a,r)=>a+r.cnt,0)}</div><div class="stat-lbl">Дефектов всего</div></div>
   `;
   document.getElementById('st-edit-name').value = s.station_name;
 
-  document.getElementById('st-guns').innerHTML = d.guns.length
+  if (GUNS) document.getElementById('st-guns').innerHTML = d.guns.length
     ? d.guns.map((r, i) => `<tr>
         <td data-label="#" class="text-muted text-sm">${i+1}</td>
         <td data-label="G.NUM" class="fw-bold">№${String(r.g_num).padStart(3,'0')}</td>
-        <td data-label="Тип" class="text-sm text-muted">${escapeHtml(r.gun_type||'—')}</td>
+        ${PARAMS ? `<td data-label="Тип" class="text-sm text-muted">${escapeHtml(r.gun_type||'—')}</td>
         <td data-label="Реж.">${escapeHtml(r.mode||'—')}</td>
         <td data-label="Ток 1" class="text-danger">${r.heat_1||'—'}</td>
-        <td data-label="Ток 2" class="text-danger">${r.heat_2||'—'}</td>
+        <td data-label="Ток 2" class="text-danger">${r.heat_2||'—'}</td>` : ''}
       </tr>`).join('')
     : '<tr class="empty-row"><td colspan="6">Нет пистолетов</td></tr>';
 
@@ -569,7 +572,7 @@ function renderStation(d) {
       </tr>`).join('')
     : '<tr class="empty-row"><td colspan="3">Нет дефектов</td></tr>';
 
-  document.getElementById('st-maint').innerHTML = d.recent_maintenance.length
+  if (PARAMS) document.getElementById('st-maint').innerHTML = d.recent_maintenance.length
     ? d.recent_maintenance.map(r => `<tr>
         <td data-label="Дата">${r.to_date}</td>
         <td data-label="Пистолет" class="fw-bold">№${String(r.g_num).padStart(3,'0')}</td>
@@ -663,40 +666,42 @@ function renderSpot(d) {
     <div class="stat"><div class="stat-val accent">${s.spot_number}</div><div class="stat-lbl">№ точки</div></div>
     <div class="stat"><div class="stat-val">${escapeHtml(fmtModel(s.model_name,s.model_type))}</div><div class="stat-lbl">Модель</div></div>
     <div class="stat"><div class="stat-val">${escapeHtml(s.brand||'—')}</div><div class="stat-lbl">Бренд</div></div>
-    <div class="stat"><div class="stat-val">${d.link_history.length}</div><div class="stat-lbl">Связей (история)</div></div>
+    ${GUNS ? `<div class="stat"><div class="stat-val">${d.link_history.length}</div><div class="stat-lbl">Связей (история)</div></div>`
+           : `<div class="stat"><div class="stat-val">${escapeHtml(d.station_name||'—')}</div><div class="stat-lbl">Станция</div></div>`}
   `;
   document.getElementById('sp-edit-num').value = s.spot_number;
   document.getElementById('sp-edit-model').value = s.model_id;
 
-  if (d.active_link) {
+  if (!GUNS) { /* блоков с клещами на странице нет */ }
+  else if (d.active_link) {
     const al = d.active_link;
     document.getElementById('sp-active-link').innerHTML = `
       <div class="g2">
         <div class="stat"><div class="stat-val accent">G.${String(al.g_num).padStart(3,'0')}</div><div class="stat-lbl">Пистолет</div></div>
-        <div class="stat"><div class="stat-val">${escapeHtml(al.gun_type||'—')}</div><div class="stat-lbl">Тип</div></div>
+        ${PARAMS ? `<div class="stat"><div class="stat-val">${escapeHtml(al.gun_type||'—')}</div><div class="stat-lbl">Тип</div></div>` : ''}
         <div class="stat"><div class="stat-val">${escapeHtml(al.station_name)}</div><div class="stat-lbl">Станция</div></div>
-        <div class="stat"><div class="stat-val">${escapeHtml(al.mode||'—')}</div><div class="stat-lbl">Режим</div></div>
+        ${PARAMS ? `<div class="stat"><div class="stat-val">${escapeHtml(al.mode||'—')}</div><div class="stat-lbl">Режим</div></div>
         <div class="stat"><div class="stat-val text-danger">${al.heat_1||'—'} А</div><div class="stat-lbl">Ток 1</div></div>
         <div class="stat"><div class="stat-val text-danger">${al.heat_2||'—'} А</div><div class="stat-lbl">Ток 2</div></div>
         <div class="stat"><div class="stat-val">${Math.round((al.pressure||0)/10)} daN</div><div class="stat-lbl">Давление</div></div>
-        <div class="stat"><div class="stat-val text-accent">${al.turn_R||'—'}</div><div class="stat-lbl">К.Тр.</div></div>
+        <div class="stat"><div class="stat-val text-accent">${al.turn_R||'—'}</div><div class="stat-lbl">К.Тр.</div></div>` : ''}
       </div>
-      <div class="text-muted text-sm" style="margin-top:.5rem">С ${escapeHtml(al.start_date||'?')} · Комментарий: ${escapeHtml(al.comments||'—')}</div>
+      <div class="text-muted text-sm" style="margin-top:.5rem">С ${escapeHtml(al.start_date||'?')} ${PARAMS ? '· Комментарий: ' + escapeHtml(al.comments||'—') : ''}</div>
     `;
   } else {
     document.getElementById('sp-active-link').innerHTML = '<div class="text-muted text-sm">Нет активной связи (точка не назначена пистолету)</div>';
   }
 
-  document.getElementById('sp-history').innerHTML = d.link_history.length
+  if (GUNS) document.getElementById('sp-history').innerHTML = d.link_history.length
     ? d.link_history.map(r => `<tr>
         <td data-label="С даты" class="text-sm">${r.start_date||'—'}</td>
         <td data-label="По дату" class="text-sm text-muted">${r.end_date||'—'}</td>
         <td data-label="Статус">${r.is_active ? '<span class="badge bs">Акт.</span>' : '<span class="badge bm">Архив</span>'}</td>
         <td data-label="Пистолет" class="fw-bold">G.${String(r.g_num).padStart(3,'0')}</td>
-        <td data-label="Реж.">${escapeHtml(r.mode||'—')}</td>
+        ${PARAMS ? `<td data-label="Реж.">${escapeHtml(r.mode||'—')}</td>
         <td data-label="Ток 1" class="text-danger">${r.heat_1||'—'}</td>
         <td data-label="Ток 2" class="text-danger">${r.heat_2||'—'}</td>
-        <td data-label="Комментарий" class="text-muted text-sm">${escapeHtml(r.comments||'—')}</td>
+        <td data-label="Комментарий" class="text-muted text-sm">${escapeHtml(r.comments||'—')}</td>` : ''}
       </tr>`).join('')
     : '<tr class="empty-row"><td colspan="8">Нет истории</td></tr>';
 
@@ -709,7 +714,7 @@ function renderSpot(d) {
       </tr>`).join('')
     : '<tr class="empty-row"><td colspan="4">Нет дефектов</td></tr>';
 
-  document.getElementById('sp-maint').innerHTML = d.gun_maintenance.length
+  if (PARAMS) document.getElementById('sp-maint').innerHTML = d.gun_maintenance.length
     ? d.gun_maintenance.map(r => `<tr>
         <td data-label="Дата">${r.to_date}</td>
         <td data-label="Ср. ток" class="fw-bold text-accent">${r.avg_weld} А</td>
@@ -754,8 +759,9 @@ function fmtModel(name, type) {
 // Сброс происходит только при явной перезагрузке страницы (F5/Ctrl+R).
 (function restoreState() {
   const p    = new URLSearchParams(window.location.search);
-  const mode = p.get('mode') || sessionStorage.getItem('explorer_mode');
-  const id   = parseInt(p.get('id')   || sessionStorage.getItem('explorer_id'));
+  let mode = p.get('mode') || sessionStorage.getItem('explorer_mode');
+  let id   = parseInt(p.get('id')   || sessionStorage.getItem('explorer_id'));
+  if (!GUNS && (!mode || mode === 'gun')) { mode = 'spot'; id = NaN; }   // УЗК начинает с точки
   if (!mode) return;
   switchMode(mode);
   if (!id) return;

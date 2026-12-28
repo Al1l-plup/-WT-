@@ -435,7 +435,7 @@
     /* телефон лёжа: высоты мало — панели прокручиваются вместе со списком */
     @media (max-width: 950px) and (max-height: 500px) and (pointer: coarse){
       .dtabs,.dfm{position:static}
-      .dtable thead th{position:relative}   /* не закреплена, но ручки ширины колонок — внутри неё */
+      .dtable thead th{position:relative;top:0}   /* не закреплена, но ручки ширины колонок — внутри неё */
       #dbfilter.mob{max-height:100vh;max-height:100dvh;border-radius:0}
     }
   </style>
@@ -460,6 +460,7 @@
 <div class="page dpage">
 
   <!-- ── Telegram-уведомления (баннер подключения; скрыт, если бот не настроен) ── -->
+  <div id="outbox" hidden></div>
   <div id="tgBanner" class="tg-banner" hidden></div>
   <div id="tgLinkBox" class="tg-linkbox" hidden>
     <span class="muted">Ссылка на бота — скопируйте и откройте там, где установлен Telegram, затем нажмите Start:</span>
@@ -474,6 +475,7 @@
     <div class="fs-head"><button type="button" class="fs-back" aria-label="Закрыть окно">←</button><div class="fs-title">Зафиксировать дефект</div></div>
     <div class="fs-body">
     <div class="card-title danger">Зафиксировать дефект УЗК</div>
+    <div id="uzkParts"></div>
     <div class="fgroup reg-model">
       <label class="lbl" for="regModelSelect">Модель авто</label>
       <select id="regModelSelect"><option value="">Выберите модель...</option></select>
@@ -484,6 +486,7 @@
     <div id="regPoints" class="rp-list"></div>
     <div class="rp-tools">
       <button type="button" class="btn btn-ghost btn-sm" id="regAddPoint">＋ Ещё точка</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-wm3d onclick="WeldMap3D.record()">🚗 Выбрать на 3D</button>
       <span class="text-sm text-muted">Много дефектов на детали — каждую точку в своё поле; фото и комментарий общие</span>
     </div>
     <div style="margin-top:.5rem;display:flex;align-items:center;gap:.6rem;flex-wrap:wrap">
@@ -500,16 +503,23 @@
       <button class="btn btn-ghost btn-sm" id="toggleManualBtn" style="font-size:11px">Точка не найдена в БД? Ввести вручную →</button>
     </div>
     <div id="manualRegForm" class="hidden" style="margin-top:.5rem;padding-top:.75rem;border-top:1px solid var(--border)">
-      <div style="font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:.5rem">Мануальный ввод — по номеру пистолета</div>
+      <div style="font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:.5rem">{% if guns %}Мануальный ввод — по номеру пистолета{% else %}Мануальный ввод — если точку не нашли{% endif %}</div>
       <div class="g3-reg">
-        <div class="fgroup" style="margin:0">
+        {% if guns %}<div class="fgroup" style="margin:0">
           <label class="lbl">Бренд (опц.)</label>
           <select id="manBrandSelect"><option value="">— не указан —</option></select>
         </div>
         <div class="fgroup" style="margin:0">
           <label class="lbl">Номер пистолета (G.XXX)</label>
           <input type="number" id="manGunNum" placeholder="Например: 11" min="1">
+        </div>{% else %}<div class="fgroup" style="margin:0">
+          <label class="lbl">Модель авто</label>
+          <select id="manModel"><option value="">Выберите модель...</option></select>
         </div>
+        <div class="fgroup" style="margin:0">
+          <label class="lbl">Номер точки (если видно)</label>
+          <input type="text" id="manSpot" inputmode="numeric" maxlength="20" placeholder="Например: 237">
+        </div>{% endif %}
         <div class="fgroup" style="margin:0">
           <label class="lbl">Код дефекта</label>
           <select id="manCodeInput"><option value="">Выберите код...</option></select>
@@ -523,8 +533,8 @@
         <span class="text-sm text-muted" id="manPhotoName" style="margin-left:.5rem">фото обязательно</span>
       </div>
       <div class="fgroup reg-comment">
-        <label class="lbl" for="manComment">Комментарий <span class="text-muted">(необязательно)</span></label>
-        <textarea id="manComment" rows="2" maxlength="500" placeholder="Что увидели — попадёт в карточку дефекта"></textarea>
+        <label class="lbl" for="manComment">{% if guns %}Комментарий <span class="text-muted">(необязательно)</span>{% else %}Место на кузове <span class="text-muted">(если номера точки нет)</span>{% endif %}</label>
+        <textarea id="manComment" rows="2" maxlength="500" placeholder="{% if guns %}Что увидели — попадёт в карточку дефекта{% else %}Например: левая стойка, снизу{% endif %}"></textarea>
       </div>
       <div id="manRegAlert" class="hidden mt-alert"></div>
     </div>
@@ -535,13 +545,14 @@
   <div class="card" id="boardCard">
     <div class="board-header">
       <div class="board-title">Дефекты · цепочка 4M <span class="text-muted" id="whoami" style="font-size:11px;font-weight:400;text-transform:none"></span></div>
+      <button type="button" class="btn btn-ghost btn-sm" data-wm3d onclick="WeldMap3D.all()" style="margin:0 .5rem 0 auto" title="Все текущие дефекты на 3D-кузове">🚗 Все на 3D</button>
       <button class="btn btn-ghost btn-sm" id="refreshBtn">↻ Обновить</button>
     </div>
 
     <div class="dtabs" id="dtabs">
       <button class="dtab mine active" data-tab="mine"><span class="lng">📥 Мои входящие</span><span class="sht">Мои</span> <span class="cnt" id="c-mine">0</span></button>
-      <button class="dtab" data-tab="cases" title="Открытые карточки одного гана — отработка группой: один чек-лист, одно фото, один шильдик"><span class="lng">🧩 Кейсы по гану</span><span class="sht">Кейсы</span> <span class="cnt" id="c-cases">0</span></button>
-      <button class="dtab" data-tab="all"><span class="lng">Все открытые</span><span class="sht">Все</span> <span class="cnt" id="c-all">0</span></button>
+      {% if guns %}      <button class="dtab" data-tab="cases" title="Открытые карточки одного гана — отработка группой: один чек-лист, одно фото, один шильдик"><span class="lng">🧩 Кейсы по гану</span><span class="sht">Кейсы</span> <span class="cnt" id="c-cases">0</span></button>
+      {% endif %}      <button class="dtab" data-tab="all"><span class="lng">Все открытые</span><span class="sht">Все</span> <span class="cnt" id="c-all">0</span></button>
       <button class="dtab" data-tab="serial"><span class="lng">🔁 Серийные</span><span class="sht">Серийные</span> <span class="cnt" id="c-serial">0</span></button>
       <button class="dtab" data-tab="unresolved"><span class="lng">⚠ Не выявленные</span><span class="sht">Не выявл.</span> <span class="cnt" id="c-unres">0</span></button>
       <button class="dtab" data-tab="closed"><span class="lng">✓ Закрытые</span><span class="sht">Закрытые</span> <span class="cnt" id="c-closed">0</span></button>
@@ -602,6 +613,9 @@
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
 <script src="/static/photo-mark.js?v=5"></script>
+<script src="/static/defects3d.js?v=2"></script>
+<script src="/static/uzkparts.js?v=1"></script>
+<script src="/static/outbox.js?v=1"></script>
 <script>
 const $ = id => document.getElementById(id);
 let ME = {}, BOARD = {open:[], unresolved:[], closed:[]}, TAB = 'mine', openId = null;
@@ -965,7 +979,7 @@ function loadBoard(){
     BOARD = d;
     $('c-mine').textContent = d.open.filter(x => x.mine).length;
     $('c-all').textContent = d.open.length;
-    if (window.CaseView) $('c-cases').textContent = CaseView.count();   // кейсы с моими входящими
+    if (window.CaseView && $('c-cases')) $('c-cases').textContent = CaseView.count();   // кейсы с моими входящими
     $('c-serial').textContent = d.open.filter(x => x.is_serial).length;
     $('c-unres').textContent = d.unresolved.length;
     $('c-closed').textContent = d.closed.length;
@@ -1034,10 +1048,11 @@ function dateCell(d){
   return `<span class="lng">${esc(v)}</span><span class="sht" title="${esc(v)}">${m ? m[2] + '.' + m[1] : esc(v)}</span>`;
 }
 const _norm = v => (v == null || v === '—') ? '' : String(v);   // «—» из бэка трактуем как пусто (для поиска/сорта)
+const GUNS = !!document.getElementById('manGunNum');   // поле клещей есть в форме только у тех, кому они видны
 const COLS = [
   {k:'code',    label:'Код',       num:false, get:d=>d.problem_code||'',   cell:d=>`<b class="code">${esc(d.problem_code||'')}</b> ${flagsHtml(d)}`},
   {k:'spot',    label:'Точка',     num:true,  get:d=>d.spot_number||''},
-  {k:'g',       label:'G-№',       num:true,  get:d=>d.g_num||''},
+  ...(GUNS ? [{k:'g',       label:'G-№',       num:true,  get:d=>d.g_num||''}] : []),   // УЗК клещи не показываем
   {k:'seg',     label:'Участок',   num:false, get:d=>d.segment||''},
   {k:'brand',   label:'Бренд',     num:false, get:d=>_norm(d.brand)},
   // модель: у бренда бывает несколько (Changan — CS55/CS65, GWM — Jolion/Tank), а номер точки — внутри модели
@@ -1149,6 +1164,7 @@ function renderList(){
   // поиск по всем столбцам; на телефоне рядом — окно фильтров и обновление (кнопки шапки там скрыты)
   const mbar = `<div class="dfm">
     <input id="fmSearch" type="search" placeholder="🔎 поиск по столбцам" aria-label="Поиск по столбцам" autocomplete="off" value="${esc(GQ)}">
+    <button type="button" class="btn btn-ghost btn-sm compact-only" data-wm3d onclick="WeldMap3D.all()" aria-label="Все текущие дефекты на 3D-кузове">3D</button>
     <button type="button" class="btn btn-ghost compact-only" id="fOpen">Фильтры</button>
     <button type="button" class="btn btn-ghost compact-only" id="fRefresh" aria-label="Обновить список" title="Обновить список">↻</button></div>`;
   // подсказка: вкладка «Мои входящие» ограничена зонами ответственности (бренд·участок)
@@ -1347,7 +1363,7 @@ function loadDetail(id, {quiet = false} = {}){
       <span class="muted d-slow" hidden>Связь медленная — подождите ещё немного.</span></div>
     <div class="skel" aria-hidden="true"><i></i><i></i><i></i><i></i></div>`;
   const slow = setTimeout(() => { const s = b.querySelector('.d-slow'); if (s) s.hidden = false; }, 3000);
-  return fetch('/api/defects/' + id).then(readJson).then(res => {
+  return Promise.all([fetch('/api/defects/' + id).then(readJson), WeldMap3D.ready]).then(([res]) => {
     if (res.status === 'success') renderDetail(res);
     else detailError(id, res.message || 'Не удалось загрузить карточку');
   }).catch(() => detailError(id, 'Нет связи с сервером — карточка не загрузилась'))
@@ -1436,6 +1452,10 @@ function renderDetail(res){
   const vinReq = !!res.vin_required;   // VIN нужен только для станций MB/UB
 
   const ribbon = d.is_b_point ? `<div class="b-ribbon">⚠ ТОЧКА ГРУППЫ B — требует немедленного вмешательства</div>` : '';
+
+  // место точки на 3D-кузове — если 3D этой модели есть на сервере (app/static/defects3d.js)
+  const view3d = WeldMap3D.has(d.model_id) && d.spot_number && d.spot_number !== '—'
+    ? `<div style="margin:.5rem 0"><button type="button" class="btn btn-primary btn-sm" onclick="WeldMap3D.defect(${d.UniqueID})">🚗 Посмотреть на 3D</button></div>` : '';
 
   const admin = !!ME.is_admin;   // правка/удаление записей: обходит ограничения только реальный админ (не WeldTeam-отдел)
   const canEditStage = s => admin || (ME.dept && s.dept === ME.dept && !s.left_at);
@@ -1655,10 +1675,10 @@ function renderDetail(res){
     // в строке списка метки короткие, в окне место есть — пишем словами
     const flags = (d.is_b_point ? '<span class="flag b">Группа B</span> ' : '')
                 + (d.is_serial ? `<span class="flag s">Серийный${d.return_count ? ' ×' + d.return_count : ''}</span>` : '');
-    body.innerHTML = ribbon + (flags ? `<div style="margin-bottom:.35rem">${flags}</div>` : '')
+    body.innerHTML = ribbon + view3d + (flags ? `<div style="margin-bottom:.35rem">${flags}</div>` : '')
       + lead + `<dl class="d-facts">${facts}</dl>` + reg + occ + actions + alertBox + timeline + photos + delBtn;
   } else {
-    body.innerHTML = ribbon + reg + lead + occ + actions + alertBox + timeline + photos + delBtn;
+    body.innerHTML = ribbon + view3d + reg + lead + occ + actions + alertBox + timeline + photos + delBtn;
   }
 
   // форма исправления ОТК: подгрузить модели и предвыбрать текущую
@@ -1989,6 +2009,8 @@ window.photoMarkCodesFor = input => {
 
 // ── Регистрация (ОТК) ──
 function initRegistration(){
+  Outbox.init($('outbox'), ME, n => { toast(n > 1 ? `Отправлено записей: ${n}` : 'Запись отправлена'); loadBoard(); });     // запись без связи
+  UzkParts.init($('uzkParts'));                           // парты на сегодня (app/static/uzkparts.js)
   fetch('/api/models').then(r=>r.json()).then(data => data.forEach(m => regModelSelect.add(new Option(m.display_name, m.UniqueID))));
   let CODES = [];                                         // [{code, name}] — для строк «точка + код»
   const regPoints = $('regPoints');
@@ -1999,8 +2021,8 @@ function initRegistration(){
   });
   // ── Строки «точка + код»: много дефектов на одной детали — каждая точка в своём поле.
   // Код новой строки — как у первой (можно поменять); меняют код первой — за ним идут строки,
-  // где код не меняли руками. Под точкой — ган и станция по WB; точка на другом гане, чем
-  // первая с известным ганом, горит красным, и фиксация не отправляется (сервер проверит сам).
+  // где код не меняли руками. Под точкой — станция по WB (и ган, кроме УЗК). Точки разных ганов
+  // можно фиксировать вместе: сервер разложит их по группам сам.
   const rowsOf = () => [...regPoints.querySelectorAll('.rp-row')];
   function fillCodes(sel){
     const keep = sel.value || sel.dataset.want || '';
@@ -2067,10 +2089,10 @@ function initRegistration(){
     row._chk = res.status === 'success' ? res : null;
     evalRows();
   }
-  // Подсветка всех строк сразу: повтор точки в списке, другой ган, нет в базе. → есть ли блокирующие
+  // Подсветка всех строк сразу: повтор точки в списке, нет в базе. → есть ли блокирующие.
+  // Точки разных ганов не мешают: сервер сам разложит их по группам (_gun_groups)
   function evalRows(){
     const rows = rowsOf(), seen = new Map();
-    const ref = rows.find(r => r._chk && r._chk.gun_id != null);
     let blocked = false, filled = 0;
     rows.forEach((r, i) => {
       const num = r.querySelector('.rp-spot').value.trim(), info = r.querySelector('.rp-info'), c = r._chk;
@@ -2081,12 +2103,7 @@ function initRegistration(){
       if (num && seen.has(key)){ text = `⛔ Точка №${num} уже вписана выше — уберите повтор`; cls = 'bad'; }
       else if (c && c.pending){ text = 'проверяем точку…'; }
       else if (c && !c.found){ text = '⚠ Точки нет в базе — запишется вручную, уточнят при рассмотрении'; cls = 'warn'; }
-      else if (c && c.gun_id == null){ text = '⚠ Ган точки по Weld Balance не определён'; cls = 'warn'; }
-      else if (c && ref && c.gun_id !== ref._chk.gun_id){
-        const refNum = ref.querySelector('.rp-spot').value.trim();
-        text = `⛔ Другой ган: ${c.gun}, а у точки №${refNum} — ${ref._chk.gun}. Уберите точку или зафиксируйте отдельно`;
-        cls = 'bad';
-      }
+      else if (c && c.gun === null){ text = '⚠ Ган точки по Weld Balance не определён'; cls = 'warn'; }
       else if (c){ text = [c.gun, c.station && `станция ${c.station}`].filter(Boolean).join(' · '); }
       if (num) seen.set(key, i);
       info.textContent = text;
@@ -2098,10 +2115,18 @@ function initRegistration(){
     if (!btn.disabled || btn.textContent !== 'Сохраняем…') btn.textContent = filled > 1 ? `Зафиксировать (${filled})` : 'Зафиксировать';
     return blocked;
   }
-  // Ответ сервера с «bad» (другой ган, повтор) — подсветить эти точки, даже если форма не успела проверить
+  // Ответ сервера с «bad» (повтор точки) — подсветить эти точки, даже если форма не успела проверить
   function markBad(nums){
     const set = new Set((nums || []).map(String));
     rowsOf().forEach(r => { if (set.has(r.querySelector('.rp-spot').value.trim())) r.classList.add('bad'); });
+  }
+  // Прошлое нажатие уже записало эти точки (ответ потерялся, форму успели поправить) — убрать их из формы
+  function dropRecorded(nums){
+    const set = new Set((nums || []).map(String));
+    if (!set.size) return;
+    rowsOf().forEach(r => { if (set.has(r.querySelector('.rp-spot').value.trim())) r.remove(); });
+    if (!rowsOf().length) addPointRow(false);
+    loadBoard();
   }
   regModelSelect.addEventListener('change', () => rowsOf().forEach(checkRow));
   $('regAddPoint').addEventListener('click', () => addPointRow(true));
@@ -2114,19 +2139,34 @@ function initRegistration(){
     if ($('manPhotoStar')) $('manPhotoStar').style.display = 'none';
     regPhotoName.textContent = REG_HINT; manPhotoName.textContent = MAN_HINT;
   }
-  // Отправка фиксации: одна за раз — второе нажатие записало бы ложную серию; виден ход; обрыв связи — сообщение
+  // Отправка фиксации: одна за раз; виден ход; обрыв связи — сообщение. У отправки есть номер (req): пока
+  // сервер не ответил «записано», повторное нажатие шлёт тот же номер, и второй раз дефекты не запишутся.
+  // Связи нет — запись ложится в телефон под тем же номером и уходит сама (static/outbox.js)
+  const REQ = {};
+  const newReq = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
   async function submitDefect(btn, alertEl, url, fields, photoInput, onAnswer){
     if (btn.disabled) return;
     const label = btn.textContent;
     btn.disabled = true; btn.textContent = 'Сохраняем…';
     alertEl.className = 'hidden mt-alert';               // прошлая плашка — о прошлом дефекте
+    const photos = [];
     try {
       const fd = new FormData();
       Object.entries(fields).forEach(([k, v]) => fd.append(k, v));
-      for (const f of photoInput.files) fd.append('photo', await compressImage(f), (f.name.replace(/\.[^.]+$/, '') || 'photo') + '.jpg');
-      onAnswer(await fetch(url, {method:'POST', body: fd}).then(readJson));
+      fd.append('req', REQ[url] = REQ[url] || newReq());
+      for (const f of photoInput.files) photos.push({blob: await compressImage(f), name: (f.name.replace(/\.[^.]+$/, '') || 'photo') + '.jpg'});
+      for (const p of photos) fd.append('photo', p.blob, p.name);
+      const res = await Outbox.post(url, {method:'POST', body: fd}, 60000).then(readJson);
+      if (res.status === 'success' || res.already) delete REQ[url];
+      onAnswer(res);
     } catch {
-      showAlert(alertEl, 'danger', 'Нет связи с сервером — неизвестно, записан ли дефект. Обновите список и проверьте: повторная фиксация запишется как серия.');
+      try {
+        await Outbox.defect(url, fields, photos, REQ[url]);
+        delete REQ[url];
+        onAnswer({status: 'success', found_in_db: false, message: 'Связи нет. Дефект сохранён в телефоне и уйдёт сам, когда связь появится.'});
+        return;
+      } catch { /* в телефон записать нельзя — держим форму заполненной */ }
+      showAlert(alertEl, 'danger', 'Нет связи с сервером. Не закрывайте страницу и нажмите ещё раз: что уже записано, второй раз не запишется.');
     } finally { btn.disabled = false; btn.textContent = label; }
   }
   regPhoto.addEventListener('change', () => { regPhotoName.textContent = regPhoto.files.length ? `выбрано фото: ${regPhoto.files.length}` : REG_HINT; });
@@ -2137,31 +2177,40 @@ function initRegistration(){
                            .filter(p => p.spot_number);
     if (!model || !points.length){ showAlert(a, 'warn', 'Выберите модель, точку и код'); return; }
     if (points.some(p => !p.problem_code)){ showAlert(a, 'warn', 'Выберите код дефекта у каждой точки'); return; }
-    if (evalRows()){ showAlert(a, 'danger', 'Уберите точки, отмеченные красным, — или зафиксируйте их отдельно'); return; }
+    if (evalRows()){ showAlert(a, 'danger', 'Уберите точки, отмеченные красным'); return; }
     if (reqPhoto && !regPhoto.files.length){ showAlert(a, 'warn', 'Приложите фото дефекта — при фиксации это обязательно'); return; }
     submitDefect($('regBtn'), a, '/api/defects/register', {model_id: model, points: JSON.stringify(points), comment: $('regComment').value.trim()}, regPhoto, res => {
       showAlert(a, res.status==='success' ? (res.serial ? 'warn' : (res.found_in_db===false ? 'warn':'success')) : 'danger', res.message);
       if (res.status==='success'){ resetPoints(); $('regComment').value=''; regPhoto.value=''; regPhotoName.textContent=REG_HINT; loadBoard(); }
-      else markBad(res.bad);
+      else { dropRecorded(res.already); markBad(res.bad); }
     }).then(evalRows);   // подпись кнопки — по строкам, что остались после ответа
   });
   $('toggleManualBtn').addEventListener('click', () => {
     const form = $('manualRegForm'), vis = !form.classList.toggle('hidden');
     $('toggleManualBtn').textContent = vis ? '← Скрыть мануальный ввод' : 'Точка не найдена в БД? Ввести вручную →';
-    if (vis && manBrandSelect.options.length < 2)
+    if (vis && !GUNS && manModel.options.length < 2){   // те же модели, что в форме выше, и та же выбранная
+      [...regModelSelect.options].filter(o => o.value).forEach(o => manModel.add(new Option(o.text, o.value)));
+      manModel.value = regModelSelect.value;
+    }
+    if (vis && GUNS && manBrandSelect.options.length < 2)
       fetch('/api/brands').then(r=>r.json()).then(bs => bs.forEach(b => manBrandSelect.add(new Option(b.brand, b.UniqueID))));
   });
   manPhoto.addEventListener('change', () => { manPhotoName.textContent = manPhoto.files.length ? `выбрано фото: ${manPhoto.files.length}` : MAN_HINT; });
   $('manRegBtn').addEventListener('click', () => {
-    const a = $('manRegAlert'), gnum = manGunNum.value.trim(), code = manCodeInput.value;
-    if (!gnum || !code){ showAlert(a, 'warn', 'Укажите пистолет и код'); return; }
+    const a = $('manRegAlert'), code = manCodeInput.value, comment = $('manComment').value.trim();
+    const num = GUNS ? manGunNum : manSpot;
+    const fields = GUNS ? {g_num: num.value.trim(), problem_code: code, comment}
+                        : {model_id: manModel.value, spot_number: num.value.trim(), problem_code: code, comment};
+    if (GUNS && (!fields.g_num || !code)){ showAlert(a, 'warn', 'Укажите пистолет и код'); return; }
+    if (!GUNS && (!fields.model_id || !code)){ showAlert(a, 'warn', 'Выберите модель и код'); return; }
+    if (!GUNS && !fields.spot_number && !comment){ showAlert(a, 'warn', 'Укажите номер точки или опишите место на кузове'); return; }
     if (reqPhoto && !manPhoto.files.length){ showAlert(a, 'warn', 'Приложите фото дефекта — при фиксации это обязательно'); return; }
-    submitDefect($('manRegBtn'), a, '/api/defects/register_manual', {g_num: gnum, problem_code: code, comment: $('manComment').value.trim()}, manPhoto, res => {
+    submitDefect($('manRegBtn'), a, '/api/defects/register_manual', fields, manPhoto, res => {
       showAlert(a, res.status==='success' ? 'success' : 'danger', res.message);
-      if (res.status==='success'){ manGunNum.value=''; manCodeInput.value=''; $('manComment').value=''; manPhoto.value=''; manPhotoName.textContent=MAN_HINT; loadBoard(); }
+      if (res.status==='success'){ num.value=''; manCodeInput.value=''; $('manComment').value=''; manPhoto.value=''; manPhotoName.textContent=MAN_HINT; loadBoard(); }
     });
   });
-  manGunNum.addEventListener('keydown', e => { if (e.key==='Enter') $('manRegBtn').click(); });
+  (GUNS ? manGunNum : manSpot).addEventListener('keydown', e => { if (e.key==='Enter') $('manRegBtn').click(); });
 }
 </script>
 <script src="/static/defect-cases.js?v=6"></script>

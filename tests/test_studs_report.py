@@ -8,10 +8,11 @@ from test_studs import ADMIN_EMAIL, _db
 from test_studs_history import LAST, MONDAY, _book, _line, _send, _site
 
 from app import stud_report as sr
+from tests.conftest import studs_js
 
 ROOT = Path(__file__).resolve().parents[1]
 STUDS = (ROOT / 'app/templates/studs.html').read_text(encoding='utf-8')
-STUDS_JS = (ROOT / 'app/static/studs.js').read_text(encoding='utf-8')
+STUDS_JS = studs_js()
 REPORT_JS = (ROOT / 'app/static/studs-report.js').read_text(encoding='utf-8')
 WEEK = [MONDAY - dt.timedelta(days=7 - n) for n in range(7)]           # прошлая неделя, LAST — её четверг
 
@@ -29,7 +30,7 @@ def week(app, client, register_client):
     _send(boss, _book(ga=[_line(vin='0650', day=WEEK[2], stud=280, qty=3, source='Поставщик/Китай')]), apply='1')
     with _db(app) as con:
         con.execute("INSERT INTO stud_volume (line, week, bodies, updated_at) VALUES ('TRIM', ?, 200, '')",
-                    (sr.stud_export.week_key(LAST),))
+                    (sr.week_key(LAST),))
     return ids
 
 
@@ -47,7 +48,7 @@ def test_one_day(client, week):
 
 def test_whole_week(client, week):
     r = _get(client, *WEEK).get_json()['report']
-    key = sr.stud_export.week_key(LAST)
+    key = sr.week_key(LAST)
     assert r['title'] == f'{key[5:]} · {WEEK[0]:%d.%m}–{WEEK[6]:%d.%m.%Y}' and r['file'] == f'Шпильки_{key}.pdf'
     ga, bs = r['lines']
     assert (ga['defects'], ga['bodies'], ga['rate'], ga['supplier']) == (5, 200, 2.5, 3)   # Excel — по количеству
@@ -60,7 +61,7 @@ def test_some_days_of_a_week(client, week):
     r = _get(client, WEEK[0], LAST).get_json()['report']
     assert r['total']['defects'] == 3 and r['lines'][0]['rate'] is None    # не вся неделя — без процента
     assert r['title'].endswith(f'{WEEK[0]:%d.%m}, {LAST:%d.%m}.{LAST:%Y}')
-    key = sr.stud_export.week_key(LAST)
+    key = sr.week_key(LAST)
     assert r['file'] == f'Шпильки_{key}_{WEEK[0]:%d.%m}_{LAST:%d.%m}.pdf'
     r = _get(client, *WEEK[:4]).get_json()['report']
     assert (r['total']['defects'], r['file']) == (6, f'Шпильки_{key}_{WEEK[0]:%d.%m}-{LAST:%d.%m}.pdf')

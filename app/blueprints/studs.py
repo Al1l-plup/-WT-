@@ -26,6 +26,7 @@ from app.blueprints import stud_map3d as sm3
 from app.db import get_db
 from app.defect_flow import _now
 from app.errors import api_error
+from app.weeks import week_key
 
 bp = Blueprint('studs', __name__)
 
@@ -315,7 +316,7 @@ def _row_out(r):
     # столбцы реестра цеха (Excel) — теми же словами, что в выгрузке
     d['model'] = sm3.SCHEME_MODEL.get(d['scheme_code'], d['scheme_code'])
     d['station_label'] = stud_export.STATION_LABEL.get(d['station'], d['station'])
-    d['week'] = stud_export.week_key(datetime.fromisoformat(d['created_at']).date())
+    d['week'] = week_key(datetime.fromisoformat(d['created_at']).date())
     # probable_source — код выбранного при разборе (None — не выбран), подпись — он или обычный для вида дефекта
     d['probable_source_label'] = stud_export.probable_source(d['category'], d['line'], d['probable_source'])
     return d
@@ -333,7 +334,7 @@ def _history(db, date_from=None, date_to=None):
         out.append({**h, 'excel': True, 'reg_no': raw['reg_no'], 'reviewed_at': raw['loaded_at'], 'scheme_code': scheme,
                     'scheme_title': titles.get(scheme), 'stud_label': h['stud'], 'station': station, 'source': h['line'],
                     'station_label': stud_export.STATION_LABEL.get(station, station), 'has_photo': bool(raw['photo']), 'photos': int(bool(raw['photo'])),
-                    'source_label': st.SOURCES[h['line']], 'week': stud_history.week_key(h['day']),
+                    'source_label': st.SOURCES[h['line']], 'week': week_key(h['day']),
                     'category_label': st.CATEGORIES.get(h['category'], raw['category'] or ''),
                     'probable_source_label': stud_export.probable_source(h['category'], h['line'], h['probable_source'])})
     return out[::-1]
@@ -510,7 +511,7 @@ def records_export():
               'stud': h['stud'], 'operator': h['operator'], 'photo': old.get(h['id']), 'qty': h['qty']} for h in _history(db)]
     recs += [{**{k: c[k] for k in ('id', 'created_at', 'vin_key', 'model', 'category', 'line', 'probable_source', 'station', 'operator')},
               'stud': None, 'photo': os.path.join(_dir('china'), os.path.basename(_china_photos(db, c['id'])[0]))} for c in _china_rows(db)]
-    if weeks and not any(stud_export.week_key(date.fromisoformat(r['created_at'][:10])) in weeks for r in recs):
+    if weeks and not any(week_key(date.fromisoformat(r['created_at'][:10])) in weeks for r in recs):
         return _err('За выбранные недели записей нет', 404)
     try:
         data = stud_export.build(recs, volumes=_volumes(db), weeks=weeks)
@@ -752,7 +753,7 @@ def history_load():
     known += [{**h, 'excel': h['raw']} for h in stud_history.rows(db)]
     checked = stud_history.compare(rows, known, date.today())
     have = _volumes(db)
-    volumes = {k: v for k, v in volumes.items() if k[1] < stud_history.week_key(_now()) and k[1] not in have[k[0]]}
+    volumes = {k: v for k, v in volumes.items() if k[1] < week_key(_now()) and k[1] not in have[k[0]]}
     fresh = [r for r in checked if r['status'] == 'new' or r['status'] == 'similar' and r['ref'] in add]
     bare = [r for r in checked if r['status'] == 'loaded' and not r['match']['excel']['photo']]
     apply = request.form.get('apply') == '1'
@@ -849,7 +850,7 @@ def _china_out(r):
     # модели нет на сайте (схемы шпилек для неё нет) — как она названа в QR
     d['model'] = sm3.SCHEME_MODEL.get(d['scheme_code'], d['scheme_code']) or token or ''
     d['category_label'] = st.CATEGORIES.get(d['category'] or '', d['category'] or '')
-    d['week'] = stud_export.week_key(datetime.fromisoformat(d['created_at']).date())
+    d['week'] = week_key(datetime.fromisoformat(d['created_at']).date())
     d['station_label'] = d['station']
     d['stud_no'], d['stud_label'] = None, ''
     d['probable_source'], d['probable_source_label'] = 'supplier', st.PROBABLE_SOURCES['supplier']

@@ -27,6 +27,7 @@ from pathlib import Path
 from PIL import Image, ImageOps
 
 from app import studs as st
+from app.weeks import monday, week_key
 
 FORM = Path(__file__).with_name('forms') / 'stud_register.xlsx'
 
@@ -59,14 +60,9 @@ class BadWeeks(ValueError):
     """Недели выгрузки не читаются."""
 
 
-def week_key(day):
-    year, week, _ = day.isocalendar()
-    return f'{year}-W{week:02d}'
-
-
 def _shift(week, n):
     """Неделя через n недель от этой (n < 0 — раньше)."""
-    return week_key(dt.date.fromisocalendar(int(week[:4]), int(week[6:]), 1) + dt.timedelta(weeks=n))
+    return week_key(monday(week) + dt.timedelta(weeks=n))
 
 
 def parse_weeks(text):

@@ -116,18 +116,22 @@ def test_deleting_photo_of_one_point_keeps_the_others(register_client, app):
     assert (pathlib.Path(app.config['DB_PATH']).parent / 'uploads' / 'defects' / other).is_file()
 
 
-def test_point_on_other_gun_blocks_the_whole_registration(register_client, app):
+def test_points_on_different_guns_are_split_by_gun(register_client, app):
+    """УЗК клещей не видит: точки разных ганов сервер сам делит, у каждого дефекта свой ган."""
     otk = register_client(department='ОТК')
     model_id, guns = _guns(app)
     (g1, n1), (g2, n2) = list(guns.items())[:2]
     code = _codes(app, 1)[0]
-    before = _defect_count(app)
-    pts = [{'spot_number': n1[0], 'problem_code': code}, {'spot_number': n1[1], 'problem_code': code},
-           {'spot_number': n2[0], 'problem_code': code}]
+    pts = [{'spot_number': n, 'problem_code': code} for n in (n1[0], n1[1], n2[0])]
     status, j = _register(otk, model_id, pts)
-    assert status == 400 and j['bad'] == [n2[0]], j
-    assert f'№{n2[0]}' in j['message'] and 'другим ганом' in j['message']
-    assert _defect_count(app) == before                             # не записано ни одной
+    assert status == 200 and [d['spot_number'] for d in j['defects']] == [n1[0], n1[1], n2[0]]
+    db = _db(app)
+    try:
+        got = [db.execute('SELECT gun_id FROM defects WHERE UniqueID=?', (d['defect_id'],)).fetchone()[0]
+               for d in j['defects']]
+    finally:
+        db.close()
+    assert got == [g1, g1, g2]
 
 
 def test_same_point_twice_in_list_is_rejected(register_client, app):
@@ -178,12 +182,13 @@ def test_only_uzk_registers_several_points(register_client, app):
 
 
 def test_spot_check_tells_gun_for_the_form(register_client, app):
-    otk = register_client(department='ОТК')
+    otk, ito = register_client(department='ОТК'), register_client(department='ИТО')
     model_id, guns = _guns(app)
     gun, nums = list(guns.items())[0]
-    j = otk.get(f'/api/defects/spot_check?model_id={model_id}&spot={nums[0]}').get_json()
+    j = ito.get(f'/api/defects/spot_check?model_id={model_id}&spot={nums[0]}').get_json()
     assert j['found'] is True and j['gun_id'] == gun and j['gun'].startswith('G.')
-    missing = otk.get(f'/api/defects/spot_check?model_id={model_id}&spot=987654').get_json()
+    assert 'gun' not in otk.get(f'/api/defects/spot_check?model_id={model_id}&spot={nums[0]}').get_json()
+    missing = ito.get(f'/api/defects/spot_check?model_id={model_id}&spot=987654').get_json()
     assert missing['found'] is False and missing['gun_id'] is None
     assert otk.get('/api/defects/spot_check?model_id=x&spot=1').status_code == 400
     assert otk.get(f'/api/defects/spot_check?model_id={model_id}&spot=').status_code == 400

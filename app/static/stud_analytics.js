@@ -318,9 +318,8 @@ window.StudAnalytics = function (data, changed) {
   const bodiesOf = (k, w) => l.model ? 0 : (VOL[k] || {})[w] || 0;   // объём производства, 0 — не введён; он на весь цех, для одного кузова его нет
   const span = W => wf(W[0]) + (W.length > 1 ? '–' + wl(W[W.length - 1]) : '');
   const DAYMS = 864e5;
-  const mondayOf = k => { const [y, w] = k.split('-W').map(Number), j4 = Date.UTC(y, 0, 4); return j4 + ((w - 1) * 7 - (new Date(j4).getUTCDay() + 6) % 7) * DAYMS; };
   // дни недели: Пн–Пт; суббота и воскресенье — только если в этот день на участке есть записи
-  const daysOf = (line, k) => [0, 1, 2, 3, 4, 5, 6].map(i => new Date(mondayOf(k) + i * DAYMS).toISOString().slice(0, 10))
+  const daysOf = (line, k) => [0, 1, 2, 3, 4, 5, 6].map(i => new Date(Date.parse(WeekStrip.mondayOf(k)) + i * DAYMS).toISOString().slice(0, 10))
     .filter((d, i) => i < 5 || n.rows.some(r => r.source === line && r.date === d));
   const rangeOf = ds => { const a = ds[0], z = ds[ds.length - 1]; return (a.slice(5, 7) === z.slice(5, 7) ? a.slice(8, 10) : Ro(a)) + '–' + Ro(z); };
   // «Модель · станция»: по одной строке на пару; больше LIST строк — хвост в «Остальные»

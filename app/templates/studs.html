@@ -139,6 +139,12 @@
     #logCard.an .sp-an .t{display:block}
     #logCard.an .tbl-wrap,#logCard.an #logMore,#logCard.an .sp-sum,#logCard.an ~ #logExtra{display:none}
     #logAn{margin-top:.75rem}
+    /* «Отчёты»: всё, что выгружают, — под одной кнопкой */
+    .sp-rep{position:relative}
+    .sp-rep summary{list-style:none;cursor:pointer} .sp-rep summary::-webkit-details-marker{display:none} .sp .sp-rep summary::before{content:none}
+    .sp-rep>div{position:absolute;z-index:40;top:calc(100% + 4px);left:0;min-width:210px;padding:4px;border:1px solid var(--border);border-radius:10px;background:var(--card);box-shadow:0 8px 24px rgba(0,0,0,.35)}
+    .sp-rep button{display:block;width:100%;min-height:44px;padding:0 12px;border:0;border-radius:7px;background:none;color:var(--text);font:inherit;font-size:14px;text-align:left;cursor:pointer}
+    .sp-rep button:hover{background:var(--card2)}
     .flbl{display:block;font-size:11px;opacity:.65;margin-bottom:2px}
     .fin{padding:5px 7px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:inherit;font-size:13px}
     #logWeeks{flex:1 1 100%}
@@ -421,7 +427,8 @@
       #logWeeks .ws-b:nth-child(n+4){grid-column:span 3}
       .sp-co{display:block}
       .sp-filters .fin,.sp-filters select{width:100%;min-height:44px;font-size:16px}
-      #fClearAll,#logExport,#repOpen,#volOpen{width:100%;min-height:44px}
+      #fClearAll,.sp-rep,.sp-rep summary{width:100%;min-height:44px}
+      .sp-rep>div{position:static;margin-top:4px;box-shadow:none}
       .dfl-cols{display:grid;grid-template-columns:1fr 1fr;gap:6px}
       .dfl-cols .btn{min-height:44px;justify-content:space-between;text-align:left;font-size:13px;padding:4px 10px;min-width:0}
       .dfl-cols .btn.on{border-color:var(--accent);color:var(--accent)}
@@ -652,9 +659,14 @@
         <div class="ff sp-co"><label class="flbl" for="fSort">Сортировка</label><select id="fSort"></select></div>
         <div class="ff sp-co"><div class="flbl">Фильтр по столбцу</div><div class="dfl-cols" id="fColBtns"></div></div>
         <button class="btn btn-ghost btn-sm ff" type="button" id="fClearAll" disabled>✕ Сбросить все фильтры</button>
-        <button class="btn btn-ghost btn-sm ff" type="button" id="volOpen" title="Кузовов за неделю — для процента дефектности в «Аналитике» и в выгрузке" hidden>Объём производства</button>
-        <button class="btn btn-ghost btn-sm ff" type="button" id="logExport" title="Реестр, недельный анализ и дашборд по GA и BS — весь журнал или выбранные недели" hidden>Выгрузка в Excel</button>
-        <button class="btn btn-ghost btn-sm ff" type="button" id="repOpen" title="Отчёт за день или неделю: итоги, ТОП-10, фото" hidden>Отчёт PDF</button>
+        <details class="ff sp-rep" id="repMenu" hidden>
+          <summary class="btn btn-ghost btn-sm">Отчёты ▾</summary>
+          <div>
+            <button type="button" id="logExport" title="Реестр, недельный анализ и дашборд по GA и BS — весь журнал или выбранные недели">Выгрузка в Excel</button>
+            <button type="button" id="repOpen" title="Отчёт за день или неделю: итоги, ТОП-10, фото">Отчёт PDF</button>
+            <button type="button" id="volOpen" title="Кузовов за неделю — для процента дефектности в «Аналитике» и в выгрузке">Объём производства</button>
+          </div>
+        </details>
         <div class="sp-colw ff">
           <p>Ширина колонок: потяните пальцем границу между заголовками — например, чтобы расположение было видно целиком. Запоминается на этом телефоне.</p>
           <button class="btn btn-ghost btn-sm" type="button" id="colReset">↔ Ширина по умолчанию</button>
@@ -680,7 +692,7 @@
       <div class="note sp-more" id="logMore" hidden></div>
       <!-- аналитика — на месте таблицы, когда её открыли (studs.js: showAn) -->
       <div id="logAn" hidden></div>
-      <template id="anTpl" data-js="/static/stud_analytics.js?v=30" data-css="/static/stud_analytics.css?v=3">
+      <template id="anTpl" data-js="/static/stud_analytics.js?v=31" data-css="/static/stud_analytics.css?v=3">
 {% include '_stud_analytics.html' %}
       </template>
     </div>
@@ -797,14 +809,17 @@
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script src="/static/vendor/jsQR.js"></script>
+<script src="/static/qr-read.js?v=1"></script>
 <script src="/static/page-state.js?v=1"></script>
 <script src="/static/col-resize.js?v=1"></script>
 <script src="/static/col-filter.js?v=1"></script>
 <script src="/static/photo-zoom.js?v=2"></script>
 <script src="/static/studs-report.js?v=2"></script>
 <script src="/static/liquid.js?v=2"></script>
-<script src="/static/week-strip.js?v=6"></script>
+<script src="/static/week-strip.js?v=7"></script>
 <script src="/static/defect-pics.js?v=4"></script>
-<script src="/static/studs.js?v=67"></script>
+<script src="/static/studs.js?v=68"></script>
+<script src="/static/studs-log.js?v=1"></script>
+<script src="/static/studs-page.js?v=2"></script>
 </body>
 </html>

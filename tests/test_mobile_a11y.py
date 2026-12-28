@@ -141,7 +141,7 @@ def test_defects_registration_sends_once_and_reports_lost_connection():
     assert "btn.textContent = 'Сохраняем…'" in DEFECTS
     assert DEFECTS.count('submitDefect($(') == 2, 'обе формы фиксации должны идти через одну отправку'
     assert "fetch('/api/defects/register'" not in DEFECTS and "fetch('/api/defects/register_manual'" not in DEFECTS
-    assert 'неизвестно, записан ли дефект' in DEFECTS
+    assert 'Не закрывайте страницу' in DEFECTS and 'Outbox.defect(' in DEFECTS   # без связи запись ждёт в телефоне
 
 
 def test_defects_writes_from_card_are_not_silent():

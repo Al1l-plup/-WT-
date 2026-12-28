@@ -11,8 +11,10 @@ import pytest
 from test_studs import _post_record
 from test_studs_china import _post as _post_china
 
+from tests.conftest import studs_js
+
 ROOT = Path(__file__).resolve().parents[1]
-JS = (ROOT / 'app/static/studs.js').read_text(encoding='utf-8')
+JS = studs_js()
 AN_JS = (ROOT / 'app/static/stud_analytics.js').read_text(encoding='utf-8')
 PAGE = (ROOT / 'app/templates/studs.html').read_text(encoding='utf-8')
 PART = (ROOT / 'app/templates/_stud_analytics.html').read_text(encoding='utf-8')

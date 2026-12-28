@@ -493,7 +493,7 @@ function renderBanner(id, columns){
     <div class="bn-top">
       <button type="button" class="bn-head" aria-expanded="${open}" aria-controls="bnBody">
         <span aria-hidden="true">ⓘ</span><span>${escapeHtml(a.note)}</span>
-        <span style="color:var(--muted)">→ идёт в:</span>${a.feeds.map(f=>`<span class="bn-feed">${escapeHtml(f.tab)}</span>`).join('')}
+        ${a.feeds.length?'<span style="color:var(--muted)">→ идёт в:</span>':''}${a.feeds.map(f=>`<span class="bn-feed">${escapeHtml(f.tab)}</span>`).join('')}
         <span class="bn-more">${open?'Свернуть ▴':'Как это работает ▾'}</span>
       </button>
       ${m.issues?`<a class="bn-warn" href="${escapeHtml(m.issues_link)}" title="Расхождения с WB по этому документу — их разбирает ИТО">⚠ в Сверке: ${m.issues}</a>`:''}
@@ -503,8 +503,8 @@ function renderBanner(id, columns){
         <li><b>Откуда строки:</b> ${escapeHtml(a.source)}</li>
         <li><b>Что здесь правят:</b> ${escapeHtml(a.edit)}</li>
         <li><b>Кто правит:</b> ${escapeHtml(a.who)}</li>
-        <li><b>Куда идёт на сайте:</b>
-          <ul class="tree">${a.feeds.map(f=>`<li><a href="${escapeHtml(f.href)}">${escapeHtml(f.tab)}</a> — ${escapeHtml(f.what)}</li>`).join('')}</ul></li>
+        ${a.feeds.length?`<li><b>Куда идёт на сайте:</b>
+          <ul class="tree">${a.feeds.map(f=>`<li><a href="${escapeHtml(f.href)}">${escapeHtml(f.tab)}</a> — ${escapeHtml(f.what)}</li>`).join('')}</ul></li>`:''}
       </ul>
       ${legend?`<div class="bn-legend">Колонки: ${legend} · ❓ в заголовке — подсказка</div>`:''}
     </div></div>`;
