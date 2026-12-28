@@ -344,6 +344,52 @@ _DEFECT_ROUTE_DOC = {
     ],
 }
 
+# Чек-лист причин 4M (миграция 0046): матрица «причина × код» и кто устраняет — правится здесь.
+_DEFECT_CAUSE_DOC = {
+    'title': 'Чек-лист причин (4M)',
+    'base': 'FROM defect_cause c',
+    'pks': {'defect_cause': 'c.UniqueID'},
+    'primary': 'defect_cause',
+    'order': "CASE c.dept WHEN 'Производство' THEN 0 WHEN 'WeldTeam' THEN 1 WHEN 'ИТО' THEN 2 ELSE 3 END, "
+             'c.active DESC, c.position, c.UniqueID',          # скрытые — в конце отдела
+    'columns': [
+        {'label': 'Отдел', 'field': 'dept', 'expr': 'c.dept', 'edit': True,
+         'table': 'defect_cause', 'col': 'dept',
+         'hint': 'Кто отмечает причину на своём этапе: Производство / WeldTeam / ИТО. '
+                 'У ОТО чек-листа нет: он делает то, что попросили, и возвращает дефект.'},
+        {'label': '4M', 'field': 'grp', 'expr': 'c.grp', 'edit': True,
+         'table': 'defect_cause', 'col': 'grp',
+         'hint': 'Man / Machine / Method / Material — группа причины (для Парето по 4M).'},
+        {'label': 'Порядок', 'field': 'position', 'expr': 'c.position', 'edit': True,
+         'table': 'defect_cause', 'col': 'position', 'hint': 'Порядок пункта в списке отдела: 1 — первый.'},
+        {'label': 'Причина', 'field': 'text', 'expr': 'c.text', 'edit': True,
+         'table': 'defect_cause', 'col': 'text',
+         'hint': 'Текст кнопки. Уже отмеченные ответы хранят свой текст — правка их не меняет.'},
+        {'label': 'Коды ✔', 'field': 'codes', 'expr': 'c.codes', 'edit': True,
+         'table': 'defect_cause', 'col': 'codes',
+         'hint': 'Коды дефектов, у которых отдел видит причину, через запятую (SN, LP, SW); '
+                 '* — у любого кода. Только те, что по физике дают этот дефект.'},
+        {'label': 'Кто устраняет', 'field': 'fix', 'expr': 'c.fix', 'edit': True,
+         'table': 'defect_cause', 'col': 'fix',
+         'hint': 'here — на месте; try — сначала на месте, не вышло → «Кому»; pass — сразу «Кому».'},
+        {'label': 'Кому', 'field': 'to_dept', 'expr': 'c.to_dept', 'edit': True,
+         'table': 'defect_cause', 'col': 'to_dept',
+         'hint': 'Отдел, который устраняет причину, если на месте не вышло: ОТО / ИТО / WeldTeam / '
+                 'Производство. Пусто у try — «не вышло» = дальше по маршруту.'},
+        {'label': 'Что сделать', 'field': 'hint', 'expr': 'c.hint', 'edit': True,
+         'table': 'defect_cause', 'col': 'hint', 'hint': 'Подсказка под причиной: что сделать на месте.'},
+        {'label': 'Объяснение', 'field': 'why', 'expr': 'c.why', 'edit': True,
+         'table': 'defect_cause', 'col': 'why',
+         'hint': 'Мелкий текст под причиной: что это и почему даёт дефект — простыми словами.'},
+        {'label': 'Другое (с текстом)', 'field': 'other', 'expr': 'c.other', 'edit': True,
+         'table': 'defect_cause', 'col': 'other',
+         'hint': '1 — пункт «Другое»: отметивший коротко пишет, что нашёл; 0 — обычный пункт.'},
+        {'label': 'Показывать', 'field': 'active', 'expr': 'c.active', 'edit': True,
+         'table': 'defect_cause', 'col': 'active',
+         'hint': '1 — пункт в чек-листе; 0 — скрыт (лучше, чем удалять: прошлые ответы ссылаются на него).'},
+    ],
+}
+
 # Параметры процесса дефектов (окно серийности и т.п.) — редактируются здесь.
 _DEFECT_CONFIG_DOC = {
     'title': 'Параметры дефектов',
@@ -361,7 +407,9 @@ _DEFECT_CONFIG_DOC = {
                  'require_nameplate_photo — 1: «Передать дальше» и «В ОТО» только с фото шильдика '
                  'сварочного пистолета (кроме УЗК), 0: без фото. '
                  'require_close_photo — 1: «Закрыть» только с фото точки после контрмеры '
-                 '(кроме УЗК), 0: без фото.'},
+                 '(кроме УЗК), 0: без фото. '
+                 'require_cause_checklist — 1: итог этапа — через чек-лист причин (куда дефект '
+                 'пойдёт, решает сайт), 0: как раньше — «Закрыть / Дальше / В ОТО» текстом.'},
     ],
 }
 
@@ -383,6 +431,7 @@ def get_documents(db) -> dict:
     docs['maintenance'] = _MAINTENANCE_DOC
     docs['defects'] = _DEFECTS_DOC
     docs['defect_route'] = _DEFECT_ROUTE_DOC
+    docs['defect_cause'] = _DEFECT_CAUSE_DOC
     docs['defect_config'] = _DEFECT_CONFIG_DOC
     return docs
 

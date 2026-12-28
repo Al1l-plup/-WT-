@@ -34,6 +34,9 @@ data/studmap3d/
 data/backups/
 backups/
 
+# Срез дефектов с сервера (scripts/export_test_db.py) — данные цеха, не коммитим, где бы ни лежал
+WeldTeam_test_sample_*.txt
+
 # IDE / ОС
 .idea/
 .vscode/

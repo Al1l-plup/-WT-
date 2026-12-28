@@ -4,6 +4,8 @@
 станции берутся из справочника тестовой БД (Chery = префикс CH-, модель A13T)."""
 import sqlite3
 
+import pytest
+
 from app.audit import drop_audit_triggers
 from app.normalize import code_key, station_key
 from app.wb_source import StationMatcher, rebuild_issues, sync_wb_on_start
@@ -67,6 +69,7 @@ def test_wb_save_sets_station_and_gun_station_comes_from_wb(client, app):
     assert not any(g['UniqueID'] == gid for g in client.get('/api/guns/0').get_json())   # не «потеряшка»
 
 
+@pytest.mark.usefixtures('no_checklist')   # действия этапа по-старому, текстом
 def test_defect_station_from_wb_and_frozen_after_actions(register_client, client, app):
     (sid, name, code), (sid2, name2, code2) = _chery_stations(app, 2)
     _gun(client, 93002)

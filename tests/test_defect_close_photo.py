@@ -8,8 +8,14 @@
 import io
 import sqlite3
 
+import pytest
+
 from app import defect_flow as df
 from tests.conftest import SPOT_JPEG, act, claim, spot_photo
+
+# Действия этапа здесь — по-старому, текстом (флаг require_cause_checklist = 0): модуль проверяет
+# маршрут, права, фото и учёт; чек-лист причин 4M — tests/test_defect_checklist.py.
+pytestmark = pytest.mark.usefixtures('no_checklist')
 
 
 def _reg(otk, g_num, photo=False):

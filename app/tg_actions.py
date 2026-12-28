@@ -180,6 +180,18 @@ SPOT_QUESTION = ('Сфотографируйте <b>точку после кон
                  'Без фото закрыть нельзя.')
 
 
+CHECKLIST_ACTIONS = ('close', 'pass', 'delegate_oto')
+CHECKLIST_ON_SITE = ('Итог этапа — по чек-листу причин: отметьте найденное в карточке дефекта на сайте, '
+                     'куда дефект пойдёт — решит сайт.')
+
+
+def _checklist_on(conn, defect_id, dept):
+    """Итог этапа — только через чек-лист причин (то же правило, что у perform_action)."""
+    d = conn.execute('SELECT status, current_stage_dept, problem_code FROM defects WHERE UniqueID=?',
+                     (defect_id,)).fetchone()
+    return bool(d) and df.checklist_required(conn, defect_id, d[2], df.checklist_dept(d[1], dept), d[0])
+
+
 def _start(conn, chat, worker, action, defect_id, mid):
     """Начать действие: claim — сразу; bounce — сначала выбрать отдел; остальное — вопросы
     (последним — снимок, если правило его требует)."""
@@ -191,6 +203,11 @@ def _start(conn, chat, worker, action, defect_id, mid):
         msg = (f'Сначала возьмите дефект #{defect_id} в работу: «{ACTIONS["claim"]}»'
                if not held or held[0] is None else f'Дефект #{defect_id} в работе у другого сотрудника')
         return {'toast': msg[:190], 'send': [(chat, _e(msg), None)]}
+    if action in CHECKLIST_ACTIONS and _checklist_on(conn, defect_id, worker[3]):
+        # итог этапа — по чек-листу причин 4M; в боте его пока нет — карточка на сайте
+        from app.notifications import _buttons
+        return {'toast': CHECKLIST_ON_SITE[:190],
+                'send': [(chat, _e(CHECKLIST_ON_SITE), _buttons(('Открыть дефект', f'/defects#d{defect_id}')))]}
     steps = list(_STEPS[action])
     if action == 'close' and not df.vin_required(conn, defect_id):
         steps = [s for s in steps if s[0] != 'vin']

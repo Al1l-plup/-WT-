@@ -9,8 +9,9 @@ from flask import Blueprint, current_app, jsonify, request, send_file, session
 
 from app import defect_flow as df
 from app import nameplates, stage_photos
-from app.constants import dept_label
+from app.constants import NOT_DEFECT_CODES, dept_label
 from app.db import get_db
+from app.defect_handover import arrival, group_brief, own_words
 from app.errors import api_error
 from app.normalize import spot_key
 from app.snapshots import SNAP_CORRECTION, SNAP_REGISTRATION, snap_note, snapshot_defect
@@ -254,6 +255,15 @@ def _reg_points(data):
              'problem_code': str(p.get('problem_code') or '').strip().upper()} for p in raw], None
 
 
+def _code_error(*codes):
+    """Среди кодов есть отметка, а не дефект (NA — у УЗК нет доступа к точке) → ответ с отказом или None."""
+    bad = next((c for c in codes if c in NOT_DEFECT_CODES), None)
+    if bad:
+        return jsonify({'status': 'error', 'message': f'{bad} — не дефект: это отметка, что к точке нет доступа. '
+                                                      'Выберите код дефекта'}), 400
+    return None
+
+
 def _gun_conflict(db, points, rows):
     """Точки на другом гане, чем первая точка с известным ганом → (сообщение, [№ точек]) или None.
     Точки без гана (нет в базе, в WB не определён) не мешают — их уточнят при рассмотрении."""
@@ -305,6 +315,9 @@ def register_defect():
         return jsonify({'status': 'error', 'message': perr}), 400
     if not data.get('model_id') or any(not p['spot_number'] or not p['problem_code'] for p in points):
         return jsonify({'status': 'error', 'message': 'Укажите модель авто, номер точки и код дефекта'}), 400
+    err = _code_error(*(p['problem_code'] for p in points))
+    if err:
+        return err
     try:
         model_id = int(data.get('model_id'))
     except (TypeError, ValueError):
@@ -478,6 +491,7 @@ def defects_all():
                COALESCE(d.snap_model_type, m.type, enrich_m.type, '')   as model_type,
                COALESCE(snap_m.model_code, m.model_code, enrich_m.model_code, '') as model_code,
                COALESCE(d.snap_g_num, g.g_num, 0)          as g_num,
+               d.gun_id,                                   -- кейс по гану: карточки одного гана
                COALESCE(d.snap_gun_type, g.gun_type,'—')   as gun_model,
                COALESCE(d.snap_station_name, '—')          as station_name,
                COALESCE(w_asgn.surname,'')                 as asgn_surname,
@@ -498,6 +512,9 @@ def defects_all():
                CASE WHEN EXISTS(SELECT 1 FROM weld_point wp WHERE wp.spot_id=d.spot_id AND wp.important='B')
                     THEN 1 ELSE 0 END                      as is_b_point,
                (SELECT COUNT(*) FROM defect_photo dp WHERE dp.defect_id=d.UniqueID) as photo_count,
+               -- чем закончился прошлый этап: метка в списке «из ОТО» / «отказ УЗК» / «возврат»
+               (SELECT st.outcome FROM defect_stage st WHERE st.defect_id=d.UniqueID AND st.left_at IS NOT NULL
+                 ORDER BY st.UniqueID DESC LIMIT 1) as came,
                -- последнее выявление (повтор серии — сегодняшней датой); df_date — первое, не меняется
                COALESCE((SELECT MAX(o.occ_date) FROM defect_occurrence o WHERE o.defect_id=d.UniqueID),
                         d.df_date)                         as last_date
@@ -749,6 +766,7 @@ def delete_defect(defect_id):
             (defect_id,)).fetchall()]
         db.execute('DELETE FROM defect_photo WHERE defect_id=?', (defect_id,))
         db.execute('DELETE FROM defect_claim WHERE defect_id=?', (defect_id,))
+        db.execute('DELETE FROM defect_stage_cause WHERE defect_id=?', (defect_id,))
         db.execute('DELETE FROM defect_stage WHERE defect_id=?', (defect_id,))
         db.execute('DELETE FROM defect_occurrence WHERE defect_id=?', (defect_id,))
         db.execute('DELETE FROM defects WHERE UniqueID=?', (defect_id,))
@@ -864,7 +882,7 @@ def register_defect_manual():
     problem_code = str(data.get('problem_code', '')).strip().upper()
     if not g_num or not problem_code:
         return jsonify({'status': 'error', 'message': 'Укажите номер пистолета и код дефекта'}), 400
-    err = _photo_required_error(get_db(), photos)
+    err = _code_error(problem_code) or _photo_required_error(get_db(), photos)
     if err:
         return err
     db  = get_db()
@@ -890,7 +908,7 @@ def register_defect_manual():
 # ── Цепочка согласования: действия на этапе ──────────────────────────────────
 @bp.route('/api/defects/<int:defect_id>/act', methods=['POST'])
 def defect_act(defect_id):
-    """Единая точка действий: close | pass | bounce | delegate_oto | oto | reopen.
+    """Единая точка действий: checklist | close | pass | bounce | delegate_oto | oto | reopen.
     Право действия проверяется по текущему этапу (владение) + WeldTeam=аварийный клапан.
     Сами правила — defect_flow.perform_action: их же вызывает Telegram-бот."""
     uid, dept, is_admin, priv = _ctx()
@@ -939,11 +957,17 @@ def _act_with_nameplate(defect_id, action, data):
 
 @bp.route('/api/defects/<int:defect_id>/plate-act', methods=['POST'])
 def defect_plate_act(defect_id):
-    """«Передать дальше» / «В ОТО» — с фото шильдика (поля формы: action, note / reason, photo)."""
+    """«Передать дальше» / «В ОТО» — с фото шильдика (поля формы: action, note / reason, photo).
+    checklist — чек-лист причин, итог которого — передать (causes — JSON-строка ответов, comment)."""
     action = (request.form.get('action') or '').strip()
-    if action not in df.PLATE_ACTIONS:
+    if action not in df.PLATE_ACTIONS + ('checklist',):
         return jsonify({'status': 'error', 'message': 'Неизвестное действие'}), 400
-    data = {k: request.form.get(k, '') for k in ('note', 'reason')}
+    data = {k: request.form.get(k, '') for k in ('note', 'reason', 'comment', 'vin')}
+    if action == 'checklist':
+        try:
+            data['causes'] = json.loads(request.form.get('causes') or '[]')
+        except ValueError:
+            return jsonify({'status': 'error', 'message': 'Неверный формат ответов чек-листа'}), 400
     return _act_with_nameplate(defect_id, action, data)
 
 
@@ -1004,9 +1028,17 @@ def defect_detail(defect_id):
     stages = db.execute("""
         SELECT st.UniqueID as stage_id, st.dept, st.entered_at, st.left_at, st.outcome,
                COALESCE(st.cause,'') as cause, COALESCE(st.countermeasure,'') as countermeasure,
-               COALESCE(st.note,'') as note, COALESCE(w.surname,'') as actor
+               COALESCE(st.note,'') as note, COALESCE(w.surname,'') as actor,
+               st.group_id, COALESCE(gr.size, 0) as group_size   -- отработан группой карточек кейса
         FROM defect_stage st LEFT JOIN worker w ON st.actor_id=w.UniqueID
+        LEFT JOIN defect_group gr ON gr.UniqueID = st.group_id
         WHERE st.defect_id=? ORDER BY st.UniqueID""", (defect_id,)).fetchall()
+    # чек-лист причин 4M: что нашли на каждом этапе и что с этим сделали
+    found = defaultdict(list)
+    for r in db.execute("""SELECT stage_id, text, COALESCE(other_text, '') AS other_text, result, to_dept
+                           FROM defect_stage_cause WHERE defect_id=? ORDER BY UniqueID""", (defect_id,)):
+        found[r['stage_id']].append({'text': r['text'], 'other_text': r['other_text'], 'result': r['result'],
+                                     'to_dept': r['to_dept']})
     # выявления: первое и повторы серии — дата, контролёр, его комментарий
     occ = db.execute("""
         SELECT o.UniqueID, o.occ_date, TRIM(COALESCE(w.surname,'') || ' ' || COALESCE(w.name,'')) AS by_name,
@@ -1032,8 +1064,26 @@ def defect_detail(defect_id):
                TRIM(w.surname || ' ' || substr(w.name, 1, 1) || '.') AS by_name
         FROM defect_claim c LEFT JOIN worker w ON w.UniqueID = c.worker_id
         WHERE c.defect_id=? ORDER BY c.UniqueID""", (defect_id,)).fetchall()
+    checklist = None                          # пункты для того, кто сейчас отрабатывает этап
+    cdept = df.checklist_dept(d['current_stage_dept'], dept)
+    if df.checklist_required(db, defect_id, d['problem_code'], cdept, d['status']):
+        checklist = {'dept': cdept, 'next_dept': df.next_dept(db, defect_id),
+                     'items': [i | {'choices': df.cause_choices(i)}
+                               for i in df.cause_checklist(db, d['problem_code'], cdept)]}
+    wait_dept, wait_causes = df.pending_handover(db, defect_id)
+
+    def stage(r):                              # comment — слова сотрудника без текста, что составил сайт
+        causes = found.get(r['stage_id'], [])
+        return dict(r) | {'causes': causes,
+                          'comment': own_words(r['countermeasure'] or r['note'], causes) if causes else ''}
     return jsonify({'status': 'success', 'defect': defect,
-                    'stages': [dict(r) for r in stages],
+                    'arrival': arrival(db, defect_id),           # откуда пришла карточка и что с ней сделали
+                    'cause_trail': df.cause_trail(db, defect_id),  # возможные причины: каждая отдельно, что с ней
+                    # причина за отделом, который карточку ещё не видел: закрыть нельзя, «Дальше» — ему
+                    'pending': {'dept': wait_dept, 'causes': wait_causes} if wait_dept else None,
+                    'stages': [stage(r) for r in stages],
+                    'checklist': checklist,   # None — чек-листа нет (выключен, нет пунктов, ОТО, возврат от ОТО)
+                    'back_from_oto': df.back_from_oto(db, defect_id),
                     'occurrences': [{'id': r['UniqueID'], 'date': r['occ_date'], 'by': r['by_name'],
                                      'comment': r['comment']} for r in occ],
                     'photos': photos,
@@ -1053,6 +1103,132 @@ def defect_detail(defect_id):
                     'snap_note': snap_note(d['snap_source'], d['snap_at'], d['snap_dated']),
                     'my_dept': session.get('dept'),
                     'privileged': bool(session.get('is_admin') or session.get('dept') == 'WeldTeam')})
+
+
+# ── Кейсы по гану: карточки одной части кейса — одним действием ─────────────
+# Список кейсов страница собирает сама из доски (/api/defects/all, поле gun_id); здесь — чек-лист
+# группы, план «что закроется / что останется», «Взять часть» и само действие. Правила — в
+# defect_flow (group_*), по каждой карточке — perform_action, как у одной карточки.
+def _case_ids_json():
+    j = request.get_json(silent=True) or {}
+    return j, j.get('ids')
+
+
+@bp.route('/api/cases/checklist', methods=['POST'])
+def case_checklist():
+    """Чек-лист для отмеченных карточек части кейса: объединение пунктов по их кодам + режим."""
+    _uid, dept, _is_admin, priv = _ctx()
+    _j, ids = _case_ids_json()
+    db = get_db()
+    cards, part, err = df.group_cards(db, ids, dept, priv)
+    if err:
+        return jsonify({'status': 'error', 'message': err}), (403 if err == df.DENIED else 400)
+    mode, items = df.group_checklist(db, cards, part)
+    return jsonify({'status': 'success', 'mode': mode, 'part': part, 'dept': part, 'items': items,
+                    # без чек-листа: что просили ОТО сделать / что ОТО сделал
+                    'brief': group_brief(db, [c['id'] for c in cards]) if mode in ('oto', 'plain') else [],
+                    # закрыть нельзя ни одну: у каждой осталась причина за другим отделом
+                    'pass_only': mode == 'plain' and all(df.pending_handover(db, c['id'])[0] for c in cards),
+                    'cards': [{'id': c['id'], 'code': c['code']} for c in cards]})
+
+
+@bp.route('/api/cases/plan', methods=['POST'])
+def case_plan():
+    """Что будет с каждой отмеченной карточкой при этих ответах — до отправки (ничего не меняет)."""
+    uid, dept, is_admin, priv = _ctx()
+    j, ids = _case_ids_json()
+    code, res = df.group_preview(get_db(), ids, dept, is_admin, priv, (j.get('action') or '').strip(), j)
+    return jsonify({'status': 'success' if code == 200 else 'error', **res}), code
+
+
+@bp.route('/api/cases/claim', methods=['POST'])
+def case_claim():
+    """«Взять часть»: свободные отмеченные карточки — в работу одним нажатием."""
+    uid, dept, is_admin, priv = _ctx()
+    _j, ids = _case_ids_json()
+    db = get_db()
+    try:
+        code, msg, res = df.group_claim(db, ids, uid, dept, is_admin, priv)
+    except Exception as e:
+        db.rollback()
+        return api_error(e)
+    return jsonify({'status': 'success' if code == 200 else 'error', 'message': msg, **res}), code
+
+
+def _image_upload(field):
+    """(байты, расширение) загруженного изображения; нет файла — (None, None); не картинка — ошибка."""
+    f = request.files.get(field)
+    if not (f and f.filename):
+        return None, None, None
+    if not _valid_photo(f):
+        return None, None, 'Только изображения (jpg/png/webp/gif)'
+    return f.read(), os.path.splitext(f.filename)[1].lower(), None
+
+
+@bp.route('/api/cases/act', methods=['POST'])
+def case_act():
+    """Отработать отмеченные карточки части кейса одним действием (multipart): ids, action, causes
+    (JSON), comment, vin, cause, countermeasure, note, reason, to_dept; photo — одно фото точки для
+    закрываемых, plate — одно фото шильдика для передаваемых (у каждой карточки своя копия файла:
+    удаление фото одной карточки и срок хранения шильдиков не задевают соседей)."""
+    uid, dept, is_admin, priv = _ctx()
+    form = request.form
+    try:
+        ids = json.loads(form.get('ids') or '[]')
+        causes = json.loads(form.get('causes') or '[]')
+    except ValueError:
+        return jsonify({'status': 'error', 'message': 'Неверный формат запроса'}), 400
+    data = {k: form.get(k, '') for k in ('comment', 'vin', 'cause', 'countermeasure', 'note', 'reason', 'to_dept')}
+    data['causes'] = causes
+    action = (form.get('action') or '').strip()
+    spot, spot_ext, err = _image_upload('photo')
+    plate_bytes, plate_ext, err2 = _image_upload('plate')
+    if err or err2:
+        return jsonify({'status': 'error', 'message': err or err2}), 400
+    db, db_path = get_db(), current_app.config['DB_PATH']
+    written = []                                   # файлы этой группы: не сохранилась — убираем
+
+    def save_spot(defect_id, stage_id):
+        fname = f'{defect_id}_{uuid.uuid4().hex}{spot_ext}'
+        with open(os.path.join(_photo_dir(), fname), 'wb') as fh:
+            fh.write(spot)
+        written.append(('photo', fname))
+        db.execute("""INSERT INTO defect_photo
+                        (defect_id, path, uploaded_by, stage_dept, stage_id, occurrence_id, taken_at_stage_id, ts)
+                      VALUES (?,?,?,(SELECT dept FROM defect_stage WHERE UniqueID=?),?,NULL,?,?)""",
+                   (defect_id, fname, uid, stage_id, stage_id, stage_id, df._now()))
+
+    def save_plate(defect_id):
+        fname = nameplates.new_name(defect_id, plate_ext)
+        with open(os.path.join(nameplates.folder(db_path), fname), 'wb') as fh:
+            fh.write(plate_bytes)
+        written.append(('plate', fname))
+        return fname
+
+    def drop_files():
+        for kind, fname in written:
+            if kind == 'photo':
+                _del_photo_file(fname)
+            else:
+                nameplates.remove(db_path, fname)
+
+    try:
+        code, msg, results = df.group_act(db, ids, uid, dept, is_admin, priv, action, data,
+                                          spot_photo=save_spot if spot else None,
+                                          plate=save_plate if plate_bytes else None)
+    except Exception as e:
+        db.rollback()
+        drop_files()
+        return api_error(e)
+    if code != 200:
+        drop_files()
+        return jsonify({'status': 'error', 'message': msg}), code
+    try:
+        nameplates.purge_expired(db, db_path)      # срок хранения старых шильдиков
+    except Exception:  # noqa: BLE001 — уборка не отменяет действие
+        db.rollback()
+        current_app.logger.warning('Не удалось удалить старые фото шильдиков', exc_info=True)
+    return jsonify({'status': 'success', 'message': msg, 'results': results})
 
 
 @bp.route('/api/defects/<int:defect_id>/photo', methods=['POST'])
@@ -1136,7 +1312,8 @@ def defect_correct(defect_id):
     uid, dept, is_admin, priv = _ctx()
     data, photos = _reg_input()
     db = get_db()
-    d = db.execute('SELECT current_stage_dept, df_date FROM defects WHERE UniqueID=?', (defect_id,)).fetchone()
+    d = db.execute('SELECT current_stage_dept, df_date, problem_code FROM defects WHERE UniqueID=?',
+                   (defect_id,)).fetchone()
     if not d:
         return jsonify({'status': 'error', 'message': 'Дефект не найден'}), 404
     if not (is_admin or (dept == 'ОТК' and d['current_stage_dept'] == 'ОТК')):
@@ -1147,6 +1324,9 @@ def defect_correct(defect_id):
     model_id = data.get('model_id')
     if not code or not spot_number or not model_id:
         return jsonify({'status': 'error', 'message': 'Укажите код, модель и номер точки'}), 400
+    err = None if code == d['problem_code'] else _code_error(code)     # прежний код карточки не мешает исправить точку
+    if err:
+        return err
     try:
         # как при регистрации: из WB, но пистолет — на дату дефекта (история связок)
         row = _resolve_spot_gun(db, int(model_id), spot_number, on_date=d['df_date'])

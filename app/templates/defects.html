@@ -130,6 +130,35 @@
     .tl li:last-child{border-left-color:transparent}
     .tl li::before{content:'';position:absolute;left:-6px;top:.55rem;width:9px;height:9px;border-radius:50%;background:var(--accent);border:2px solid var(--card2)}
     .tl li.open::before{background:var(--warn)}
+    /* исход этапа виден по точке и слову со значком: отказ и возврат не читаются как согласование */
+    .tl li.ok::before{background:var(--success)} .tl li.bad::before{background:var(--danger)} .tl li.back::before{background:var(--warn)}
+    .tl-act{font-weight:600;font-size:12px}
+    .tl li.ok .tl-act{color:var(--success)} .tl li.bad .tl-act{color:var(--danger)} .tl li.back .tl-act{color:var(--warn)}
+    .tl-more{margin:.6rem 0 -.2rem}
+    .tl-h{font-size:12px;color:var(--muted);font-weight:600;margin-top:.9rem}
+    /* ── передача карточки: откуда пришла и что с ней сделали — первым, до истории ── */
+    .ho{--c:var(--accent);border:1px solid color-mix(in srgb,var(--c) 55%,transparent);border-left:5px solid var(--c);border-radius:var(--r);
+        background:color-mix(in srgb,var(--c) 10%,transparent);padding:.6rem .75rem;margin:.6rem 0}
+    .ho.ok{--c:var(--success)} .ho.bad{--c:var(--danger)} .ho.warn{--c:var(--warn)} .ho.oto{--c:var(--cyan)}
+    .ho-t{font-size:16px;font-weight:700;line-height:1.3;color:var(--text)}
+    .ho-i{color:var(--c);margin-right:.35rem}
+    .ho-w{font-size:12px;color:var(--muted);margin-top:1px}
+    .ho-x{font-size:14px;margin-top:.4rem;white-space:pre-wrap;overflow-wrap:anywhere}
+    .ho-x b{font-weight:600}
+    .ho-n{font-size:14px;font-weight:600;margin-top:.45rem;padding-top:.4rem;border-top:1px solid color-mix(in srgb,var(--c) 35%,transparent)}
+    /* ── возможные причины: каждая отдельной строкой, у каждой — что с ней ── */
+    .cz{border:1px solid var(--border);border-radius:var(--r);background:var(--card);margin:.6rem 0;padding:.5rem .75rem .3rem}
+    .cz-h{font-size:14px;font-weight:700}
+    .cz ol{list-style:none;margin:.25rem 0 0;padding:0;counter-reset:cz}
+    .cz li{counter-increment:cz;display:grid;grid-template-columns:1.5rem 1fr;gap:0 .3rem;padding:.45rem 0;border-top:1px solid var(--border)}
+    .cz li:first-child{border-top:none}
+    .cz li::before{content:counter(cz) '.';font-weight:700;color:var(--muted);font-size:14px;line-height:1.4}
+    .cz-x{font-size:14px;font-weight:600;line-height:1.4;overflow-wrap:anywhere}
+    .cz-m{display:flex;flex-wrap:wrap;gap:.2rem .5rem;align-items:center;margin-top:.2rem;font-size:12px;color:var(--muted)}
+    .st{--c:var(--muted);display:inline-block;font-size:12px;font-weight:700;line-height:1.35;border-radius:20px;padding:1px 9px;color:var(--text);
+        border:1px solid var(--c);background:color-mix(in srgb,var(--c) 16%,transparent)}
+    .st.now{--c:var(--warn)} .st.wait{--c:var(--accent)} .st.ok{--c:var(--success)} .st.bad{--c:var(--danger)}
+    .came{display:block;width:max-content;margin-top:3px;font-size:10px;padding:0 6px}
     .tl-dept{font-weight:700;font-size:12px}
     .tl-meta{color:var(--muted);font-size:11px}
     .tl-txt{font-size:12px;margin-top:2px;white-space:pre-wrap}
@@ -143,6 +172,69 @@
     .act-form{margin-top:.6rem;padding:.6rem;background:var(--bg);border:1px solid var(--border);border-radius:var(--r-sm)}
     .act-form textarea{min-height:52px}
     .btn-oto{background:var(--cyan);color:#000}
+    /* чек-лист причин 4M: отмечают только найденное; куда дефект пойдёт — решает сайт по причине */
+    .ck{border:1px solid var(--border);border-radius:var(--r);padding:.6rem;margin:.5rem 0}
+    .ck-head{font-weight:600;margin-bottom:.2rem}
+    .ck-grp{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin:.6rem 0 .25rem}
+    .ck-item{margin:.3rem 0}
+    .ck-tog{display:block;width:100%;min-height:44px;padding:.45rem .7rem;text-align:left;font-size:16px;line-height:1.3;
+            color:var(--text);background:transparent;border:1px solid var(--border);border-radius:var(--r);cursor:pointer}
+    .ck-tog::before{content:'☐ ';color:var(--muted)}
+    .ck-tog[aria-pressed="true"]{border-color:var(--warn);background:color-mix(in srgb, var(--warn) 14%, transparent)}
+    .ck-tog[aria-pressed="true"]::before{content:'☑ ';color:var(--warn)}
+    .ck-res{display:flex;flex-wrap:wrap;gap:.35rem;margin:.35rem 0 .1rem .9rem}
+    .ck-res[hidden]{display:none}   /* display:flex иначе перебивает hidden — ответы только у отмеченного */
+    .ck-res button{flex:1 1 9rem;min-height:44px;font-size:15px;color:var(--text);background:transparent;
+                   border:1px solid var(--border);border-radius:var(--r);cursor:pointer}
+    .ck-res button[aria-pressed="true"]{border-color:var(--accent);background:color-mix(in srgb, var(--accent) 18%, transparent);font-weight:600}
+    .ck-res input{flex:1 1 100%;min-height:44px;font-size:16px}
+    .ck-hint{flex:1 1 100%;font-size:13px;color:var(--muted)}
+    /* объяснение причины — мелким под ней; кто уже знает — скрывает, у отмеченной видно всегда */
+    .ck-why{display:block;margin:.15rem 0 0 1.35rem;font-size:13px;line-height:1.35;color:var(--muted)}
+    [data-ckwhy="off"] .ck-tog:not([aria-pressed="true"]) .ck-why{display:none}
+    .ck-whybtn{margin:.35rem 0 .1rem} .ck-whybtn .on,[data-ckwhy="off"] .ck-whybtn .off{display:none}
+    [data-ckwhy="off"] .ck-whybtn .on{display:inline}
+    .ck-out{margin:.55rem 0 .4rem;font-weight:600}
+    .ck-found{font-size:13px;margin-top:2px}
+    .ck-found .r-fixed{color:var(--success)} .ck-found .r-handover{color:var(--cyan)}
+    /* кейсы по гану (static/defect-cases.js): часть отдела — карточки на его этапе, отработка группой */
+    .cs-bar{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}
+    .cs-bar input[type=search]{flex:1 1 12rem;min-height:40px;font-size:16px}
+    .cs-all{display:inline-flex;align-items:center;gap:.4rem;font-size:14px;min-height:44px;cursor:pointer}
+    .cs-all input{width:20px;height:20px}
+    .cs-case{border:1px solid var(--border);border-radius:var(--r);margin:.5rem 0;background:var(--card2)}
+    .cs-case.open{border-color:var(--accent)}
+    .cs-head{display:flex;flex-wrap:wrap;gap:.35rem .6rem;align-items:center;width:100%;min-height:48px;padding:.55rem .75rem;
+             text-align:left;background:none;border:none;color:var(--text);cursor:pointer;font-size:15px}
+    .cs-g{font-weight:700;font-size:16px}
+    .cs-n{font-weight:600}
+    .cs-st{font-size:13px}
+    .cs-chips{display:flex;flex-wrap:wrap;gap:.3rem;flex-basis:100%}
+    .cs-chip{font-size:12px;border:1px solid var(--border);border-radius:20px;padding:1px 8px;background:var(--bg);white-space:nowrap}
+    .cs-chip.mine{border-color:var(--success);color:var(--success)}
+    .cs-chip.otk{border-color:var(--cyan)} .cs-chip.unres{border-color:var(--warn)}
+    .cs-chip.new{border-color:var(--warn);color:var(--warn)}
+    .cs-body{padding:.2rem .75rem .75rem;border-top:1px solid var(--border)}
+    .cs-part{margin:.6rem 0;padding:.5rem .6rem;border:1px solid var(--border);border-radius:var(--r);background:var(--card)}
+    .cs-part.mine{border-color:var(--success)}
+    .cs-ph{font-weight:600;margin-bottom:.35rem}
+    .cs-tools{display:flex;flex-wrap:wrap;gap:.35rem;margin:.3rem 0 .5rem}
+    .cs-tools .btn{min-height:40px}
+    .cs-row{display:flex;align-items:stretch;gap:.35rem;border-top:1px dashed var(--border)}
+    .cs-cb{display:flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;cursor:pointer}
+    .cs-cb input{width:22px;height:22px;cursor:pointer}
+    .cs-card{flex:1;text-align:left;background:none;border:none;color:var(--text);padding:.45rem .2rem;min-height:44px;font-size:14px;cursor:pointer;line-height:1.5}
+    .cs-card:hover{background:var(--card2)}
+    .cs-detail{padding:0 .3rem .5rem}
+    .cs-go{margin-top:.6rem}
+    .cs-go .btn{min-height:44px}
+    .cs-group{border:1px solid var(--accent);border-radius:var(--r);padding:.6rem;margin-top:.6rem}
+    .cs-group .btn{min-height:44px}
+    .cs-group input[type=text],.cs-group textarea{font-size:16px;width:100%}
+    .cs-codes{font-size:12px;color:var(--muted);margin-left:.3rem}
+    .cs-acts{display:flex;flex-wrap:wrap;gap:.5rem 1.2rem;margin:.5rem 0}
+    .cs-acts label{display:inline-flex;align-items:center;gap:.4rem;min-height:44px;font-size:15px;cursor:pointer}
+    .cs-acts input{width:20px;height:20px}
     /* баннер подключения Telegram-уведомлений */
     .tg-banner{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap;background:color-mix(in srgb,var(--accent) 8%,transparent);border:1px solid var(--border);border-radius:var(--r-sm);padding:.55rem .85rem;margin-bottom:1rem;font-size:14px}
     .tg-banner.on{background:color-mix(in srgb,var(--success,#3fb950) 12%,transparent)}
@@ -448,6 +540,7 @@
 
     <div class="dtabs" id="dtabs">
       <button class="dtab mine active" data-tab="mine"><span class="lng">📥 Мои входящие</span><span class="sht">Мои</span> <span class="cnt" id="c-mine">0</span></button>
+      <button class="dtab" data-tab="cases" title="Открытые карточки одного гана — отработка группой: один чек-лист, одно фото, один шильдик"><span class="lng">🧩 Кейсы по гану</span><span class="sht">Кейсы</span> <span class="cnt" id="c-cases">0</span></button>
       <button class="dtab" data-tab="all"><span class="lng">Все открытые</span><span class="sht">Все</span> <span class="cnt" id="c-all">0</span></button>
       <button class="dtab" data-tab="serial"><span class="lng">🔁 Серийные</span><span class="sht">Серийные</span> <span class="cnt" id="c-serial">0</span></button>
       <button class="dtab" data-tab="unresolved"><span class="lng">⚠ Не выявленные</span><span class="sht">Не выявл.</span> <span class="cnt" id="c-unres">0</span></button>
@@ -516,10 +609,20 @@ let lastId = null;   // телефон: последний открытый де
 let HBY = null;      // «Отработанные мной»: чьи действия — null мои; админ выбирает любого сотрудника (id строкой)
 let boardSeq = 0;    // номер запроса доски: ответ на устаревший запрос (быстро сменили даты/сотрудника) не рисуем
 const DEPTS = ['Производство', 'WeldTeam', 'ИТО', 'ОТО', 'ОТК'];   // ОТК — чтобы можно было вернуть на исправление данных
-const STAGE_LABEL = {closed:'закрыл (на согласование УЗК)', passed:'передал дальше', returned:'вернул на доработку',
-                     to_oto:'передал в ОТО', oto_done:'контрмера ОТО', reopened:'переоткрыл',
-                     otk_approved:'УЗК согласовал закрытие', otk_rejected:'УЗК не согласовал — возврат',
-                     serial_repeat:'повтор на точке — переоткрыт серией'};
+const STAGE_LABEL = {closed:'закрыл', passed:'передал дальше', handed:'передал отделу причины', returned:'↩ вернул на доработку',
+                     to_oto:'передал в ОТО', oto_done:'✓ выполнил контрмеру', reopened:'переоткрыл',
+                     otk_approved:'✓ согласовал закрытие', otk_rejected:'✕ отказал в закрытии',
+                     serial_repeat:'🔁 дефект повторился на точке'};
+const STAGE_TONE = {oto_done:'ok', otk_approved:'ok', otk_rejected:'bad', serial_repeat:'bad', returned:'back'};
+// «закрыл» — ещё не итог: рядом сразу видно, что решил УЗК (следующий этап)
+const CLOSED_THEN = {otk_approved:' → УЗК согласовал', otk_rejected:' → УЗК отказал', serial_repeat:' → дефект повторился'};
+function stageAct(s, next){
+  if (!s.left_at) return {txt: 'на рассмотрении', cls: 'open'};
+  const txt = STAGE_LABEL[s.outcome] || s.outcome || '';
+  if (s.outcome !== 'closed') return {txt, cls: STAGE_TONE[s.outcome] || ''};
+  const then = next && next.left_at ? CLOSED_THEN[next.outcome] : ' → ждёт решения УЗК';
+  return {txt: txt + (then || ''), cls: next && next.outcome === 'otk_approved' ? 'ok' : ''};
+}
 const STAGE_SHORT = {'Производство':'Произв.'};   // телефон: в узкую колонку
 
 // Телефон: условие то же, что в CSS (стоя и лёжа — один интерфейс; планшет в альбомном — как компьютер)
@@ -812,8 +915,8 @@ function periodText(){
 // ── «Отработанные мной»: что Я сделал с дефектом, d.acts = [{date, what}] от сервера —
 // действия на этапах (закрыл, передал, вернул, в ОТО, контрмера ОТО, согласовал/не согласовал)
 // и регистрации. Период — как у «Контролёра»: без дат сегодня. ──
-const ACT_LABEL = {registered:'зарегистрировал', closed:'закрыл', passed:'передал дальше', returned:'вернул на доработку',
-                   to_oto:'передал в ОТО', oto_done:'контрмера ОТО', otk_approved:'согласовал закрытие', otk_rejected:'не согласовал закрытие'};
+const ACT_LABEL = {registered:'зарегистрировал', closed:'закрыл', passed:'передал дальше', handed:'передал отделу причины', returned:'вернул на доработку',
+                   to_oto:'передал в ОТО', oto_done:'контрмера ОТО', otk_approved:'согласовал закрытие', otk_rejected:'отказал в закрытии'};
 const actLabel = a => ACT_LABEL[a.what] || a.what;
 function actsInPeriod(d){
   const [f, t] = ctrlPeriod();
@@ -862,6 +965,7 @@ function loadBoard(){
     BOARD = d;
     $('c-mine').textContent = d.open.filter(x => x.mine).length;
     $('c-all').textContent = d.open.length;
+    if (window.CaseView) $('c-cases').textContent = CaseView.count();   // кейсы с моими входящими
     $('c-serial').textContent = d.open.filter(x => x.is_serial).length;
     $('c-unres').textContent = d.unresolved.length;
     $('c-closed').textContent = d.closed.length;
@@ -911,7 +1015,19 @@ function stageCell(d){
   }
   // на телефоне колонки «В работе» нет — замок в этой же ячейке
   const lock = d.assigned_worker_id ? `<span class="stage-lock" title="В работе: ${esc(d.assignee_name || '')}">🔒</span>` : '';
-  return `<span class="stage-chip ${cls}"><span class="lng">${chip}</span><span class="sht">${short || chip}</span></span>${lock}`;
+  return `<span class="stage-chip ${cls}"><span class="lng">${chip}</span><span class="sht">${short || chip}</span></span>${lock}${cameChip(d)}`;
+}
+// Откуда карточка вернулась на этап отдела — видно в списке, не открывая (d.came — исход прошлого этапа)
+// [цвет, подпись, коротко — для узкой колонки телефона, подсказка]. Красный — только отказ УЗК:
+// повторов в списке десятки, и рядом с ними отказ не должен теряться
+const CAME = {oto_done: ['ok', '✓ из ОТО', '✓ ОТО', 'Вернулась из ОТО — контрмера выполнена'],
+              otk_rejected: ['bad', '✕ отказ УЗК', '✕ УЗК', 'УЗК отказал в закрытии'],
+              returned: ['now', '↩ возврат', '↩ возврат', 'Вернули на доработку'],
+              serial_repeat: ['now', '🔁 повтор', '🔁 повтор', 'Дефект повторился на точке'],
+              otk_approved: ['now', '↺ открыт снова', '↺ снова', 'Был закрыт — открыт снова']};
+function cameChip(d){
+  const c = ['in_review', 'registered', 'in_work'].includes(d.status) ? CAME[d.came] : null;
+  return c ? `<span class="st came ${c[0]}" title="${c[3]}"><span class="lng">${c[1]}</span><span class="sht">${c[2]}</span></span>` : '';
 }
 function dateCell(d){
   const v = dateOf(d), m = /^\d{4}-(\d{2})-(\d{2})/.exec(v);   // телефон: день и месяц, полная дата — в карточке
@@ -1024,6 +1140,7 @@ function renderFilterPanel(){
 }
 function renderList(){
   const host = $('defectList');
+  if (TAB === 'cases' && window.CaseView){ closeColFilter(); CaseView.render(host); saveDefUi(); return; }   // кейсы — своим видом
   const head = '<th class="rn" title="Номер строки в текущем списке">№</th>' + cols().map(c => {
     const arr = SORT.col === c.k ? `<span class="sarr"> ${SORT.dir === 1 ? '▲' : '▼'}</span>` : '';
     return `<th class="sortable" data-col="${c.k}" title="Клик — сортировка (▲ возр / ▼ убыв / ещё раз — сброс)">${c.label}${arr}</th>`;
@@ -1247,6 +1364,65 @@ function closeDetail(){   // дефект ушёл с этапа: свернут
   if (SHEET && SHEET.el === $('dsheet')) closeSheet();
 }
 
+// ── Передача между отделами: первым в карточке — откуда пришла, что сделали и что нужно сейчас ──
+const dmhm = ts => { const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}:\d{2})/.exec(ts || ''); return m ? `${m[3]}.${m[2]} ${m[4]}` : ''; };
+const quoted = dept => `«${deptLabel(dept) || '—'}»`;
+function handoverBlock(d, res, canAct, photosOf){
+  const a = res.arrival; if (!a) return '';
+  const from = quoted(a.dept), pend = res.pending;
+  const [tone, ico, title, label, next] = {
+    oto_done: ['ok', '✓', 'Вернулась из ОТО — контрмера выполнена', 'Что сделали', pend
+      ? `Перепроверьте точку и передайте дальше: осталась причина за отделом ${quoted(pend.dept)}, закрыть пока нельзя`
+      : 'Перепроверьте точку: дефекта нет — закройте, остался — передайте дальше'],
+    otk_rejected: ['bad', '✕', 'УЗК отказал в закрытии', 'Почему', 'Прошлая контрмера не помогла — ищите другую причину'],
+    returned: ['warn', '↩', `Возврат на доработку от ${from}`, 'Почему', ''],
+    handed: ['', '→', `Передано из ${from}`, 'Комментарий', ''],
+    passed: ['', '→', `Передано из ${from}`, 'Комментарий', ''],
+    to_oto: ['oto', '🔧', `Задание для ОТО от ${from}`, 'Комментарий',
+             `Сделайте и напишите, что сделали: карточка вернётся отделу ${from}, он перепроверит и закроет`],
+    closed: ['oto', '🔍', `${deptLabel(a.dept) || 'Отдел'} закрыл — нужна проверка УЗК`, 'Контрмера', 'Перепроверьте точку и решите: согласовать или отказать'],
+    otk_approved: ['ok', '✓', 'УЗК согласовал закрытие', 'Комментарий', ''],
+    serial_repeat: ['bad', '🔁', 'Дефект повторился на этой точке', '', 'Прошлая контрмера не помогла — ищите другую причину'],
+    reopened: ['bad', '↺', 'Закрытый дефект открыли снова', 'Почему', 'Прошлая контрмера не помогла — ищите другую причину'],
+  }[a.kind] || [];
+  if (!title) return '';
+  const who = [a.by, dmhm(a.at), d.return_count > 1 && ['returned', 'otk_rejected'].includes(a.kind) ? `возвратов всего: ${d.return_count}` : '']
+    .filter(Boolean).map(esc).join(' · ');
+  const line = (l, t) => t ? `<div class="ho-x">${l ? `<b>${l}:</b> ` : ''}${esc(t)}</div>` : '';
+  const pics = ['otk_rejected', 'closed', 'oto_done'].includes(a.kind) ? photosOf(a.stage_id) : '';
+  return `<section class="ho ${tone}" aria-label="Откуда пришла карточка">
+    <div class="ho-t"><span class="ho-i" aria-hidden="true">${ico}</span>${esc(title)}</div>
+    ${who ? `<div class="ho-w">${who}</div>` : ''}
+    ${line('Причина', a.cause)}${line(label, a.text)}${line('VIN', a.vin)}${pics}
+    ${next && canAct ? `<div class="ho-n">${esc(next)}</div>` : ''}
+  </section>`;
+}
+// Возможные причины: каждая отдельно, у каждой — кто проверяет или чем закончилось (сервер: cause_trail)
+const CZ_ORDER = ['now', 'pending', 'unfixed', 'failed', 'returned', 'checked', 'oto_done', 'done', 'fixed'];
+function causeState(c){
+  const to = deptLabel(c.to_dept) || '';
+  switch (c.state){
+    case 'now': { const oto = c.to_dept === 'ОТО', mine = c.to_dept === ME.dept;   // ОТО не проверяет, а делает
+      return ['now', mine ? (oto ? '● сделать вам' : '● проверить вам') : `● сейчас ${oto ? 'делает' : 'проверяет'}: ${to}`]; }
+    case 'pending': return ['wait', `○ ждёт очереди: ${to}`];
+    case 'fixed': return ['ok', `✓ исправлено: ${deptLabel(c.dept)}`];
+    case 'oto_done': return ['ok', '✓ выполнено: ОТО'];
+    case 'done': return ['ok', `✓ отработано: ${to}`];
+    case 'failed': return ['bad', '✕ делали — не помогло'];
+    case 'returned': return ['', `↩ вернул: ${to}`];
+    case 'checked': return ['', `проверено, передано дальше: ${to}`];
+    default: return ['now', 'не исправлена'];
+  }
+}
+function causesBlock(res){
+  const list = (res.cause_trail || []).slice().sort((x, y) => CZ_ORDER.indexOf(x.state) - CZ_ORDER.indexOf(y.state));
+  if (!list.length) return '';
+  return `<section class="cz" aria-label="Возможные причины"><div class="cz-h">Возможные причины${list.length > 1 ? ' — ' + list.length : ''}</div>
+    <ol>${list.map(c => { const [cls, txt] = causeState(c); return `<li><div><div class="cz-x">${esc(c.text)}${c.other_text ? ': ' + esc(c.other_text) : ''}</div>
+      <div class="cz-m"><span class="st ${cls}">${esc(txt)}</span><span>указал: ${esc([deptLabel(c.dept), c.by].filter(Boolean).join(', '))}</span></div></div></li>`; }).join('')}</ol>
+  </section>`;
+}
+
 function renderDetail(res){
   if (res.status !== 'success') return;
   const d = res.defect, body = $('body-'+d.UniqueID); if (!body) return;
@@ -1275,6 +1451,9 @@ function renderDetail(res){
   const stageIds = new Set(res.stages.map(s => s.stage_id));
   const occIds = new Set(occList.map(o => o.id));
   const byStage = {}, byOcc = {}, orphan = [];
+  // фото этапа, с которого карточка пришла (отказ УЗК, контрмера): смотреть, удалять — в истории
+  const photosOf = sid => (byStage[sid] || []).length ? `<div class="photos">${byStage[sid].map(p =>
+    `<img src="/api/defects/photo/${p.UniqueID}" alt="Фото этапа" onclick="window.open('/api/defects/photo/${p.UniqueID}','_blank')">`).join('')}</div>` : '';
   res.photos.forEach(p => {
     if (stageIds.has(p.stage_id)) (byStage[p.stage_id] = byStage[p.stage_id] || []).push(p);
     else if (occIds.has(p.occurrence_id)) (byOcc[p.occurrence_id] = byOcc[p.occurrence_id] || []).push(p);
@@ -1290,9 +1469,14 @@ function renderDetail(res){
 
   // выявления (шаг УЗК): первое и повторы серии — дата, контролёр, комментарий и фото (у каждого — свои)
   const occShown = occList.length > 1 || occList.some(o => o.comment || byOcc[o.id] || addAtOcc(o));
+  // у серийного дефекта их десяток, и каждое с фото: видны последние, прежние — по кнопке, иначе
+  // «Взять в работу» уезжает на несколько экранов вниз
+  const OCC_LAST = 2;
+  const occHide = occList.map((o, i) => occList.length > OCC_LAST + 1 && i < occList.length - OCC_LAST && !addAtOcc(o));
+  const occEarly = occHide.filter(Boolean).length;
   const occ = occShown ? `<div class="occ-list">
       <div class="muted">${occList.length > 1 ? 'Выявлений (УЗК): ' + occList.length : 'Выявление (УЗК)'}</div>
-      <ul>${occList.map(o => `<li><b>${esc((o.date || '').split('-').reverse().join('.'))}</b> · ${esc(o.by || '—')}${o.comment ? `<div class="occ-c">${esc(o.comment)}</div>` : ''}${photosRow(byOcc[o.id] || [], addAtOcc(o))}</li>`).join('')}</ul>
+      ${occEarly ? `<button type="button" class="btn btn-ghost btn-sm tl-more" onclick="showEarly(this)">▾ Показать прежние выявления (${occEarly})</button>` : ''}<ul>${occList.map((o, i) => `<li${occHide[i] ? ' hidden' : ''}><b>${esc((o.date || '').split('-').reverse().join('.'))}</b> · ${esc(o.by || '—')}${o.comment ? `<div class="occ-c">${esc(o.comment)}</div>` : ''}${photosRow(byOcc[o.id] || [], addAtOcc(o))}</li>`).join('')}</ul>
     </div>` : '';
   // станция — как была в день дефекта (снимок); не зафиксирована — сегодняшний WB только подсказкой
   const stTxt = res.station_name ? ' · станция ' + esc(res.station_name)
@@ -1310,17 +1494,22 @@ function renderDetail(res){
       : (c.purged ? '· ✓ шильдик подтверждён (фото удалено после закрытия)' : '');
     return `<div class="tl-claim">🙋 Взято в работу: ${esc(c.by || '—')} · ${esc((c.at || '').replace('T', ' '))} ${plate}</div>`;
   };
-  const timeline = res.stages.length ? `<ul class="tl">${res.stages.map(s=>{
-    const act = s.left_at ? (STAGE_LABEL[s.outcome] || s.outcome || '') : 'на рассмотрении';
-    const txt = [s.cause && 'Причина: '+s.cause, s.countermeasure && 'Контрмера: '+s.countermeasure, s.note && s.note].filter(Boolean).map(esc).join('\n');
+  const TL_LAST = 3;                           // длинная история: видны последние этапы, прежние — по кнопке
+  const early = res.stages.length > TL_LAST + 1 ? res.stages.length - TL_LAST : 0;
+  const timeline = res.stages.length ? `<div class="tl-h">История этапов</div>${early ? `<button type="button" class="btn btn-ghost btn-sm tl-more" onclick="showEarly(this)">▾ Показать прежние этапы (${early})</button>` : ''}<ul class="tl">${res.stages.map((s, i)=>{
+    const {txt: act, cls} = stageAct(s, res.stages[i + 1]);
+    // найденное по чек-листу — строками 🔎 ниже; из записи этапа — только слова сотрудника (s.comment)
+    const txt = (s.causes || []).length ? esc(s.comment)
+      : [s.cause && 'Причина: '+s.cause, s.countermeasure && 'Контрмера: '+s.countermeasure, s.note].filter(Boolean).map(esc).join('\n');
     const ed = canEditStage(s);
     // у открытого этапа в actor записан тот, кто дефект ОТПРАВИЛ (напр. контролёр УЗК при
     // регистрации), — рядом с «на рассмотрении» он читался как исполнитель этапа; кто взял
     // дефект в работу, карточка показывает отдельно («В работе у …»)
-    const who = s.left_at && s.actor ? ', ' + esc(s.actor) : '';
-    return `<li class="${s.left_at ? '' : 'open'}">
-      <div class="tl-dept">${esc(deptLabel(s.dept))} <span class="tl-meta">— ${esc(act)}${who}</span>${ed ? ` <button class="btn btn-ghost btn-sm" style="padding:0 .35rem" title="Править запись этапа" onclick="toggleForm('stedit-${s.stage_id}')">✎</button>` : ''}</div>
+    const who = (s.left_at && s.actor ? ', ' + esc(s.actor) : '') + (s.group_size > 1 ? ` · 🧩 группой из ${s.group_size}` : '');
+    return `<li class="${cls}"${i < early ? ' hidden' : ''}>
+      <div class="tl-dept">${esc(deptLabel(s.dept))} — <span class="tl-act">${esc(act)}</span><span class="tl-meta">${who}</span>${ed ? ` <button class="btn btn-ghost btn-sm" style="padding:0 .35rem" title="Править запись этапа" onclick="toggleForm('stedit-${s.stage_id}')">✎</button>` : ''}</div>
       ${txt ? `<div class="tl-txt">${txt}</div>` : ''}
+      ${(s.causes || []).length ? `<div class="ck-found">${s.causes.map(c => `<div>🔎 ${esc(c.text)}${c.other_text ? ': ' + esc(c.other_text) : ''} — <span class="r-${esc(c.result)}">${esc(causeResultLabel(c))}</span></div>`).join('')}</div>` : ''}
       <div class="tl-meta">${esc((s.entered_at||'').replace('T',' '))}${s.left_at ? ' → '+esc(s.left_at.replace('T',' ')) : ''}</div>
       ${(claimsAt[s.stage_id] || []).map(claimRow).join('')}
       ${photosRow(byStage[s.stage_id] || [], addAtStage(s))}
@@ -1374,17 +1563,31 @@ function renderDetail(res){
         <div class="fgroup"><label class="lbl">Комментарий (обязательно): что исправили</label><textarea id="passn-${d.UniqueID}" placeholder="напр. верный номер точки/код…"></textarea></div>
         <button class="btn btn-ghost btn-sm" onclick="act(${d.UniqueID},'pass',{note:val('passn-${d.UniqueID}')})">Передать дальше</button>
       </div>`;
+  } else if (canWork && res.checklist && (d.status === 'in_review' || d.status === 'registered' || d.status === 'unresolved')){
+    // чек-лист причин 4M: итог (закрыть / передать отделу причины / в ОТО / дальше) решает сайт
+    actions += checklistPanel(d, res) + `
+      <div class="act-bar"><button class="btn btn-ghost btn-sm" onclick="toggleForm('bounce-${d.UniqueID}')">↩ Вернуть</button></div>
+      <div class="act-form" id="bounce-${d.UniqueID}" hidden>
+        <div class="fgroup"><label class="lbl">Вернуть отделу</label><select id="to-${d.UniqueID}">${DEPTS.map(x=>`<option value="${esc(x)}">${esc(deptLabel(x))}</option>`).join('')}</select></div>
+        <div class="fgroup"><label class="lbl">Причина возврата (обязательно)</label><textarea id="brsn-${d.UniqueID}" placeholder="почему возвращаете…"></textarea></div>
+        <button class="btn btn-warn btn-sm" onclick="act(${d.UniqueID},'bounce',{to_dept:val('to-${d.UniqueID}'),reason:val('brsn-${d.UniqueID}')})">Вернуть</button>
+      </div>`;
   } else if (canWork && (d.status === 'in_review' || d.status === 'registered' || d.status === 'unresolved')){
+    // вернулось от ОТО — только итог: закрыть или передать дальше (чек-лист заново не заполняют);
+    // осталась причина за другим отделом — вместо «Закрыть» главная кнопка «Передать» ему
+    const pend = res.pending, a = res.arrival || {};
+    const after = res.back_from_oto ? {cause: (res.cause_trail || []).filter(c => c.state === 'oto_done').map(c => c.text).join('; '), cm: a.text || ''} : {cause: '', cm: ''};
     actions += `
       <div class="act-bar">
-        <button class="btn btn-success btn-sm" onclick="toggleForm('close-${d.UniqueID}')">✓ Закрыть</button>
-        <button class="btn btn-ghost btn-sm" onclick="toggleForm('pass-${d.UniqueID}')">→ Передать дальше</button>
+        ${pend ? `<button class="btn btn-success btn-sm" onclick="toggleForm('pass-${d.UniqueID}')">→ Передать: ${esc(deptLabel(pend.dept))}</button>`
+          : `<button class="btn btn-success btn-sm" onclick="toggleForm('close-${d.UniqueID}')">✓ Закрыть</button>
+        <button class="btn btn-ghost btn-sm" onclick="toggleForm('pass-${d.UniqueID}')">→ Передать дальше</button>`}
         <button class="btn btn-ghost btn-sm" onclick="toggleForm('bounce-${d.UniqueID}')">↩ Вернуть</button>
-        <button class="btn btn-ghost btn-sm" onclick="toggleForm('oto-${d.UniqueID}')">🔧 В ОТО</button>
+        ${res.back_from_oto ? '' : `<button class="btn btn-ghost btn-sm" onclick="toggleForm('oto-${d.UniqueID}')">🔧 В ОТО</button>`}
       </div>
       <div class="act-form" id="close-${d.UniqueID}" hidden>
-        <div class="fgroup"><label class="lbl">Коренная причина</label><textarea id="cause-${d.UniqueID}" placeholder="предполагаемая причина…"></textarea></div>
-        <div class="fgroup"><label class="lbl">Контрмера (обязательно)</label><textarea id="cm-${d.UniqueID}" placeholder="что сделано…"></textarea></div>
+        <div class="fgroup"><label class="lbl">Коренная причина</label><textarea id="cause-${d.UniqueID}" placeholder="предполагаемая причина…">${esc(after.cause)}</textarea></div>
+        <div class="fgroup"><label class="lbl">Контрмера (обязательно)</label><textarea id="cm-${d.UniqueID}" placeholder="что сделано…">${esc(after.cm)}</textarea></div>
         ${vinReq
           ? `<div class="fgroup"><label class="lbl">VIN — на каком авто проверили и решили закрыть (обязательно, станция MB/UB)</label><input type="text" id="vin-${d.UniqueID}" placeholder="VIN или последние 4"></div>`
           : `<div class="muted" style="margin:.2rem 0">Станция «${esc(res.station_name || '—')}» — VIN не нужен, достаточно контрмеры (время фиксируется автоматически).</div>`}
@@ -1392,39 +1595,39 @@ function renderDetail(res){
         <button class="btn btn-success btn-sm" onclick="closeWithPhoto(${d.UniqueID})">Закрыть → на согласование УЗК</button>
       </div>
       <div class="act-form" id="pass-${d.UniqueID}" hidden>
-        <div class="fgroup"><label class="lbl">Комментарий (обязательно): что проверили, почему передаёте</label><textarea id="passn-${d.UniqueID}" placeholder="напр. параметры в норме — причина не в сварке…"></textarea></div>
+        ${pend ? `<div class="fgroup"><label class="lbl">Комментарий (по желанию) — причина уже записана: ${esc(pend.causes.join('; '))}</label><textarea id="passn-${d.UniqueID}" data-optional="1"></textarea></div>`
+          : `<div class="fgroup"><label class="lbl">Комментарий (обязательно): что проверили, почему передаёте</label><textarea id="passn-${d.UniqueID}" placeholder="напр. параметры в норме — причина не в сварке…"></textarea></div>`}
         ${plateField('passph-' + d.UniqueID)}
-        ${plateBtn('pass', 'passn-' + d.UniqueID, 'Передать дальше', 'btn-ghost')}
+        ${plateBtn('pass', 'passn-' + d.UniqueID, pend ? '→ Передать: ' + esc(deptLabel(pend.dept)) : 'Передать дальше', pend ? 'btn-success' : 'btn-ghost')}
       </div>
       <div class="act-form" id="bounce-${d.UniqueID}" hidden>
         <div class="fgroup"><label class="lbl">Вернуть отделу</label><select id="to-${d.UniqueID}">${DEPTS.map(x=>`<option value="${esc(x)}">${esc(deptLabel(x))}</option>`).join('')}</select></div>
         <div class="fgroup"><label class="lbl">Причина возврата (обязательно)</label><textarea id="brsn-${d.UniqueID}" placeholder="почему возвращаете…"></textarea></div>
         <button class="btn btn-warn btn-sm" onclick="act(${d.UniqueID},'bounce',{to_dept:val('to-${d.UniqueID}'),reason:val('brsn-${d.UniqueID}')})">Вернуть</button>
       </div>
-      <div class="act-form" id="oto-${d.UniqueID}" hidden>
+      ${res.back_from_oto ? '' : `<div class="act-form" id="oto-${d.UniqueID}" hidden>
         <div class="fgroup"><label class="lbl">Что передать в ОТО (обязательно)</label><textarea id="orsn-${d.UniqueID}" placeholder="напр. несоосность клещей G.043…"></textarea></div>
         ${plateField('otoph-' + d.UniqueID)}
         ${plateBtn('delegate_oto', 'orsn-' + d.UniqueID, 'Передать в ОТО', 'btn-oto')}
-      </div>`;
+      </div>`}`;
   }
   if (canWork && d.status === 'pending_otk'){
     actions += `
-      <div class="muted" style="margin:.4rem 0">На согласовании УЗК — перепроверьте точку${d.vin ? ` (закрыто на VIN <b>${esc(d.vin)}</b>)` : ''}.</div>
       <div class="act-bar">
         <button class="btn btn-success btn-sm" onclick="act(${d.UniqueID},'otk_approve',{})">✓ Согласовать закрытие</button>
-        <button class="btn btn-warn btn-sm" onclick="toggleForm('otkrej-${d.UniqueID}')">↩ Не согласовать</button>
+        <button class="btn btn-warn btn-sm" onclick="toggleForm('otkrej-${d.UniqueID}')">✕ Отказать в закрытии</button>
       </div>
       <div class="act-form" id="otkrej-${d.UniqueID}" hidden>
-        <div class="fgroup"><label class="lbl">Почему не согласовано (обязательно)</label><textarea id="otkr-${d.UniqueID}" placeholder="что не так с точкой…"></textarea></div>
+        <div class="fgroup"><label class="lbl">Почему отказываете (обязательно)</label><textarea id="otkr-${d.UniqueID}" placeholder="что не так с точкой…"></textarea></div>
         <div class="fgroup"><label class="lbl">Фото (обязательно) — подтвердите, что точка не закрыта</label><input type="file" accept="image/*" multiple id="otkrejph-${d.UniqueID}" data-pm-code="${esc(d.problem_code || '')}"></div>
-        <button class="btn btn-warn btn-sm" onclick="rejectOtk(${d.UniqueID})">Вернуть закрывшему отделу</button>
+        <button class="btn btn-warn btn-sm" onclick="rejectOtk(${d.UniqueID})">✕ Отказать → вернуть отделу ${esc(quoted((res.arrival || {}).dept))}</button>
       </div>`;
   }
-  if (canOto){
+  if (canOto){                                 // ОТО причины не рассматривает: сделал → написал → вернул
     actions += `
       <div class="act-form" style="margin-top:.7rem">
-        <div class="fgroup"><label class="lbl">Контрмера ОТО (оборудование)</label><textarea id="otocm-${d.UniqueID}" placeholder="что сделали с оборудованием…"></textarea></div>
-        <button class="btn btn-sm" style="background:var(--cyan);color:#000" onclick="act(${d.UniqueID},'oto',{countermeasure:val('otocm-${d.UniqueID}')})">Контрмера ОТО → вернуть отправителю</button>
+        <div class="fgroup"><label class="lbl">Что сделали (обязательно)</label><textarea id="otocm-${d.UniqueID}" placeholder="напр. заменили лезвие заточника…"></textarea></div>
+        <button class="btn btn-success btn-sm" onclick="act(${d.UniqueID},'oto',{countermeasure:val('otocm-${d.UniqueID}')})">✓ Контрмера выполнена → вернуть отделу ${esc(quoted(d.delegated_from_dept))}</button>
       </div>`;
   }
   if (d.status === 'closed' && priv()){
@@ -1441,8 +1644,9 @@ function renderDetail(res){
   const delBtn = priv() ? `<div style="display:flex;justify-content:flex-end;margin-top:.6rem"><button class="btn btn-ghost btn-sm" onclick="delDefect(${d.UniqueID})">✕ Удалить</button></div>` : '';
 
   const alertBox = `<div id="alert-${d.UniqueID}" class="hidden mt-alert"></div>`;
+  // порядок один на телефоне и компьютере: что случилось → причины → данные → действия → история
+  const lead = handoverBlock(d, res, canAct, photosOf) + causesBlock(res);
   if (compact){
-    // телефон: то, чего нет в строке списка, сверху; действия — раньше истории, под рукой
     const facts = [['Статус', stageText(d) || '—'], ['Модель', d.model_full || d.model_name], ['Бренд', d.brand], ['Участок', res.segment],
                    ['Пистолет', gunLabel(d)], ['В работе', d.assignee_name],
                    ['Выявлен', [d.df_date, d.register_name].filter(Boolean).join(' · ')]]   // первое выявление; повторы — списком ниже
@@ -1452,9 +1656,9 @@ function renderDetail(res){
     const flags = (d.is_b_point ? '<span class="flag b">Группа B</span> ' : '')
                 + (d.is_serial ? `<span class="flag s">Серийный${d.return_count ? ' ×' + d.return_count : ''}</span>` : '');
     body.innerHTML = ribbon + (flags ? `<div style="margin-bottom:.35rem">${flags}</div>` : '')
-      + `<dl class="d-facts">${facts}</dl>` + reg + occ + actions + alertBox + timeline + photos + delBtn;
+      + lead + `<dl class="d-facts">${facts}</dl>` + reg + occ + actions + alertBox + timeline + photos + delBtn;
   } else {
-    body.innerHTML = ribbon + reg + occ + timeline + photos + actions + delBtn + alertBox;
+    body.innerHTML = ribbon + reg + lead + occ + actions + alertBox + timeline + photos + delBtn;
   }
 
   // форма исправления ОТК: подгрузить модели и предвыбрать текущую
@@ -1467,6 +1671,10 @@ function renderDetail(res){
   }
 }
 
+window.showEarly = function(btn){              // прежние этапы и выявления длинной карточки
+  btn.nextElementSibling.querySelectorAll('li[hidden]').forEach(li => { li.hidden = false; });
+  btn.remove();
+};
 window.toggleForm = function(id){
   const f = $(id); if (!f) return;
   f.hidden = !f.hidden;
@@ -1499,15 +1707,17 @@ function send(id, url, opts, onOk){
     .finally(() => { setBusy(false); if (done) toast(done); });
 }
 
+// передают отделу, за которым осталась причина: она уже записана — комментарий по желанию
+const noteOptional = id => { const e = $('passn-' + id); return !!(e && e.dataset.optional); };
 window.act = function(id, action, extra){
   if (action === 'close' && !extra.countermeasure){ return flash(id, 'warn', 'Укажите контрмеру'); }
   if (action === 'close' && $('vin-'+id) && !extra.vin){ return flash(id, 'warn', 'Станция MB/UB — укажите VIN'); }
-  if (action === 'otk_reject' && !extra.reason){ return flash(id, 'warn', 'Добавьте комментарий — почему не согласовано'); }
+  if (action === 'otk_reject' && !extra.reason){ return flash(id, 'warn', 'Добавьте комментарий — почему отказали в закрытии'); }
   if (action === 'bounce' && !extra.to_dept){ return flash(id, 'warn', 'Выберите отдел'); }
   if (action === 'bounce' && !extra.reason){ return flash(id, 'warn', 'Добавьте комментарий — причину возврата'); }
-  if (action === 'pass' && !extra.note){ return flash(id, 'warn', 'Добавьте комментарий — что проверили и почему передаёте'); }
+  if (action === 'pass' && !extra.note && !noteOptional(id)){ return flash(id, 'warn', 'Добавьте комментарий — что проверили и почему передаёте'); }
   if (action === 'delegate_oto' && !extra.reason){ return flash(id, 'warn', 'Добавьте комментарий для ОТО'); }
-  if (action === 'oto' && !extra.countermeasure){ return flash(id, 'warn', 'Укажите контрмеру ОТО'); }
+  if (action === 'oto' && !extra.countermeasure){ return flash(id, 'warn', 'Напишите, что сделали'); }
   if (action === 'reopen' && !extra.reason){ return flash(id, 'warn', 'Добавьте комментарий — причину переоткрытия'); }
   send(id, `/api/defects/${id}/act`, jsonReq('POST', Object.assign({action}, extra)), () => {
     if (action === 'claim' || action === 'release'){
@@ -1542,10 +1752,159 @@ window.closeWithPhoto = async function(id){
 };
 
 // «Передать дальше» / «В ОТО» — с фото шильдика: снимок и действие — один запрос; не прошло — фото не остаётся
+// ── чек-лист причин 4M (сервер: defect_flow.cause_choices / checklist_outcome — итог считает он же) ──
+const CAUSE_GRP = {Man:'Man — человек', Machine:'Machine — оборудование', Method:'Method — метод', Material:'Material — материал'};
+const CK = {};   // id дефекта → {dept, items: [...], byId, marks: {id пункта: {result, text}}, res, wait}
+function causeResultLabel(c){
+  if (c.result === 'fixed') return 'исправили';
+  return c.to_dept ? '→ ' + deptLabel(c.to_dept) : 'не исправили → дальше';
+}
+function ckChoiceLabel(it, r){
+  if (r === 'fixed') return '✓ Исправили';
+  if (it.fix === 'pass') return '→ Передаём: ' + deptLabel(it.to_dept);
+  return it.to_dept ? '✖ Не вышло → ' + deptLabel(it.to_dept) : '✖ Не исправили → дальше';
+}
+// объяснение под причиной; выбор «показывать / скрыть» — один на все чек-листы, помнит устройство
+const CK_WHY_BTN = `<button type="button" class="btn btn-ghost btn-sm ck-whybtn" onclick="ckWhyToggle()">💡 <span class="off">Скрыть объяснения</span><span class="on">Показать объяснения</span></button>`;
+function ckWhy(it){ return it.why ? `<span class="ck-why">${esc(it.why)}</span>` : ''; }
+try { if (localStorage.getItem('ckWhy') === 'off') document.documentElement.dataset.ckwhy = 'off'; } catch { /* нет хранилища */ }
+window.ckWhyToggle = function(){
+  const root = document.documentElement, off = root.dataset.ckwhy !== 'off';
+  if (off) root.dataset.ckwhy = 'off'; else delete root.dataset.ckwhy;
+  try { localStorage.setItem('ckWhy', off ? 'off' : 'on'); } catch { /* нет хранилища — до конца страницы */ }
+};
+// заголовки 4M — только если группы идут подряд: порядок причин задаёт цех, «Man — Material — Man» лишь путает
+function ckGrouped(items){
+  const runs = items.filter((it, i) => !i || it.grp !== items[i - 1].grp).length;
+  return runs > 1 && runs === new Set(items.map(i => i.grp)).size;
+}
+function checklistPanel(d, res){
+  const id = d.UniqueID, cl = res.checklist;
+  CK[id] = {dept: cl.dept, items: cl.items, byId: Object.fromEntries(cl.items.map(i => [i.id, i])),
+            marks: {}, res, next: cl.next_dept, wait: res.pending ? res.pending.dept : null};   // wait — за кем осталась причина
+  const many = ckGrouped(cl.items);
+  let grp = null, body = '';
+  cl.items.forEach(it => {
+    if (many && it.grp !== grp){ grp = it.grp; body += `<div class="ck-grp">${esc(CAUSE_GRP[grp] || grp)}</div>`; }
+    const single = it.choices.length === 1;
+    body += `<div class="ck-item">
+      <button type="button" class="ck-tog" aria-pressed="false" id="ckt-${id}-${it.id}" onclick="ckToggle(${id},${it.id})">${esc(it.text)}${ckWhy(it)}</button>
+      <div class="ck-res" id="ckr-${id}-${it.id}" hidden>
+        ${it.hint ? `<div class="ck-hint">Что сделать: ${esc(it.hint)}</div>` : ''}
+        ${it.choices.map(r => `<button type="button" aria-pressed="${single}" data-r="${r}" onclick="ckResult(${id},${it.id},'${r}')">${esc(ckChoiceLabel(it, r))}</button>`).join('')}
+        ${it.other ? `<input type="text" maxlength="200" id="cko-${id}-${it.id}" placeholder="Что именно нашли (обязательно)" oninput="ckOther(${id},${it.id},this.value)">` : ''}
+      </div>
+    </div>`;
+  });
+  const gunTag = d.g_num ? ' G.' + esc(String(d.g_num)) + (d.gun_type ? ' (' + esc(d.gun_type) + ')' : '') : '';
+  return `<div class="ck" id="ck-${id}">
+    <div class="ck-head">Чек-лист причин · ${esc(deptLabel(cl.dept))} · код ${esc(d.problem_code || '—')}</div>
+    <div class="muted">Отметьте только то, что нашли. Куда дефект пойдёт — решит сайт. Ничего не нашли — сразу нажмите кнопку внизу.</div>
+    ${CK_WHY_BTN}
+    ${body}
+    <div class="fgroup" style="margin-top:.6rem"><label class="lbl">Комментарий (по желанию)</label><textarea id="ckc-${id}" maxlength="500" placeholder="коротко, если нужно…"></textarea></div>
+    ${res.vin_required ? `<div class="fgroup" id="ckvinbox-${id}"${ckHidden(id, 'vin')}><label class="lbl">VIN — на каком авто проверили и решили закрыть (обязательно, станция MB/UB)</label><input type="text" id="ckvin-${id}" placeholder="VIN или последние 4"></div>` : ''}
+    ${res.close_photo_required ? `<div class="fgroup" id="ckphbox-${id}"${ckHidden(id, 'spot')}><label class="lbl">Фото точки после контрмеры (${res.stage_has_photo ? 'фото этапа уже есть — можно добавить ещё' : 'обязательно'})</label><input type="file" accept="image/*" multiple id="ckph-${id}" data-need="${res.stage_has_photo ? '' : '1'}" data-pm-code="${esc(d.problem_code || '')}"></div>` : ''}
+    ${res.plate_needed ? `<div class="fgroup" id="ckplbox-${id}"${ckHidden(id, 'plate')}><label class="lbl">Фото шильдика сварочного пистолета${gunTag} (обязательно)</label><input type="file" accept="image/*" data-pm-mark="off" id="ckpl-${id}"></div>` : ''}
+    <div class="ck-out" id="ckout-${id}">${esc(ckTexts(id)[0])}</div>
+    <button class="btn btn-success btn-sm" id="ckgo-${id}" onclick="submitChecklist(${id})">${esc(ckTexts(id)[1])}</button>
+  </div>`;
+}
+// итог — то же правило, что на сервере (defect_flow.checklist_outcome); не выбрано у найденной — incomplete
+function ckOutcome(id){
+  const st = CK[id], ms = st.items.filter(i => st.marks[i.id]).map(i => ({it: i, result: st.marks[i.id].result}));
+  if (ms.some(m => !m.result)) return ['incomplete'];
+  const handed = ms.filter(m => m.result === 'handover');
+  if (handed.some(m => m.it.to_dept === 'ОТО')) return ['to_oto', 'ОТО'];
+  const t = handed.map(m => m.it.to_dept).filter(x => x && x !== st.dept);
+  if (t.length) return ['handover', t[0]];
+  if (st.wait) return ['handover', st.wait];
+  if (handed.length || !ms.length) return ['pass', null];
+  return ['close', null];
+}
+function ckTexts(id){
+  const st = CK[id], [oc, to] = ckOutcome(id), none = !Object.keys(st.marks).length, nxt = st.next;
+  switch (oc){
+    case 'incomplete': return ['Для каждой найденной причины выберите: исправили или нет', 'Сохранить'];
+    case 'to_oto': return ['Итог: передать в ОТО — причина в оборудовании', '🔧 Передать в ОТО'];
+    case 'handover': return [`Итог: передать отделу «${deptLabel(to)}» — причина за ним`, `→ Передать: ${deptLabel(to)}`];
+    case 'close': return ['Итог: всё найденное исправили — закрыть → на согласование УЗК', '✓ Закрыть → УЗК'];
+    default: return [(none ? 'Ничего не нашли → ' : 'Не всё исправили → ')
+                     + (nxt ? `передать дальше: ${deptLabel(nxt)}` : 'маршрут кончился, в «не выявленные» (недельный разбор)'),
+                     nxt ? `→ Передать: ${deptLabel(nxt)}` : '→ В «не выявленные»'];
+  }
+}
+// что спросить при этом итоге: закрывают — VIN и фото точки, передают — фото шильдика. То же правило и у
+// только что открытого чек-листа: ничего не отмечено = передают дальше, поле шильдика видно сразу
+const ckNeeds = oc => ({vin: oc === 'close', spot: oc === 'close', plate: ['to_oto', 'handover', 'pass'].includes(oc)});
+const ckHidden = (id, what) => ckNeeds(ckOutcome(id)[0])[what] ? '' : ' hidden';
+function ckRender(id){
+  const [outTxt, btnTxt] = ckTexts(id), oc = ckOutcome(id)[0];
+  const out = $('ckout-' + id), go = $('ckgo-' + id);
+  if (out) out.textContent = outTxt;
+  if (go) go.textContent = btnTxt;
+  const need = ckNeeds(oc);
+  Object.entries({ckvinbox: need.vin, ckphbox: need.spot, ckplbox: need.plate}).forEach(([k, on]) => { const el = $(k + '-' + id); if (el) el.hidden = !on; });
+}
+window.ckToggle = function(id, cid){
+  const st = CK[id]; if (!st) return;
+  const it = st.byId[cid], on = !st.marks[cid];
+  if (on) st.marks[cid] = {result: it.choices.length === 1 ? it.choices[0] : null, text: ''}; else delete st.marks[cid];
+  const t = $(`ckt-${id}-${cid}`), r = $(`ckr-${id}-${cid}`);
+  if (t) t.setAttribute('aria-pressed', String(on));
+  if (r){ r.hidden = !on; if (it.choices.length > 1) r.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', 'false')); }
+  const o = $(`cko-${id}-${cid}`); if (o && !on) o.value = '';
+  ckRender(id);
+};
+window.ckResult = function(id, cid, r){
+  const m = CK[id] && CK[id].marks[cid]; if (!m) return;
+  m.result = r;
+  const box = $(`ckr-${id}-${cid}`);
+  if (box) box.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.r === r)));
+  ckRender(id);
+};
+window.ckOther = function(id, cid, v){ const m = CK[id] && CK[id].marks[cid]; if (m) m.text = v; };
+window.submitChecklist = async function(id){
+  const st = CK[id]; if (!st) return;
+  const [oc] = ckOutcome(id);
+  if (oc === 'incomplete') return flash(id, 'warn', 'Для каждой найденной причины выберите: исправили или нет');
+  const causes = st.items.filter(i => st.marks[i.id]).map(i => ({id: i.id, result: st.marks[i.id].result, text: (st.marks[i.id].text || '').trim()}));
+  if (causes.some(c => st.byId[c.id].other && !c.text)) return flash(id, 'warn', '«Другое» — коротко напишите, что нашли');
+  const body = {action: 'checklist', causes, comment: val('ckc-' + id)};
+  const spot = oc === 'close' ? $('ckph-' + id) : null;
+  const plate = ckNeeds(oc).plate ? $('ckpl-' + id) : null;
+  if (oc === 'close'){
+    if ($('ckvin-' + id)){ body.vin = val('ckvin-' + id); if (!body.vin) return flash(id, 'warn', 'Станция MB/UB — укажите VIN'); }
+    if (spot && spot.dataset.need && !spot.files.length) return flash(id, 'warn', 'Сфотографируйте точку после контрмеры — без фото закрыть нельзя');
+  }
+  if (plate && !plate.files.length) return flash(id, 'warn', 'Сфотографируйте шильдик сварочного пистолета — без фото передать дальше нельзя');
+  if (isBusy()) return;
+  setBusy(true, 'Сохраняем…');
+  let done = '';
+  try {
+    let req;
+    if (plate){                                       // передают — снимок шильдика и итог одним запросом
+      const fd = new FormData();
+      fd.append('action', 'checklist');
+      fd.append('causes', JSON.stringify(causes));
+      fd.append('comment', body.comment);
+      fd.append('photo', await compressImage(plate.files[0]), 'nameplate.jpg');
+      req = {method: 'POST', body: fd};
+    } else {
+      if (spot && spot.files.length){ await uploadPhotos(id, spot.files); spot.value = ''; spot.dataset.need = ''; }   // фото точки — на этап отдела
+      req = jsonReq('POST', body);
+    }
+    const res = await fetch(`/api/defects/${id}/${plate ? 'plate-act' : 'act'}`, req).then(readJson);
+    if (res.status === 'success'){ done = res.message; delete CK[id]; closeDetail(); loadBoard(); }
+    else flash(id, 'danger', res.message);
+  } catch (e) { flash(id, 'danger', e instanceof UploadError ? e.message : 'Нет связи с сервером — действие не выполнено, повторите'); }
+  finally { setBusy(false); if (done) toast(done); }
+};
+
 window.plateAct = async function(id, action, textId){
   const text = val(textId);
   const inp = $(action === 'pass' ? 'passph-'+id : 'otoph-'+id);
-  if (!text) return flash(id, 'warn', action === 'pass' ? 'Добавьте комментарий — что проверили и почему передаёте' : 'Добавьте комментарий для ОТО');
+  if (!text && !(action === 'pass' && noteOptional(id))) return flash(id, 'warn', action === 'pass' ? 'Добавьте комментарий — что проверили и почему передаёте' : 'Добавьте комментарий для ОТО');
   if (!inp || !inp.files.length) return flash(id, 'warn', 'Сфотографируйте шильдик сварочного пистолета — без фото передать дальше нельзя');
   if (isBusy()) return;
   setBusy(true, 'Загружаем фото шильдика…');
@@ -1576,7 +1935,7 @@ window.uploadPhoto = async function(id, input){
 
 window.rejectOtk = async function(did){
   const reason = val('otkr-'+did);
-  if (!reason) return flash(did, 'warn', 'Добавьте комментарий — почему не согласовано');
+  if (!reason) return flash(did, 'warn', 'Добавьте комментарий — почему отказали в закрытии');
   const inp = $('otkrejph-'+did);
   if (!inp || !inp.files.length) return flash(did, 'warn', 'Приложите фото — подтвердите, что точка не закрыта');
   if (isBusy()) return;
@@ -1805,6 +2164,7 @@ function initRegistration(){
   manGunNum.addEventListener('keydown', e => { if (e.key==='Enter') $('manRegBtn').click(); });
 }
 </script>
+<script src="/static/defect-cases.js?v=6"></script>
 <script src="/static/sheet.js?v=15"></script>
 <script src="/static/editor-embed.js?v=4"></script>
 <script>

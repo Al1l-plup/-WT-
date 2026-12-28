@@ -12,8 +12,14 @@ import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import pytest
+
 from app import defect_flow as df
 from tests.conftest import NAMEPLATE_JPEG, act, claim
+
+# Действия этапа здесь — по-старому, текстом (флаг require_cause_checklist = 0): модуль проверяет
+# маршрут, права, фото и учёт; чек-лист причин 4M — tests/test_defect_checklist.py.
+pytestmark = pytest.mark.usefixtures('no_checklist')
 
 ROOT = Path(__file__).resolve().parents[1]
 

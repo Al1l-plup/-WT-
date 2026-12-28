@@ -10,7 +10,13 @@
 import io
 import sqlite3
 
+import pytest
+
 from tests.conftest import act, claim
+
+# Действия этапа здесь — по-старому, текстом (флаг require_cause_checklist = 0): модуль проверяет
+# маршрут, права, фото и учёт; чек-лист причин 4M — tests/test_defect_checklist.py.
+pytestmark = pytest.mark.usefixtures('no_checklist')
 
 
 def _png(name='p.png'):

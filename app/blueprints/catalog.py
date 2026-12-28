@@ -1,6 +1,7 @@
 """Справочники: бренды, станции, пистолеты, параметры, модели, точки."""
 from flask import Blueprint, jsonify, request
 
+from app.constants import NOT_DEFECT_CODES
 from app.db import get_db
 from app.defect_flow import OPEN_STATUSES
 from app.errors import api_error
@@ -202,9 +203,10 @@ def get_models():
 
 @bp.route('/api/defect_codes')
 def get_defect_codes():
+    """Коды для выбора: форма фиксации и штампы на фото. «NA — нет доступа» — не дефект, его здесь нет."""
     db = get_db()
     rows = db.execute('SELECT code, name FROM defect_code ORDER BY code').fetchall()
-    return jsonify([dict(r) for r in rows])
+    return jsonify([dict(r) for r in rows if r['code'] not in NOT_DEFECT_CODES])
 
 
 @bp.route('/api/spots/search')

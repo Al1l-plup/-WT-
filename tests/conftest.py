@@ -49,6 +49,18 @@ TEST_USER = {'surname': 'Тестов', 'name': 'Тест', 'department': 'WeldT
 
 
 @pytest.fixture()
+def no_checklist(app):
+    """Действия этапа по-старому — «Закрыть / Дальше / В ОТО / контрмера ОТО» текстом:
+    require_cause_checklist = '0' (так его выключают и в «Параметрах дефектов»). Для модулей,
+    которые проверяют маршрут, права, фото и статистику этим путём; чек-лист причин (по
+    умолчанию включён) — tests/test_defect_checklist.py."""
+    con = sqlite3.connect(app.config['DB_PATH'])
+    con.execute("UPDATE defect_config SET value='0' WHERE key='require_cause_checklist'")
+    con.commit()
+    con.close()
+
+
+@pytest.fixture()
 def anon_client(app):
     """Клиент без входа (для проверки щита аутентификации)."""
     return app.test_client()
