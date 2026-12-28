@@ -46,7 +46,8 @@ def test_days_equal_the_journal_tabs(app, client, register_client):
             day[tab] += (rec.get('qty') or 1) if rule(rec) else 0
     assert r['days'] == want
     assert (want[wed.isoformat()]['all'], want[wed.isoformat()]['cn'], want[wed.isoformat()]['bs']) == (6, 1, 2)
-    assert want[MONDAY.isoformat()]['none'] == 1
+    # записи поставщика (_post) — сегодняшним днём и тоже без участка: по понедельникам их день совпадает с MONDAY
+    assert want[MONDAY.isoformat()]['none'] == 1 + (TODAY == MONDAY)
 
 
 def test_no_records_no_days(client):
