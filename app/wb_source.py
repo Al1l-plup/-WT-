@@ -512,6 +512,7 @@ ISSUE_KINDS = {
     'register_no_station':      'Пистолет в Перечне: станция не определяется',
     'register_dup_g':           'G-номер повторяется в Перечне',
     'gun_not_in_register':      'Пистолета нет в Перечне (а на сайте он есть)',
+    'studs_not_in_wb':          'Шпильки модели не внесены в Weld Balance',
     'stud_not_in_wb':           'Шпильки сайта нет в Weld Balance',
     'stud_two_stations':        'У шпильки две станции в Weld Balance',
     'wb_stud_not_on_site':      'Шпилька есть в Weld Balance, но её нет на сайте',
@@ -546,6 +547,8 @@ ISSUE_HELP = {
                                 'исправьте ID.',
     'gun_not_in_register':      'Пистолет есть на сайте (в WB, ТО или дефектах), но его нет в Перечне. '
                                 'Добавьте строку G.xxx в Перечень оборудования.',
+    'studs_not_in_wb':          'В WB нет ни одной шпильки этой модели. Внесите их в WB: модель, № точки = № шпильки, '
+                                '«Тип сварки» SW, станция. После первой внесённой Сверка покажет, каких ещё не хватает.',
     'stud_not_in_wb':           'Шпилька есть в разделе «Шпильки», а в WB строки с её номером нет. Внесите шпильку '
                                 'в WB: модель, № точки = № шпильки, «Тип сварки» SW, станция.',
     'stud_two_stations':        'Одна и та же шпилька записана в WB на разных станциях. Оставьте верную станцию в WB; '
@@ -646,7 +649,11 @@ def _collect_stud_issues(db, add):
                                       JOIN weld_point_key k ON k.weld_point_id = w.id
                                       WHERE UPPER(TRIM(w.welding_type)) = ? AND k.spot_key IS NOT NULL""", (STUD_WELDING_TYPE,)):
         in_wb[(code, no)].append(st)
+    known = {code for code, _no in in_wb}
     for code, nums in studs.items():
+        if code not in known:                                # модель в WB не начата — одна строка, а не сотня одинаковых
+            add(f'studs:{code}', 'studs_not_in_wb', model_code=code, details=f'шпилек на сайте: {len(nums)}', where_found='Шпильки')
+            continue
         for no, view in nums.items():
             if (code, no) not in in_wb:
                 add(f'stud:{code}:{no}', 'stud_not_in_wb', model_code=code, spot_number=no, details=view,

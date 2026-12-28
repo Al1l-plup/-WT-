@@ -21,7 +21,7 @@ const UNITS = ['FR', 'DP', 'FF', 'RF', 'WHL', 'WHR', 'BSL', 'BSR', 'ROOF', 'RP']
 const LOOK = {FR: [-.3, 0, 1], DP: [-.5, .1, .9], FF: [-.4, .2, .9], RF: [.4, .2, .9], WHL: [.2, -1, .3], WHR: [.2, 1, .3],
               BSL: [-.25, -1, .25], BSR: [-.25, 1, .25], ROOF: [-.3, -.3, 1], RP: [1, .2, .3]};
 const DEPT = {'ОТК': 'УЗК'};
-const C = {plain: '#2a78d6', b: '#1d1f24', pick: '#e0670c', ok: '#1f9d57', gun: '#7b3fe4', bad: '#d32020', dim: '#a3a7ac'};
+const C = {plain: '#2a78d6', b: '#1d1f24', pick: '#e0670c', gun: '#7b3fe4', bad: '#d32020', dim: '#a3a7ac'};
 // раскраска по толщине: [от, до мм, цвет]. Красного нет — он только у дефектов; точки на ней чёрные, «В» — белые
 const C_TH = {...C, gun: '#1d1f24', plain: '#1d1f24', b: '#ffffff'};
 const SCALE = [[.7, .7, '#ffe04a'], [.8, .8, '#b3dc3f'], [.9, 1, '#55c46a'], [1.2, 1.3, '#27b3a6'], [1.4, 1.5, '#3a93dc'], [1.6, 1.8, '#6a6bd8'], [2, 2.3, '#a857c4'], [2.5, 3.5, '#8a5636']];
@@ -32,7 +32,6 @@ const NODATA = '#c5c8cc';
 const band = t => SCALE.find(b => t > b[0] - .05 && t < b[1] + .05);
 const num = t => String(t).replace('.', ',');
 
-let ME = null;                                     // кто вошёл — чьи отметки ждут связи
 let MODEL, P = [], G = [], BIN, DEFECTS = [], BYPT = new Map(), sel = -1, area = '', station = '', glass = false;
 let thick = false;                                // кузов раскрашен по толщине деталей
 let packs = false;                                  // точки раскрашены по сумме листов, кузов бледный
@@ -48,7 +47,6 @@ const SH = UNITS.map(() => new THREE.Vector3()), BOX = {}, NODES = [];      // �
 let boom = 0, boomTo = 0, boomT = null, only = '';                          // 0 — собран, 1 — разобран; only — показан один узел
 let PALE = new Set();                                                       // узлы без точек выбранного парта — бледные
 let GUN = null;                                                             // подсвечены точки одних клещей: {gun, type, set, bad}
-let DONE = new Map(), OWN = [], checking = false, guided = false;           // отметки «проверено»: место точки → парты; мои парты сегодня; режим проверки
 let FREQ = null;                                                            // карта частых дефектов: {n: Map, days, total, off, max}
 let SHOW = new Map();                                                       // узел → 2 целиком, 1 прозрачный, нет — скрыт
 const picked = new Map();                           // место точки → код вида дефекта
@@ -228,13 +226,12 @@ function shadow(){
 }
 
 const inPart = p => !part || (part === 'm' ? p.parts.some(k => MINE.includes(k)) : part === '0' ? !p.parts.length : p.parts.includes(+part));
-const doneIn = p => (DONE.get(p.i) || []).some(k => part && part !== 'm' && part !== '0' ? k === +part : OWN.length ? OWN.includes(k) : true);
 const kindOf = p => {
   if (!SHOW.has(p.unit)) return '';
   if (GUN) return !GUN.set.has(p.i) ? '' : GUN.bad.has(p.i) ? 'bad' : 'gun';
   if (FREQ) return FREQ.n.has(p.i) && inPart(p) ? 'bad' : p.i === sel ? 'plain' : '';
   if (REC && picked.has(p.i)) return 'pick';
-  if (REC || VIEW) return (!area || p.area === area) && (!station || p.station === station) && inPart(p) ? (VIEW && BYPT.has(p.i) ? 'bad' : REC && doneIn(p) ? 'ok' : p.b ? 'b' : 'plain') : '';
+  if (REC || VIEW) return (!area || p.area === area) && (!station || p.station === station) && inPart(p) ? (VIEW && BYPT.has(p.i) ? 'bad' : p.b ? 'b' : 'plain') : '';
   return BYPT.has(p.i) && inPart(p) ? 'bad' : p.i === sel ? 'plain' : '';
 };
 // в виде «Сумма толщин» выбранный цвет шкалы оставляет только свои точки
@@ -250,7 +247,7 @@ function paint(){
     const own = packs && s && s !== 'bad' && s !== 'pick';
     c.set(own ? (bandSum(p.tot) || [0, 0, NODATA])[2] : (thick ? C_TH : C)[s] || C.dim);
     col.setXYZ(i, c.r, c.g, c.b);
-    big.setX(i, !s ? 0 : s === 'plain' || s === 'b' || s === 'ok' ? (i === sel ? 2 : own && s === 'ok' ? 1.2 : 1) : 2);
+    big.setX(i, !s ? 0 : s === 'plain' || s === 'b' ? (i === sel ? 2 : 1) : 2);
   });
   col.needsUpdate = big.needsUpdate = true;
   dirty();
@@ -365,7 +362,7 @@ function pickUnits(fade){
   $('now').hidden = !(GUN || only);
   if (GUN) $('now').innerHTML = `<span><b>${gunNo(GUN.gun)}</b> ${GUN.set.size} ${plural(GUN.set.size, 'точка', 'точки', 'точек')}${GUN.bad.size ? ` · с дефектом ${GUN.bad.size}` : ''}</span><button aria-label="Показать все точки">×</button>`;
   else if (only) $('now').innerHTML = `<span><b>${esc(PARTS[only][0])}</b> ${(n => `${n} ${plural(n, 'точка', 'точки', 'точек')}`)(P.filter(p => p.unit === only && stateOf(p)).length)}</span><button aria-label="Показать все части">×</button>`;
-  progress();
+  bar();
   $('boom').textContent = only ? 'Все части' : boomTo ? 'Собрать' : 'Разобрать';
   $('boom').setAttribute('aria-pressed', !!(boomTo || only));
   dirty();
@@ -395,62 +392,6 @@ function gunOff(){
   const b = back; back = null;
   only = b.only; closeCard(); setGlass(b.glass); pickUnits(); paint(); home();
 }
-
-// ── отметки «проверено» по точкам своего парта ──────────────────────────────
-function takeChecks(d){
-  OWN = d.mine || [];
-  DONE = new Map(Object.entries(d.done || {}).map(([i, k]) => [+i, k]));
-  if (d.uid !== undefined) ME = d.uid;
-  for (const w of Outbox.marks(ME, MODEL)) setDone(P[w.p], w.on);           // отметки, которые ещё ждут связи
-}
-function setDone(p, on){
-  const was = DONE.get(p.i) || [], own = OWN.filter(k => p.parts.includes(k));
-  DONE.set(p.i, on ? [...new Set([...was, ...own])] : was.filter(k => !own.includes(k)));
-}
-const myPart = () => part && part !== 'm' && part !== '0' ? (OWN.includes(+part) ? [+part] : []) : part === '0' ? [] : OWN;       // '' и 'm' — все мои
-const toCheck = p => { const own = myPart(); return p.parts.filter(k => own.includes(k)); };
-const checked = p => { const k = toCheck(p), d = DONE.get(p.i) || []; return k.length > 0 && k.every(v => d.includes(v)); };
-function progress(){
-  const can = REC && OWN.length > 0 && !GUN && myPart().length > 0;
-  if (!can && checking) checking = false;
-  $('check').hidden = !can;
-  bar();
-  const list = can ? P.filter(p => toCheck(p).length) : [], n = list.filter(checked).length;
-  $('check').setAttribute('aria-pressed', checking);
-  $('check').innerHTML = `<b>${checking ? 'Проверено' : 'Проверять точки'}</b> ${n} из ${list.length}`;
-  $('check').style.setProperty('--p', list.length ? n / list.length : 0);
-  $('next').hidden = !checking || n === list.length;
-}
-async function check(p, on, then){
-  const was = DONE.get(p.i);
-  setDone(p, on);                                                          // сразу на экране, потом на сервер
-  progress(); paint();
-  try {
-    let r;
-    try { r = await Outbox.post('/defects/3d/check.json', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({m: MODEL, p: p.i, on})}, 15000); }
-    catch { Outbox.mark({m: MODEL, p: p.i, on}, ME, p.no); progress(); return; }        // связи нет — отметка ждёт в телефоне (outbox.js)
-    const d = await r.json();
-    if (!r.ok){ if (d.mine) takeChecks(d); throw new Error(d.message || ''); }
-  } catch (e){
-    if (was) DONE.set(p.i, was); else DONE.delete(p.i);
-    progress(); pickUnits(); paint(); guided = false; sel = p.i;
-    card(`<h2>Отметка не сохранилась</h2><p>№ ${esc(p.no)}. ${esc(e.message && !/fetch|JSON|load/i.test(e.message) ? e.message : 'Нет связи с сервером, попробуйте ещё раз')}</p>`);
-    return;
-  }
-  if (then) then();
-}
-$('check').onclick = () => { checking = !checking; closeCard(); progress(); paint(); };
-// ближайшая непроверенная: сначала на той же станции
-function nextPoint(){
-  const from = P[sel] || P[lastSel], left = P.filter(p => toCheck(p).length && !checked(p) && p.i !== sel && (!area || p.area === area) && (!station || p.station === station));
-  if (!left.length){ card(`<h2>${area ? 'На этом участке всё проверено' : 'Все точки проверены'}</h2>`); return; }
-  const o = from ? from.pos : [-700, 0, 0], d = p => Math.hypot(p.pos[0] - o[0], p.pos[1] - o[1], p.pos[2] - o[2]) + (from && p.station !== from.station ? 1e5 : 0);
-  const p = left.reduce((a, b) => d(b) < d(a) ? b : a);
-  if (only || (FREQ && !SHOW.has(p.unit))){ only = ''; pickUnits(); }
-  sel = p.i; guided = true; pointCard(p); paint(); fly(p);
-}
-let lastSel = -1;
-$('next').onclick = nextPoint;
 
 // ── карта частых дефектов: пятно тем ярче, чем чаще здесь находили дефект ───
 let freqGlass = false;                             // был ли включён «Насквозь» до карты дефектов: она показывает и места за металлом
@@ -719,7 +660,7 @@ cv.addEventListener('pointermove', e => {
   if (!busy){ busy = true; requestAnimationFrame(showTip); }
 });
 cv.addEventListener('pointerleave', () => { hover = null; tip.hidden = true; });
-function closeCard(){ if (sel >= 0) lastSel = sel; sel = -1; guided = false; $('card').hidden = true; document.body.classList.remove('oncard'); paint(); requestAnimationFrame(refit); }
+function closeCard(){ sel = -1; $('card').hidden = true; document.body.classList.remove('oncard'); paint(); requestAnimationFrame(refit); }
 function ask(list){
   sel = -1;
   card(`<h2>Какая точка?</h2><div class="row">${list.map(p => `<button class="b" data-i="${p.i}">${esc(p.no)} · ${esc(p.station)}${picked.has(p.i) ? ' ✓' : ''}</button>`).join('')}</div>`);
@@ -727,11 +668,7 @@ function ask(list){
   paint();
 }
 function choose(p){
-  sel = lastSel = p.i;
-  if (checking && toCheck(p).length){              // режим проверки: точка сразу зелёная, зелёная — открывает карточку
-    guided = false;
-    if (!checked(p)) check(p, true);
-  }
+  sel = p.i;
   pointCard(p); paint();
 }
 const day = s => String(s || '').slice(0, 10).split('-').reverse().join('.');
@@ -797,9 +734,7 @@ function pointCard(p, one){
     $('card').querySelectorAll('[data-k]').forEach(b => { b.onclick = () => { picked.set(p.i, b.dataset.k); choice = false; bar(); show(d, bad); paint(); }; });
     $('noKind').onclick = () => { choice = false; show(d, bad); };
   };
-  const mark = () => checking && toCheck(p).length
-    ? checked(p) ? '<button class="b" id="mark">Снять отметку</button>' : `<button class="b good2" id="mark">${guided ? 'Проверена, дальше' : 'Проверена'}</button>` : '';
-  const rec = () => REC ? `<button class="b${picked.has(p.i) || checking ? '' : ' main'}" id="kind">${picked.has(p.i) ? (picked.get(p.i) ? 'Дефект: ' + esc(picked.get(p.i)) : 'Выберите вид дефекта') : 'Записать дефект'}</button>${picked.has(p.i) ? '<button class="b" id="undo">Убрать</button>' : ''}` : '';
+  const rec = () => REC ? `<button class="b${picked.has(p.i) ? '' : ' main'}" id="kind">${picked.has(p.i) ? (picked.get(p.i) ? 'Дефект: ' + esc(picked.get(p.i)) : 'Выберите вид дефекта') : 'Записать дефект'}</button>${picked.has(p.i) ? '<button class="b" id="undo">Убрать</button>' : ''}` : '';
   const show = (d, bad) => {
     if (choice){ kinds(d, bad); return; }
     const list = d ? d.defects : one ? [] : BYPT.get(p.i) || [], now = one ? [one, ...list.filter(v => v.id !== one.id)] : list;
@@ -808,15 +743,10 @@ function pointCard(p, one){
     card(`${headOf(d)}<div class="body">${stackOf(d)}
       ${dz}${n ? `<p>Закрыто раньше: ${n}</p>` : ''}
       ${bad ? '<p>Данные точки не загрузились</p>' : !PARAMS ? '' : !d ? '<div class="facts wait"><div></div><div></div><div></div></div>' : d.weld.length ? d.weld.map(w => weldHtml(p, w)).join('') : '<p>Клещи и режим: нет данных на сайте</p>'}
-      ${p.approx ? '<p>Место на кузове примерное, сверьте номер</p>' : ''}</div><div class="row">${mark()}${rec()}<button class="b" id="more" aria-expanded="${more}">${more ? 'Короче' : 'Подробнее'}</button></div>`);
+      ${p.approx ? '<p>Место на кузове примерное, сверьте номер</p>' : ''}</div><div class="row">${rec()}<button class="b" id="more" aria-expanded="${more}">${more ? 'Короче' : 'Подробнее'}</button></div>`);
     $('card').classList.toggle('full', PARAMS && more);
     if ($('kind')) $('kind').onclick = () => { choice = true; show(d, bad); };      // точка с видом уйдёт в форму по «Готово»
     if ($('undo')) $('undo').onclick = () => { picked.delete(p.i); bar(); show(d, bad); paint(); };
-    if ($('mark')) $('mark').onclick = () => {
-      const on = !checked(p), go = on && guided;
-      check(p, on);
-      if (go) nextPoint(); else show(d, bad);
-    };
     $('card').querySelectorAll('[data-g]').forEach(b => { b.onclick = () => gunOn(+b.dataset.g); });
     $('more').hidden = !(PARAMS && d && d.weld.length);
     $('more').onclick = () => { more = !more; show(d, bad); };
@@ -832,7 +762,7 @@ let had = 0;                                       // сколько точек 
 function bar(){
   if (!REC) return;
   const any = picked.size || had;                  // все прежние точки убрали — «Готово» уберёт их и из формы
-  $('ok').hidden = checking && !any; $('ok').disabled = !any;
+  $('ok').hidden = false; $('ok').disabled = !any;
   $('ok').textContent = picked.size ? `Готово · ${picked.size}` : any ? 'Готово' : 'Выберите точку';
 }
 $('ok').onclick = () => {
@@ -923,7 +853,7 @@ $('prt').onclick = e => { const b = e.target.closest('button'); if (b) setPart(b
 function partList(){
   const nums = [...new Set(P.flatMap(p => p.parts))].sort((a, b) => a - b);
   if (!UZK || !nums.length || DEFECT) return;
-  MINE = REC ? (OWN.length || !host ? OWN : host.parts()).filter(k => nums.includes(k)) : [];
+  MINE = REC ? (host ? host.parts() : []).filter(k => nums.includes(k)) : [];
   const seg = [['', 'Все', 'Все парты'], ...(MINE.length > 1 ? [['m', 'Мои', 'Мои парты: ' + MINE.join(', ')]] : []),
     ...nums.map(k => [String(k), k, MINE.includes(k) ? `Мой парт: ${k}` : `Парт ${k}`])];
   $('prt').style.setProperty('--n', seg.length);
@@ -1014,7 +944,6 @@ async function start(){
     $('mdl').onchange = () => { location.replace('#' + $('mdl').value); location.reload(); };
   }
   if (REC) try { KINDS = (await get('/defects/3d/kinds.json', 'json')).kinds; } catch { /* карточка скажет, что виды не загрузились */ }
-  if (REC) try { takeChecks(await get(`/defects/3d/check.json?m=${encodeURIComponent(MODEL)}`, 'json')); } catch { /* без отметок карта работает как раньше */ }
   shadow(); scale(); partList(); $('freq').hidden = REC || !!DEFECT; $('sta').hidden = !(REC || VIEW); setPart(part);
   $('q').hidden = !!DEFECT;
   if (!DEFECT) missing();

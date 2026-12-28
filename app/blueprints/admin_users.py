@@ -13,10 +13,12 @@ from werkzeug.security import generate_password_hash
 
 from app import defect_flow as df
 from app import studs as st
+from app import uzk_shift
 from app.constants import DEPARTMENTS, ZONE_DEPTS
 from app.db import get_db
 from app.errors import api_error
 from app.notifications import AREA_ROLES
+from app.permissions import sees_uzk_parts
 
 bp = Blueprint('admin_users', __name__)
 
@@ -49,11 +51,13 @@ def list_users():
         ORDER BY is_active DESC, department, surname
     """).fetchall()
     admin_email = _admin_email()
+    seniors = uzk_shift.rules(db)['seniors']
     users = []
     for r in rows:
         d = dict(r)
         # корневой админ (по почте) всегда админ — его роль менять/снимать нельзя
         d['is_root'] = (d.get('login') or '').lower() == admin_email
+        d['uzk_senior'] = d['UniqueID'] in seniors
         d['areas'] = df.worker_areas_map(db, d['UniqueID'])   # {brand_id: [участки]}
         users.append(d)
     # Сотрудники без входа на сайт (справочник «Сотрудники»): им Telegram подключают ссылкой-
@@ -234,6 +238,13 @@ def update_user(uid):
     for right in ('stud_tools', 'stud_delete'):
         if right in data:
             db.execute(f'UPDATE worker SET {right}=? WHERE UniqueID=?', (1 if data[right] else 0, uid))
+
+    if 'uzk_senior' in data:                                  # старший УЗК: «Настройка» партов (app/uzk_shift.py)
+        dept = db.execute('SELECT department FROM worker WHERE UniqueID=?', (uid,)).fetchone()[0]
+        if data['uzk_senior'] and not sees_uzk_parts(dept):
+            db.rollback()
+            return jsonify({'status': 'error', 'message': 'Старшим назначают специалиста УЗК'}), 400
+        uzk_shift.set_senior(db, uid, bool(data['uzk_senior']))
 
     try:
         db.commit()

@@ -3,6 +3,7 @@
 За неделю каждый парт бренда должен быть проверен хотя бы раз. Какие точки входят в парт, знает
 3D-карта (parts в points.json, app/blueprints/weld_map3d.py); здесь — только номера партов.
 """
+import json
 from datetime import date, datetime
 
 from app.weeks import week_key
@@ -39,6 +40,25 @@ def board(db, uid, today=None):
     return {'day': day, 'week': week, 'brands': out}
 
 
+def came_back(db, worker_id, today):
+    """Снять «Не вышел» и вернуть человеку его парты: свободные и те, что отдали другому, но ещё не проверили.
+    Парт, который другой взял сам, остаётся у него. → номера вернувшихся партов."""
+    day = today.isoformat()
+    row = db.execute('SELECT parts FROM uzk_absent WHERE day=? AND worker_id=?', (day, worker_id)).fetchone()
+    if row is None:
+        return []
+    db.execute('DELETE FROM uzk_absent WHERE day=? AND worker_id=?', (day, worker_id))
+    back = []
+    for brand_id, part in json.loads(row[0]):
+        n = db.execute("""INSERT INTO uzk_part (day, brand_id, part, week, worker_id, taken_at) VALUES (?,?,?,?,?,?)
+                          ON CONFLICT (day, brand_id, part) DO UPDATE SET worker_id = excluded.worker_id, taken_at = excluded.taken_at, given = 0
+                          WHERE given = 1 AND done_at IS NULL""",
+                       (day, brand_id, part, week_key(today), worker_id, datetime.now().strftime('%Y-%m-%d %H:%M:%S'))).rowcount
+        if n:
+            back.append(part)
+    return back
+
+
 def change(db, uid, brand_id, part, action, today=None):
     """Взять парт на сегодня, отметить проверенным или отказаться. → текст ошибки либо None.
     Меняет человек только своё; проверенный парт сначала возвращают в работу."""
@@ -48,7 +68,7 @@ def change(db, uid, brand_id, part, action, today=None):
     today = today or date.today()
     now, key = datetime.now().strftime('%Y-%m-%d %H:%M:%S'), (today.isoformat(), brand_id, part)
     if action in ('take', 'undone'):
-        db.execute('DELETE FROM uzk_absent WHERE day=? AND worker_id=?', (today.isoformat(), uid))     # взял парт — значит вышел
+        came_back(db, uid, today)                                                                      # взял парт — значит вышел
     if action == 'take':
         db.execute('INSERT INTO uzk_part (day, brand_id, part, week, worker_id, taken_at) VALUES (?,?,?,?,?,?) '
                    'ON CONFLICT (day, brand_id, part) DO NOTHING', (*key, week_key(today), uid, now))

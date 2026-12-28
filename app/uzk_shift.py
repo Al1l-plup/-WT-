@@ -4,9 +4,10 @@
 * uzk_absent_by    — кто отмечает «Не вышел» и раздаёт парты: any — любой УЗК, senior — только старшие;
 * uzk_seniors      — старшие, номера сотрудников через запятую;
 * uzk_split        — auto: сайт сам делит парты поровну; manual: каждый парт отдают человеку вручную.
-Парты видит только УЗК, настройки меняет только старший УЗК. Первого старшего вписывают WeldTeam или
-администратор: Редактор → «Параметры дефектов» → uzk_seniors.
+Парты видит только УЗК, настройки меняет только старший УЗК. Старшего назначает администратор галочкой на
+«Пользователях»; сам старший меняет список в «Настройке».
 """
+import json
 from datetime import date, datetime
 
 from app import uzk_parts
@@ -41,6 +42,13 @@ def save_rules(db, data):
         db.execute('INSERT INTO defect_config (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
                    (key, str(value)))
     return None
+
+
+def set_senior(db, uid, on):
+    """Галочка «Старший УЗК» на «Пользователях»."""
+    ids = set(rules(db)['seniors']) - {uid} | ({uid} if on else set())
+    db.execute("INSERT INTO defect_config (key, value) VALUES ('uzk_seniors', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+               (','.join(str(x) for x in sorted(ids)),))
 
 
 def is_senior(db, uid, dept):
@@ -78,8 +86,9 @@ def _names(team, ids):
 
 
 def _put(db, today, brand_id, part, worker_id):
-    db.execute("""INSERT INTO uzk_part (day, brand_id, part, week, worker_id, taken_at) VALUES (?,?,?,?,?,?)
-                  ON CONFLICT (day, brand_id, part) DO UPDATE SET worker_id = excluded.worker_id, taken_at = excluded.taken_at""",
+    """Парт отдали человеку (given = 1): снимут «Не вышел» — вернётся прежнему, если его ещё не проверили."""
+    db.execute("""INSERT INTO uzk_part (day, brand_id, part, week, worker_id, taken_at, given) VALUES (?,?,?,?,?,?,1)
+                  ON CONFLICT (day, brand_id, part) DO UPDATE SET worker_id = excluded.worker_id, taken_at = excluded.taken_at, given = 1""",
                (today.isoformat(), brand_id, part, week_key(today), worker_id, datetime.now().strftime('%Y-%m-%d %H:%M:%S')))
 
 
@@ -96,11 +105,16 @@ def absent(db, uid, worker_id, on, today=None):
         return 'Такого специалиста УЗК нет', ''
     day = today.isoformat()
     if not on:
-        db.execute('DELETE FROM uzk_absent WHERE day=? AND worker_id=?', (day, worker_id))
-        return None, f"{who['name']}: сегодня работает"
-    db.execute('INSERT INTO uzk_absent (day, worker_id, marked_by, marked_at) VALUES (?,?,?,?) ON CONFLICT (day, worker_id) DO NOTHING',
-               (day, worker_id, uid, datetime.now().strftime('%Y-%m-%d %H:%M:%S')))
+        back = uzk_parts.came_back(db, worker_id, today)
+        return None, f"{who['name']}: сегодня работает" + (f". Парты вернулись: {', '.join(map(str, back))}" if back else '')
+    if who['absent']:
+        return None, f"{who['name']}: не вышел(а)"
     todo = [p for p in who['parts'] if not p['done']]
+    # чужой парт, отданный ему сегодня, ждёт своего хозяина, а не его
+    others = {tuple(x) for r in db.execute('SELECT parts FROM uzk_absent WHERE day=?', (day,)) for x in json.loads(r[0])}
+    own = [[p['brand_id'], p['part']] for p in todo if (p['brand_id'], p['part']) not in others]
+    db.execute('INSERT INTO uzk_absent (day, worker_id, marked_by, marked_at, parts) VALUES (?,?,?,?,?)',
+               (day, worker_id, uid, datetime.now().strftime('%Y-%m-%d %H:%M:%S'), json.dumps(own)))
     if not todo:
         return None, f"{who['name']}: не вышел(а)"
     load = {p['id']: list(p['parts']) for p in team if not p['absent'] and p['id'] != worker_id and p['parts']}
@@ -162,14 +176,9 @@ def share(db, brand_id, ids, today=None):
 
 
 # ── итог смены ───────────────────────────────────────────────────────────────
-def summary(db, day, totals, defects):
-    """Готовый текст итога за день. totals — {brand_id: {парт: точек}}, defects — строки «№ …»."""
+def summary(db, day, defects):
+    """Готовый текст итога за день. defects — строки «№ …»."""
     iso, week = day.isoformat(), week_key(day)
-    marked = {(r[0], r[1]): r[2] for r in db.execute(
-        """SELECT u.brand_id, u.part, COUNT(DISTINCT u.model || '|' || u.spot || '|' || u.station) FROM uzk_point u
-           WHERE u.week = ? AND u.day <= ? AND u.day > COALESCE((SELECT MAX(p.day) FROM uzk_part p WHERE p.brand_id = u.brand_id
-               AND p.part = u.part AND p.week = u.week AND p.done_at IS NOT NULL AND p.day < ?), '')
-           GROUP BY u.brand_id, u.part""", (week, iso, iso))}
     rows = db.execute("""SELECT p.brand_id, p.part, p.done_at, COALESCE(w.surname, w.name, '') AS who FROM uzk_part p
                          LEFT JOIN worker w ON w.UniqueID = p.worker_id WHERE p.day = ? ORDER BY p.brand_id, p.part""", (iso,)).fetchall()
     done = {(r[0], r[1]) for r in db.execute(
@@ -181,9 +190,7 @@ def summary(db, day, totals, defects):
             continue
         out += ['', b['brand']]
         for r in mine:
-            total = totals.get(b['id'], {}).get(r['part'])
-            pts = f", точек {marked.get((b['id'], r['part']), 0)} из {total}" if total else ''
-            out.append(f"Парт {r['part']}: {r['who']}, {'проверен' if r['done_at'] else 'не закончен'}{pts}")
+            out.append(f"Парт {r['part']}: {r['who']}, {'проверен' if r['done_at'] else 'не закончен'}")
             if not r['done_at']:
                 undone.append(f"{b['brand']} парт {r['part']}")
         left = [str(n) for n in range(1, b['count'] + 1) if (b['id'], n) not in done]

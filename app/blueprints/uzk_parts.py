@@ -126,6 +126,6 @@ def summary():
     except ValueError:
         return jsonify({'status': 'error', 'message': 'Проверьте дату'}), 400
     db = get_db()
-    totals, defects = weld_map3d.shift_data(db, day)
+    defects = weld_map3d.shift_data(db, day)
     return jsonify({'status': 'success', 'day': day.isoformat(), 'today': date.today().isoformat(),
-                    'text': uzk_shift.summary(db, day, totals, defects)})
+                    'text': uzk_shift.summary(db, day, defects)})

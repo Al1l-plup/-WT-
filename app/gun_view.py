@@ -20,7 +20,7 @@ GUN_TABLES = frozenset({'gun', 'gun_transformer_assignment', 'welding_setup', 'p
 GUN_COLUMNS = frozenset({'gun_id', 'g_num', 'gun_type', 'gun_mntc', 'k_g', 'parameter_id', 'snap_g_num', 'snap_gun_type',
                          'snap_mode', 'snap_pressure', 'snap_heat_1', 'snap_heat_2', 'snap_turn_R'})
 # Парты УЗК: таблицы и настройки в Редакторе и журнале правок — только WeldTeam и администратору
-PARTS_TABLES = frozenset({'uzk_part', 'uzk_point', 'uzk_absent'})
+PARTS_TABLES = frozenset({'uzk_part', 'uzk_absent'})
 NO_PARTS_SETTINGS = "SUBSTR({}, 1, 4) <> 'uzk_'"
 # Параметры клещей: таблицы целиком и колонки в остальных таблицах
 PARAM_TABLES = GUN_TABLES - {'gun', 'equipment_item', 'equipment_link'}

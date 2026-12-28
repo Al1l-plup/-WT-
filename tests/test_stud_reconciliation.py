@@ -5,7 +5,7 @@ from app.normalize import code_key
 from app.wb_source import ISSUE_HELP, ISSUE_KINDS, rebuild_issues
 from tests.test_admin_docs import wb_doc
 
-KINDS = ('stud_not_in_wb', 'stud_two_stations', 'wb_stud_not_on_site')
+KINDS = ('studs_not_in_wb', 'stud_not_in_wb', 'stud_two_stations', 'wb_stud_not_on_site')
 
 
 def _row(client, no, station, kind='SW'):
@@ -30,14 +30,20 @@ def test_every_kind_is_explained():
 
 def test_stud_leaves_the_list_when_it_appears_in_wb(client, app):
     studs = _studs(app)
-    assert set(_open(client, 'stud_not_in_wb')) == studs
+    models = {m for m, _ in studs}
+    assert not _open(client, 'stud_not_in_wb')              # в WB шпилек ещё нет: одна строка на модель
+    assert set(_open(client, 'studs_not_in_wb')) == {(m, None) for m in models}
     no = min(n for m, n in studs if m == 'A13T')
     _row(client, no, 'RF2-40', 'PSW')                       # точка контактной сварки с тем же номером — не шпилька
-    assert ('A13T', no) in _open(client, 'stud_not_in_wb')
+    assert ('A13T', None) in _open(client, 'studs_not_in_wb')
     _row(client, no, 'RF2-40')
-    assert set(_open(client, 'stud_not_in_wb')) == studs - {('A13T', no)}
+    left = {s for s in studs if s[0] == 'A13T'} - {('A13T', no)}
+    assert set(_open(client, 'stud_not_in_wb')) == left and ('A13T', None) not in _open(client, 'studs_not_in_wb')
+    again = min(n for _, n in left)
+    _row(client, again, 'RF2-40')
+    assert ('A13T', again) not in _open(client, 'stud_not_in_wb')
     with sqlite3.connect(app.config['DB_PATH']) as db:
-        assert db.execute('SELECT status FROM wb_issue WHERE issue_key=?', (f'stud:A13T:{no}',)).fetchone() == ('resolved',)
+        assert db.execute('SELECT status FROM wb_issue WHERE issue_key=?', (f'stud:A13T:{again}',)).fetchone() == ('resolved',)
 
 
 def test_two_stations_is_a_stud_issue_not_a_point_issue(client, app):
@@ -60,6 +66,6 @@ def test_wb_stud_unknown_to_the_site(client):
 def test_engineer_decision_is_kept(client, app):
     with sqlite3.connect(app.config['DB_PATH']) as db:
         rebuild_issues(db)
-        db.execute("UPDATE wb_issue SET status='accepted' WHERE kind='stud_not_in_wb'")
+        db.execute("UPDATE wb_issue SET status='accepted' WHERE kind='studs_not_in_wb'")
         rebuild_issues(db)
-        assert db.execute("SELECT DISTINCT status FROM wb_issue WHERE kind='stud_not_in_wb'").fetchall() == [('accepted',)]
+        assert db.execute("SELECT DISTINCT status FROM wb_issue WHERE kind='studs_not_in_wb'").fetchall() == [('accepted',)]

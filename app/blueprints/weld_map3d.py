@@ -10,7 +10,6 @@
 * /defects/3d/defects.json         — текущие дефекты (не закрытые) с местом на кузове; ?d=<id> — один.
 * /defects/3d/point.json?m=A13T&p=5 — карточка точки (p — номер места в points.json): станция и листы из WB, дефекты,
                                       а технологам ещё клещи и режим.
-* /defects/3d/check.json?m=A13T    — отметки «проверено» по точкам (app/uzk_points.py); POST {m, p, on} — поставить или снять.
 * /defects/3d/gun.json?m=A13T&g=5  — все точки клещей на кузове и у каких из них сейчас есть дефект (технологам).
 * /defects/3d/freq.json?m=A13T&days=30 — сколько раз на точках находили дефекты за период (days=0 — за всё время).
 * /defects/3d/data/<модель>/<файл> — points.json, geo.json, geo.bin, *.webp из папки данных сервера
@@ -30,10 +29,8 @@ from datetime import date, timedelta
 from flask import Blueprint, abort, current_app, jsonify, render_template, request, send_from_directory, session
 
 from app import defect_flow as df
-from app import uzk_points
 from app.blueprints.stud_map3d import _send_gz, _sha
 from app.db import get_db
-from app.errors import api_error
 from app.normalize import code_key, spot_key, station_key
 from app.permissions import can_see_weld_params, sees_uzk_parts
 from app.wb_source import STUD_WELDING_TYPE
@@ -301,69 +298,8 @@ def from_wb(db, model, no, station):
 _KIND = re.compile(r'Вид: ([^\s.]+)\.')             # так df.register_occurrence помечает повтор другого вида
 
 
-def _brand_of(db, code):
-    row = next((r for r in db.execute('SELECT model_code, brand_id FROM model').fetchall() if code_key(r[0]) == code_key(code)), None)
-    return row[1] if row else None
-
-
-def _checks(db, model, code, brand):
-    """Отметки в номерах мест карты: {место: [парты]}."""
-    b, done = uzk_points.board(db, session.get('uid'), brand, code), {}
-    for spot, station, part in b['done']:
-        for i, st in model['by_no'].get(spot, ()):
-            if st == station:
-                done.setdefault(i, []).append(part)
-    return {'mine': b['mine'], 'done': done, 'uid': session.get('uid')}
-
-
-@bp.route('/defects/3d/check.json')
-def check_json():
-    code, model = _model_arg()
-    db = get_db()
-    if not sees_uzk_parts(session.get('dept')) or not uzk_points.ready(db):
-        return _json(mine=[], done={})
-    return _json(**_checks(db, model, code, _brand_of(db, code)))
-
-
-@bp.route('/defects/3d/check.json', methods=['POST'])
-def check_save():
-    if not sees_uzk_parts(session.get('dept')):
-        return jsonify({'status': 'error', 'message': 'Точки отмечают специалисты УЗК'}), 403
-    data = request.get_json(silent=True)
-    data = data if isinstance(data, dict) else {}
-    code, i, on = data.get('m'), data.get('p'), data.get('on')
-    model = models().get(code) if isinstance(code, str) else None
-    if not model or type(i) is not int or not 0 <= i < len(model['places']) or type(on) is not bool:
-        return jsonify({'status': 'error', 'message': 'Укажите модель, точку и отметку'}), 400
-    today = date.today()
-    if data.get('uid') is not None:                          # отметка ждала связи в телефоне: чья она и за какой день
-        try:
-            today = date.fromisoformat(str(data.get('day')))
-        except ValueError:
-            return jsonify({'status': 'error', 'message': 'Дата отметки неверная'}), 400
-        if data['uid'] != session.get('uid') or not timedelta(0) <= date.today() - today <= timedelta(days=30):
-            return jsonify({'status': 'error', 'message': 'Отметку сделал другой специалист или давно'}), 400
-    db = get_db()
-    if not uzk_points.ready(db):
-        return jsonify({'status': 'error', 'message': 'База ещё не обновлена для отметок по точкам'}), 409
-    brand, (spot, station, parts) = _brand_of(db, code), model['places'][i]
-    try:
-        error = uzk_points.mark(db, session.get('uid'), brand, code, spot, station, parts, on, today)
-        db.commit()
-    except Exception as e:  # noqa: BLE001
-        db.rollback()
-        return api_error(e)
-    state = _checks(db, model, code, brand)
-    if error:
-        return jsonify({'status': 'error', 'message': error, **state}), 409
-    return jsonify({'status': 'success', **state})
-
-
 def shift_data(db, day):
-    """Для итога смены: сколько точек в партах и дефекты за день строками."""
-    totals = {}
-    for code, model in models().items():
-        totals[_brand_of(db, code)] = {int(k): n for k, n in model['parts'].items()}
+    """Для итога смены: дефекты за день строками."""
     names = {r[0]: r[1] for r in db.execute('SELECT model_code, model_name FROM model').fetchall()}
     kinds = {r[0]: r[1] or '' for r in db.execute('SELECT code, name FROM defect_code').fetchall()}
     rows = {r['id']: r for r in db.execute(_SQL).fetchall()}
@@ -380,7 +316,7 @@ def shift_data(db, day):
             what = [names.get(r['model_code']) or r['model_code'], '№ ' + str(r['spot']).lstrip('№ ') if r['spot'] else 'без номера точки', r['station'],
                     f"{kind} {kinds.get(kind, r['name'])}".strip(), 'повтор' if o[3] else '', o[1]]
             lines.append(', '.join(str(x) for x in what if x))
-    return totals, lines
+    return lines
 
 
 @bp.route('/defects/3d/point.json')
