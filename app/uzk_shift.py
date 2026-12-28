@@ -3,16 +3,17 @@
 Настройки лежат в defect_config:
 * uzk_absent_by    — кто отмечает «Не вышел» и раздаёт парты: any — любой УЗК, senior — только старшие;
 * uzk_seniors      — старшие, номера сотрудников через запятую;
-* uzk_split        — auto: сайт сам делит парты поровну; manual: каждый парт отдают человеку вручную;
-* uzk_recheck_days — сколько дней точка после ремонта выделена на 3D.
-WeldTeam и администратор могут всё; настройки меняют только они.
+* uzk_split        — auto: сайт сам делит парты поровну; manual: каждый парт отдают человеку вручную.
+Парты видит только УЗК, настройки меняет только старший УЗК. Первого старшего вписывают WeldTeam или
+администратор: Редактор → «Параметры дефектов» → uzk_seniors.
 """
 from datetime import date, datetime
 
 from app import uzk_parts
+from app.permissions import sees_uzk_parts
 from app.weeks import week_key
 
-ABSENT_BY, SPLIT, RECHECK_DAYS = ('any', 'senior'), ('auto', 'manual'), (3, 7, 14, 30)
+ABSENT_BY, SPLIT = ('any', 'senior'), ('auto', 'manual')
 
 
 def ready(db):
@@ -21,34 +22,35 @@ def ready(db):
 
 def rules(db):
     raw = dict(db.execute("SELECT key, value FROM defect_config WHERE key LIKE 'uzk_%'").fetchall())
-    days = str(raw.get('uzk_recheck_days') or '').strip()
     return {'by': 'senior' if raw.get('uzk_absent_by') == 'senior' else 'any',
             'split': 'manual' if raw.get('uzk_split') == 'manual' else 'auto',
-            'seniors': [int(x) for x in str(raw.get('uzk_seniors') or '').split(',') if x.strip().isdigit()],
-            'days': min(int(days), 365) if days.isdigit() else 7}
+            'seniors': [int(x) for x in str(raw.get('uzk_seniors') or '').split(',') if x.strip().isdigit()]}
 
 
 def save_rules(db, data):
     """Сохранить настройки. → текст ошибки либо None."""
     seniors = data.get('seniors')
-    if data.get('by') not in ABSENT_BY or data.get('split') not in SPLIT or data.get('days') not in RECHECK_DAYS \
+    if data.get('by') not in ABSENT_BY or data.get('split') not in SPLIT \
             or not isinstance(seniors, list) or any(type(x) is not int for x in seniors):
         return 'Проверьте настройки'
-    if data['by'] == 'senior' and not seniors:
+    uzk = {r[0] for r in db.execute("SELECT UniqueID FROM worker WHERE department = 'ОТК' AND is_active = 1")}
+    if not uzk.intersection(seniors):                        # иначе настройки не откроет никто
         return 'Выберите хотя бы одного старшего'
-    for key, value in (('uzk_absent_by', data['by']), ('uzk_split', data['split']), ('uzk_recheck_days', data['days']),
+    for key, value in (('uzk_absent_by', data['by']), ('uzk_split', data['split']),
                        ('uzk_seniors', ','.join(str(x) for x in sorted(set(seniors))))):
         db.execute('INSERT INTO defect_config (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
                    (key, str(value)))
     return None
 
 
-def can_manage(db, uid, dept, is_admin):
+def is_senior(db, uid, dept):
+    """Старший УЗК: меняет настройки партов."""
+    return sees_uzk_parts(dept) and uid in rules(db)['seniors']
+
+
+def can_manage(db, uid, dept):
     """Отмечать «Не вышел» и раздавать парты другим."""
-    if is_admin or dept == 'WeldTeam':
-        return True
-    r = rules(db)
-    return dept == 'ОТК' and (r['by'] == 'any' or uid in r['seniors'])
+    return is_senior(db, uid, dept) or (sees_uzk_parts(dept) and rules(db)['by'] == 'any')
 
 
 def people(db, today):
@@ -63,12 +65,12 @@ def people(db, today):
             for r in rows if (r['department'] == 'ОТК' and r['is_active']) or r['UniqueID'] in parts]
 
 
-def board(db, uid, dept, is_admin, today=None):
+def board(db, uid, dept, today=None):
     if not ready(db):
         return {}
     today = today or date.today()
-    return {'people': people(db, today), 'rules': rules(db), 'manage': can_manage(db, uid, dept, is_admin),
-            'setup': bool(is_admin or dept == 'WeldTeam')}
+    return {'people': people(db, today), 'rules': rules(db), 'manage': can_manage(db, uid, dept),
+            'setup': is_senior(db, uid, dept)}
 
 
 def _names(team, ids):
@@ -160,9 +162,8 @@ def share(db, brand_id, ids, today=None):
 
 
 # ── итог смены ───────────────────────────────────────────────────────────────
-def summary(db, day, totals, defects, recheck):
-    """Готовый текст итога за день. totals — {brand_id: {парт: точек}}, defects — строки «№ …»,
-    recheck — номера точек после ремонта, которые ещё не проверили."""
+def summary(db, day, totals, defects):
+    """Готовый текст итога за день. totals — {brand_id: {парт: точек}}, defects — строки «№ …»."""
     iso, week = day.isoformat(), week_key(day)
     marked = {(r[0], r[1]): r[2] for r in db.execute(
         """SELECT u.brand_id, u.part, COUNT(DISTINCT u.model || '|' || u.spot || '|' || u.station) FROM uzk_point u
@@ -192,8 +193,6 @@ def summary(db, day, totals, defects, recheck):
     out += ['', f'Дефекты: {len(defects)}' if defects else 'Дефектов не нашли', *defects]
     if undone:
         out += ['', 'Не закончено: ' + ', '.join(undone)]
-    if recheck:
-        out += ['', 'После ремонта ещё не проверены: ' + ', '.join(recheck)]
     if ready(db):
         away = [r[0] for r in db.execute("""SELECT COALESCE(w.surname, w.name) FROM uzk_absent a JOIN worker w ON w.UniqueID = a.worker_id
                                             WHERE a.day = ? ORDER BY 1""", (iso,))]

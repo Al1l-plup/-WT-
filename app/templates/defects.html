@@ -614,7 +614,7 @@
 
 <script src="/static/photo-mark.js?v=5"></script>
 <script src="/static/defects3d.js?v=2"></script>
-<script src="/static/uzkparts.js?v=1"></script>
+<script src="/static/uzkparts.js?v=2"></script>
 <script src="/static/outbox.js?v=1"></script>
 <script>
 const $ = id => document.getElementById(id);
@@ -2010,7 +2010,7 @@ window.photoMarkCodesFor = input => {
 // ── Регистрация (ОТК) ──
 function initRegistration(){
   Outbox.init($('outbox'), ME, n => { toast(n > 1 ? `Отправлено записей: ${n}` : 'Запись отправлена'); loadBoard(); });     // запись без связи
-  UzkParts.init($('uzkParts'));                           // парты на сегодня (app/static/uzkparts.js)
+  if (ME.dept === 'ОТК') UzkParts.init($('uzkParts'));    // парты видит только УЗК (app/static/uzkparts.js)
   fetch('/api/models').then(r=>r.json()).then(data => data.forEach(m => regModelSelect.add(new Option(m.display_name, m.UniqueID))));
   let CODES = [];                                         // [{code, name}] — для строк «точка + код»
   const regPoints = $('regPoints');

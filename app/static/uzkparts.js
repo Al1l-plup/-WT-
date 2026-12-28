@@ -1,15 +1,17 @@
-/* «Парты на сегодня» в форме УЗК (страница «Дефекты», app/blueprints/uzk_parts.py).
+/* «Парты УЗК» в форме дефекта: одна кнопка, парты открываются под ней (страница «Дефекты», app/blueprints/uzk_parts.py).
  *
  * Специалист выбирает бренд и берёт один или несколько партов; видно, что взяли другие и что уже
  * проверено за неделю. 3D-карта открывается сразу на своих партах (UzkParts.mine).
- * Под партами: «Кто сегодня» (не вышел, раздача партов), «Итог смены» и «Настройка» (app/uzk_shift.py).
- *   UzkParts.init(host)     — показать блок (вызывает страница, если человек регистрирует дефекты);
+ * Под партами: «Кто сегодня» (не вышел, раздача партов), «Итог смены» и у старшего «Настройка» (app/uzk_shift.py).
+ *   UzkParts.init(host)     — показать блок (вызывает страница, если вошёл УЗК);
  *   UzkParts.mine(modelId)  — мои парты на сегодня у бренда этой модели: [2, 4];
  *   UzkParts.model()        — модель моего бренда: id, '' — моделей несколько, null — партов не брал.
  */
 window.UzkParts = (() => {
   const css = document.createElement('style');
-  css.textContent = `.uzp{--tile:color-mix(in srgb,var(--text) 7%,var(--card));margin-bottom:1rem;padding-bottom:1.1rem;border-bottom:1px solid var(--border);max-width:640px}
+  css.textContent = `.uzp .uzp-o{display:flex;align-items:center;gap:.8rem;width:100%;min-height:56px;padding:.55rem 1rem;border-radius:18px;background:var(--tile);text-align:left}.uzp-o span{flex:1;min-width:0}.uzp-o b{display:block;font-size:17px;line-height:1.25}.uzp-o small{display:block;font-size:14px;color:var(--muted);overflow-wrap:anywhere}
+    .uzp-o svg{flex:none;width:20px;height:20px;fill:none;stroke:var(--muted);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;transition:transform .25s}.uzp-o[aria-expanded=true] svg{transform:rotate(180deg)}.uzp-o[aria-expanded=true]{margin-bottom:1rem}
+    .uzp{--tile:color-mix(in srgb,var(--text) 7%,var(--card));margin-bottom:1rem;padding-bottom:1.1rem;border-bottom:1px solid var(--border);max-width:640px}
     .uzp button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;-webkit-tap-highlight-color:transparent;transition:transform .18s cubic-bezier(.3,1.4,.5,1),background .25s,color .25s}
     .uzp button:not(:disabled):active{transform:scale(.95)}.uzp button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
     .uzp-h{display:flex;align-items:center;gap:.8rem;margin-bottom:.8rem}.uzp-h div{flex:1;min-width:0}.uzp-h b{display:block;font-size:20px;letter-spacing:-.01em;line-height:1.25}.uzp-h span{font-size:14px;color:var(--muted)}
@@ -43,7 +45,7 @@ window.UzkParts = (() => {
   document.head.append(css);
   const DAYS = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
   const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[m]));
-  let host = null, S = null, brand = 0, busy = false, seq = 0, seg = null, fresh = '', team = false, picked = null;      // team — открыт список «Кто сегодня»; picked — кому раздать поровну
+  let host = null, S = null, brand = 0, busy = false, seq = 0, seg = null, fresh = '', open = false, team = false, picked = null;      // open — парты раскрыты; team — открыт список «Кто сегодня»; picked — кому раздать поровну
   const CHECK = '<em><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l5 5 9-11"/></svg></em>';
   const points = n => { const x = n % 10, y = n % 100; return n + (x === 1 && y !== 11 ? ' точка' : x > 1 && x < 5 && (y < 12 || y > 14) ? ' точки' : ' точек'); };
   const count = b => window.WeldMap3D && WeldMap3D.partPoints ? WeldMap3D.partPoints(b.models) : {};   // точки в партах — из 3D-карты
@@ -66,7 +68,10 @@ window.UzkParts = (() => {
     const mine = S.brands.flatMap(x => x.parts.filter(minePart).map(p => ({x, p})));
     const away = (S.people || []).filter(p => p.absent).length;
     const at = S.brands.indexOf(b), was = seg === null ? at : seg;
-    host.innerHTML = `<div class="uzp"><div class="uzp-h"><div><b>Парты на сегодня</b><span>${left.length ? `${esc(b.brand)}, эта неделя: осталось проверить ${left.join(', ')}` : `${esc(b.brand)}: за неделю проверен весь`}</span></div>
+    const own = myBrands().map(x => `${x.brand} ${x.parts.filter(minePart).map(p => p.part).join(', ')}`).join('; ');
+    const head = `<button type="button" class="uzp-o" data-open aria-expanded="${open}"><span><b>Парты УЗК</b><small>${own ? 'Мои сегодня: ' + esc(own) : 'Сегодня не выбраны'}</small></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>`;
+    if (!open){ host.innerHTML = `<div class="uzp">${head}</div>`; seg = at; return; }
+    host.innerHTML = `<div class="uzp">${head}<div class="uzp-h"><div><b>Парты на сегодня</b><span>${left.length ? `${esc(b.brand)}, эта неделя: осталось проверить ${left.join(', ')}` : `${esc(b.brand)}: за неделю проверен весь`}</span></div>
       <svg class="uzp-r" viewBox="0 0 54 54" role="img" aria-label="За неделю проверено ${done} из ${b.parts.length}"><circle cx="27" cy="27" r="23"/>${done ? `<circle class="v" cx="27" cy="27" r="23" stroke-dasharray="${len}" stroke-dashoffset="${len * (1 - done / b.parts.length)}"/>` : ''}<text x="27" y="32">${done}/${b.parts.length}</text></svg></div>
       <div class="uzp-b" style="--n:${S.brands.length};--i:${was}"><i></i>${S.brands.map(x => `<button type="button" data-brand="${x.id}" aria-pressed="${x.id === brand}">${esc(x.brand)}</button>`).join('')}</div>
       <div class="uzp-g">${b.parts.map(cell).join('')}</div>
@@ -141,15 +146,14 @@ window.UzkParts = (() => {
     const seg = (k, list) => `<div class="uzd-c">${list.map(([x, t]) => `<button type="button" data-k="${k}" data-v="${x}" aria-pressed="${String(v[k]) === String(x)}">${t}</button>`).join('')}</div>`;
     const draw = error => {
       d.innerHTML = `<h3>Настройка партов</h3><p>Кто отмечает «Не вышел» и раздаёт парты</p>${seg('by', [['any', 'Любой УЗК'], ['senior', 'Только старший']])}
-        ${v.by === 'senior' ? `<p>Старшие</p><div class="uzd-c">${S.people.map(p => `<button type="button" data-s="${p.id}" aria-pressed="${v.seniors.includes(p.id)}">${esc(p.name)}</button>`).join('')}</div>` : ''}
+        <p>Старшие: меняют настройки</p><div class="uzd-c">${S.people.map(p => `<button type="button" data-s="${p.id}" aria-pressed="${v.seniors.includes(p.id)}">${esc(p.name)}</button>`).join('')}</div>
         <p>Как делить парты</p>${seg('split', [['auto', 'Сайт сам поровну'], ['manual', 'Вручную']])}
-        <p>Сколько дней выделять точку после ремонта</p>${seg('days', [3, 7, 14, 30].map(n => [n, n]))}
         ${error ? `<div class="uzd-e" role="alert">${esc(error)}</div>` : ''}<div class="uzd-f"><button type="button" class="ok" data-save>Сохранить</button><button type="button" data-x>Закрыть</button></div>`;
     };
     d.addEventListener('click', async e => {
       const b = e.target.closest('button');
       if (!b) return;
-      if (b.dataset.k){ v[b.dataset.k] = b.dataset.k === 'days' ? +b.dataset.v : b.dataset.v; draw(); }
+      if (b.dataset.k){ v[b.dataset.k] = b.dataset.v; draw(); }
       else if (b.dataset.s){ const id = +b.dataset.s; v.seniors = v.seniors.includes(id) ? v.seniors.filter(x => x !== id) : [...v.seniors, id]; draw(); }
       else if (b.dataset.save !== undefined){ const error = await send('rules', v); if (error) draw(error); else d.close(); }
     });
@@ -195,7 +199,8 @@ window.UzkParts = (() => {
       host.addEventListener('click', e => {
         const t = e.target.closest('button');
         if (!t) return;
-        if (t.dataset.brand){ brand = +t.dataset.brand; picked = null; render(); }
+        if (t.dataset.open !== undefined){ open = !open; render(); host.querySelector('[data-open]').focus(); }
+        else if (t.dataset.brand){ brand = +t.dataset.brand; picked = null; render(); }
         else if (t.dataset.part) act(brand, +t.dataset.part, 'take');
         else if (t.dataset.team !== undefined){ team = !team; picked = null; render(); }
         else if (t.dataset.sum !== undefined) summary();

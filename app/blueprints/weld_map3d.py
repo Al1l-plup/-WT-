@@ -11,8 +11,6 @@
 * /defects/3d/point.json?m=A13T&p=5 — карточка точки (p — номер места в points.json): станция и листы из WB, дефекты,
                                       а технологам ещё клещи и режим.
 * /defects/3d/check.json?m=A13T    — отметки «проверено» по точкам (app/uzk_points.py); POST {m, p, on} — поставить или снять.
-* /defects/3d/recheck.json?m=A13T  — точки после ремонта: дефект закрыт в последние дни (uzk_recheck_days), а УЗК точку
-                                     после этого ещё не проверил.
 * /defects/3d/gun.json?m=A13T&g=5  — все точки клещей на кузове и у каких из них сейчас есть дефект (технологам).
 * /defects/3d/freq.json?m=A13T&days=30 — сколько раз на точках находили дефекты за период (days=0 — за всё время).
 * /defects/3d/data/<модель>/<файл> — points.json, geo.json, geo.bin, *.webp из папки данных сервера
@@ -32,12 +30,12 @@ from datetime import date, timedelta
 from flask import Blueprint, abort, current_app, jsonify, render_template, request, send_from_directory, session
 
 from app import defect_flow as df
-from app import uzk_points, uzk_shift
+from app import uzk_points
 from app.blueprints.stud_map3d import _send_gz, _sha
 from app.db import get_db
 from app.errors import api_error
 from app.normalize import code_key, spot_key, station_key
-from app.permissions import can_see_weld_params
+from app.permissions import can_see_weld_params, sees_uzk_parts
 from app.wb_source import STUD_WELDING_TYPE
 
 bp = Blueprint('weld_map3d', __name__)
@@ -127,7 +125,8 @@ def _params():
 
 def _page(ctx, defect_id=None):
     index = {m: {'title': v['title'], 'files': v['files']} for m, v in models().items()}
-    return render_template('weld_map3d.html', index=index, ctx=ctx, defect_id=defect_id, params=_params())
+    return render_template('weld_map3d.html', index=index, ctx=ctx, defect_id=defect_id, params=_params(),
+                           parts=sees_uzk_parts(session.get('dept')))
 
 
 @bp.route('/defects/3d')
@@ -147,7 +146,7 @@ def info():
     have = {code_key(m): m for m in all_models}
     rows = get_db().execute('SELECT UniqueID, model_code FROM model').fetchall()
     return _json(models={str(r[0]): have[code_key(r[1])] for r in rows if code_key(r[1]) in have},
-                 parts={m: v['parts'] for m, v in all_models.items()})
+                 parts={m: v['parts'] for m, v in all_models.items()} if sees_uzk_parts(session.get('dept')) else {})
 
 
 @bp.route('/defects/3d/kinds.json')
@@ -321,14 +320,14 @@ def _checks(db, model, code, brand):
 def check_json():
     code, model = _model_arg()
     db = get_db()
-    if not uzk_points.ready(db):
+    if not sees_uzk_parts(session.get('dept')) or not uzk_points.ready(db):
         return _json(mine=[], done={})
     return _json(**_checks(db, model, code, _brand_of(db, code)))
 
 
 @bp.route('/defects/3d/check.json', methods=['POST'])
 def check_save():
-    if not (session.get('dept') in ('ОТК', 'WeldTeam') or session.get('is_admin')):
+    if not sees_uzk_parts(session.get('dept')):
         return jsonify({'status': 'error', 'message': 'Точки отмечают специалисты УЗК'}), 403
     data = request.get_json(silent=True)
     data = data if isinstance(data, dict) else {}
@@ -360,44 +359,11 @@ def check_save():
     return jsonify({'status': 'success', **state})
 
 
-def _recheck(db, code, model, day=None):
-    """{место: [дефекты]} — закрыты за последние дни, точка после закрытия ещё не отмечена проверенной."""
-    day = day or date.today()
-    since, until = (day - timedelta(days=uzk_shift.rules(db)['days'])).isoformat(), (day + timedelta(days=1)).isoformat()
-    closed = {}
-    for r in db.execute("""SELECT s.defect_id, MAX(s.left_at), (SELECT c.countermeasure FROM defect_stage c
-                                  WHERE c.defect_id = s.defect_id AND c.outcome = 'closed' ORDER BY c.UniqueID DESC LIMIT 1)
-                           FROM defect_stage s WHERE s.outcome = 'otk_approved' GROUP BY s.defect_id""").fetchall():
-        if since <= str(r[1]) < until:
-            closed[r[0]] = (str(r[1]).replace('T', ' '), r[2])     # в uzk_point время через пробел
-    if not closed:
-        return {}
-    seen = {(r[0], r[1]): r[2] for r in db.execute(
-        'SELECT spot, station, MAX(checked_at) FROM uzk_point WHERE model=? AND checked_at < ? GROUP BY spot, station', (code, until))}
-    out = {}
-    for r in db.execute(_SQL + " WHERE d.status = 'closed'").fetchall():
-        if r['id'] not in closed or code_key(r['model_code']) != code_key(code):
-            continue
-        at, did = closed[r['id']]
-        for i in find_points(model, r['spot'], r['station']):
-            if str(seen.get(tuple(model['places'][i][:2]), '')) <= at:
-                out.setdefault(i, []).append({'id': r['id'], 'code': r['code'], 'name': r['name'], 'day': at[:10], 'did': did or ''})
-    return out
-
-
-@bp.route('/defects/3d/recheck.json')
-def recheck_json():
-    code, model = _model_arg()
-    db = get_db()
-    return _json(points=_recheck(db, code, model) if uzk_points.ready(db) else {})
-
-
 def shift_data(db, day):
-    """Для итога смены: сколько точек в партах, дефекты за день строками и точки после ремонта без проверки."""
-    totals, recheck = {}, []
+    """Для итога смены: сколько точек в партах и дефекты за день строками."""
+    totals = {}
     for code, model in models().items():
         totals[_brand_of(db, code)] = {int(k): n for k, n in model['parts'].items()}
-        recheck += [f"№ {model['nos'][i]}" for i in sorted(_recheck(db, code, model, day))]
     names = {r[0]: r[1] for r in db.execute('SELECT model_code, model_name FROM model').fetchall()}
     kinds = {r[0]: r[1] or '' for r in db.execute('SELECT code, name FROM defect_code').fetchall()}
     rows = {r['id']: r for r in db.execute(_SQL).fetchall()}
@@ -414,7 +380,7 @@ def shift_data(db, day):
             what = [names.get(r['model_code']) or r['model_code'], '№ ' + str(r['spot']).lstrip('№ ') if r['spot'] else 'без номера точки', r['station'],
                     f"{kind} {kinds.get(kind, r['name'])}".strip(), 'повтор' if o[3] else '', o[1]]
             lines.append(', '.join(str(x) for x in what if x))
-    return totals, lines, recheck
+    return totals, lines
 
 
 @bp.route('/defects/3d/point.json')

@@ -1,13 +1,13 @@
-"""УЗК: точки разных клещей одним нажатием, запись без номера клещей, «Проверено» по точкам, контроль после ремонта,
+"""УЗК: точки разных клещей одним нажатием, запись без номера клещей, «Проверено» по точкам,
 повтор отправки без связи, «Не вышел» и итог смены."""
 import json
 import sqlite3
-from datetime import date, datetime, timedelta
+from datetime import date
 
 import pytest
 
 from tests.test_defects_multi_point import _guns
-from tests.test_weld_map3d import _a13t, _register
+from tests.test_weld_map3d import _a13t
 
 DAY = date.today().isoformat()
 
@@ -86,30 +86,6 @@ def test_only_owner_of_part_marks_its_points(register_client, app):
     assert a.post('/defects/3d/check.json', json=late).status_code == 400
 
 
-def test_repaired_point_waits_for_check(register_client, app, db):
-    mid, nums = _a13t(app)
-    _body(app, nums[:1])
-    otk = register_client(department='ОТК')
-    did = _register(otk, mid, nums[0])
-    url = '/defects/3d/recheck.json?m=A13T'
-    assert otk.get(url).get_json()['points'] == {}
-    at = (datetime.now() - timedelta(hours=1)).strftime('%Y-%m-%d %H:%M:%S')
-    db.execute("UPDATE defects SET status='closed' WHERE UniqueID=?", (did,))
-    db.execute("INSERT INTO defect_stage (defect_id, dept, entered_at, left_at, outcome) VALUES (?, 'ОТК', ?, ?, 'otk_approved')", (did, at, at))
-    db.commit()
-    assert [d['id'] for d in otk.get(url).get_json()['points']['0']] == [did]
-    assert 'После ремонта ещё не проверены' in otk.get('/api/uzk/summary').get_json()['text']
-    _take(otk)
-    otk.post('/defects/3d/check.json', json={'m': 'A13T', 'p': 0, 'on': True})
-    assert otk.get(url).get_json()['points'] == {}
-    # старый ремонт не выделяется
-    old = (datetime.now() - timedelta(days=20)).strftime('%Y-%m-%d %H:%M:%S')
-    db.execute('DELETE FROM uzk_point')
-    db.execute("UPDATE defect_stage SET left_at=? WHERE outcome='otk_approved'", (old,))
-    db.commit()
-    assert otk.get(url).get_json()['points'] == {}
-
-
 def test_absent_parts_go_to_those_who_work(register_client):
     a, b = register_client(department='ОТК', surname='Первый'), register_client(department='ОТК', surname='Второй')
     _take(a, 1)
@@ -123,13 +99,66 @@ def test_absent_parts_go_to_those_who_work(register_client):
     assert 'Не вышли: Второй' in text and 'Парт 1: Первый' in text
 
 
-def test_rules_are_changed_by_weldteam_only(register_client):
+def _senior(db, *ids):
+    """Первого старшего вписывают в «Параметры дефектов»."""
+    db.execute("UPDATE defect_config SET value=? WHERE key='uzk_seniors'", (','.join(map(str, ids)),))
+    db.commit()
+
+
+def test_rules_are_changed_by_senior_only(register_client, db):
     otk, other, wt = (register_client(department=d) for d in ('ОТК', 'ОТК', 'WeldTeam'))
-    say = {'by': 'senior', 'seniors': [_uid(otk)], 'split': 'manual', 'days': 14}
-    assert otk.post('/api/uzk/rules', json=say).status_code == 403
-    assert wt.post('/api/uzk/rules', json=say).status_code == 200
+    say = {'by': 'senior', 'seniors': [_uid(otk)], 'split': 'manual'}
+    for c in (otk, other, wt):                                                     # старшего ещё нет
+        assert c.post('/api/uzk/rules', json=say).status_code == 403
+    _senior(db, _uid(otk))
+    assert otk.get('/api/uzk/parts').get_json()['setup'] and not other.get('/api/uzk/parts').get_json()['setup']
+    assert other.post('/api/uzk/rules', json=say).status_code == wt.post('/api/uzk/rules', json=say).status_code == 403
+    assert otk.post('/api/uzk/rules', json=say).status_code == 200
+    for seniors in ([], [_uid(wt)], [9999]):                                       # без старшего УЗК настройки не открыл бы никто
+        assert otk.post('/api/uzk/rules', json={**say, 'seniors': seniors}).status_code == 409
     _take(other, 4)
     assert other.post('/api/uzk/absent', json={'worker_id': _uid(otk), 'on': True}).status_code == 403
     r = otk.post('/api/uzk/absent', json={'worker_id': _uid(other), 'on': True})
     part = next(x for x in r.get_json()['brands'] if x['brand'] == 'Chery')['parts'][3]
     assert r.status_code == 200 and part['today'] is None                          # вручную: парт свободен
+
+
+@pytest.mark.parametrize('dept', ['WeldTeam', 'Производство', 'ИТО', 'ОТО'])
+def test_parts_are_closed_for_other_departments(register_client, app, dept):
+    _, nums = _a13t(app)
+    _body(app, nums[:1])
+    otk, c = register_client(department='ОТК'), register_client(department=dept)
+    _take(otk)
+    otk.post('/defects/3d/check.json', json={'m': 'A13T', 'p': 0, 'on': True})
+    for url in ('/api/uzk/parts', '/api/uzk/summary'):
+        assert otk.get(url).status_code == 200 and c.get(url).status_code == 403
+    assert c.get('/defects/3d/check.json?m=A13T').get_json() == {'mine': [], 'done': {}}
+    assert c.post('/defects/3d/check.json', json={'m': 'A13T', 'p': 0, 'on': True}).status_code == 403
+    assert otk.get('/defects/3d/info.json').get_json()['parts'] and not c.get('/defects/3d/info.json').get_json()['parts']
+    assert 'parts:true' in otk.get('/defects/3d').get_data(as_text=True)
+    assert 'parts:false' in c.get('/defects/3d').get_data(as_text=True)
+
+
+def _doc_keys(c):
+    return {r['key'] for r in c.get('/api/admin/table/defect_config').get_json()['rows']}
+
+
+def test_editor_does_not_open_parts_to_other_departments(register_client, db):
+    ito, wt = register_client(department='ИТО'), register_client(department='WeldTeam')
+    tables = {t['name'] for t in ito.get('/api/admin/tables').get_json()}
+    assert not tables & {'uzk_part', 'uzk_point', 'uzk_absent'} and 'defect_config' in tables
+    assert not [k for k in _doc_keys(ito) if k.startswith('uzk_')] and 'uzk_seniors' in _doc_keys(wt)
+    assert 'uzk_' not in json.dumps([r for r in ito.get('/api/admin/doc/defect_config').get_json()['rows']])
+    url, new = '/api/admin/table/defect_config', {'values': {'value': '1'}}
+    pks = {'defect_config': 'uzk_seniors'}
+    tries = [ito.put(url + '/uzk_seniors', json=new), ito.delete(url + '/uzk_seniors'),
+             ito.post(url, json={'values': {'key': 'uzk_x', 'value': '1'}}),
+             ito.post(url + '/batch', json={'changes': [{'op': 'update', 'pk': 'uzk_seniors', **new}]}),
+             ito.post('/api/admin/doc/defect_config/batch',
+                      json={'changes': [{'op': 'update', 'field': 'value', 'row_pks': pks, 'value': '1'}]})]
+    assert [r.status_code for r in tries] == [403] * 5
+    assert wt.put(url + '/uzk_seniors', json=new).status_code == 200
+    change = db.execute('SELECT MAX(id) FROM change_log').fetchone()[0]
+    assert ito.post(f'/api/admin/history/{change}/revert').status_code == 403      # и не откатить
+    assert not [e for e in ito.get('/api/admin/history').get_json()['entries'] if str(e['row_pk']).startswith('uzk_')]
+    assert ito.put(url + '/serial_window_days', json={'values': {'value': '9'}}).status_code == 200      # остальные параметры — как раньше

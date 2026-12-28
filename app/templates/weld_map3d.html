@@ -16,14 +16,14 @@ window.wmFail = () => {
   if (!l) return;
   l.innerHTML = '<div>Карта не загрузилась. Проверьте связь и откройте её ещё раз.<br><br><a class="b" href="{{ '/explorer' if ctx == 'view' else '/defects' }}">← Назад</a></div>';
 };
-window.WM={index:{{ index|tojson }},ctx:{{ ctx|tojson }},defect:{{ defect_id|tojson }},params:{{ params|tojson }}};</script>
+window.WM={index:{{ index|tojson }},ctx:{{ ctx|tojson }},defect:{{ defect_id|tojson }},params:{{ params|tojson }},parts:{{ parts|tojson }}};</script>
 <script type="importmap">{"imports":{"three":"/studs/3d/js/vendor/three-r180/three.module.min.js","three/addons/":"/studs/3d/js/vendor/three-r180/addons/"}}</script>
 <script src="/static/outbox.js?v=1"></script>
-<script type="module" src="/defects/3d/js/weldmap3d.js?v=2" onerror="wmFail()"></script>
+<script type="module" src="/defects/3d/js/weldmap3d.js?v=3" onerror="wmFail()"></script>
 {% endif %}
 <style>
-:root{color-scheme:light;--bg:#f2f3f5;--pan:#fff;--ov:#f2f3f5e6;--ink:#1c1f23;--mute:#5d636a;--line:#d6d9dd;--seg:#e2e5e9;--pill:#fff;--soft:#eef0f2;--off:#969ca3;--on:#1c1f23;--onk:#fff;--onm:#cfd4d9;--bad:#fdecea;--badk:#a81c1c;--good:#12694a;--re:#fbe7f3;--link:#0a63d6;--cyc:#cfd9e6}
-html[data-theme="dark"]{color-scheme:dark;--bg:#161b22;--pan:#212831;--ov:#161b22e6;--ink:#e6edf3;--mute:#a3adb8;--line:#3a434e;--seg:#1c222b;--pill:#3b4653;--soft:#2d3641;--off:#7d8792;--on:#e6edf3;--onk:#161b22;--onm:#414a55;--bad:#46211f;--badk:#ffb4ac;--good:#8fdca6;--re:#4a1f39;--link:#7cb7ff;--cyc:#4a5a6c}
+:root{color-scheme:light;--bg:#f2f3f5;--pan:#fff;--ov:#f2f3f5e6;--ink:#1c1f23;--mute:#5d636a;--line:#d6d9dd;--seg:#e2e5e9;--pill:#fff;--soft:#eef0f2;--off:#969ca3;--on:#1c1f23;--onk:#fff;--onm:#cfd4d9;--bad:#fdecea;--badk:#a81c1c;--good:#12694a;--link:#0a63d6;--cyc:#cfd9e6}
+html[data-theme="dark"]{color-scheme:dark;--bg:#161b22;--pan:#212831;--ov:#161b22e6;--ink:#e6edf3;--mute:#a3adb8;--line:#3a434e;--seg:#1c222b;--pill:#3b4653;--soft:#2d3641;--off:#7d8792;--on:#e6edf3;--onk:#161b22;--onm:#414a55;--bad:#46211f;--badk:#ffb4ac;--good:#8fdca6;--link:#7cb7ff;--cyc:#4a5a6c}
 *{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:16px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none!important}
 canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;display:block}
@@ -71,7 +71,7 @@ h1{font-size:17px;line-height:1.2;margin:0;background:var(--ov);border-radius:10
 .bads{display:grid;gap:6px;margin-top:10px}.bad{color:inherit;text-decoration:none}#card .bad{display:block;background:var(--bad);border-radius:12px;padding:8px 12px;min-height:44px}#card .bad b{color:var(--badk)}#card .bad span{display:block;font-size:14px;color:var(--mute)}
 #card .good{color:var(--good);font-weight:600;margin-top:8px}#card.full{max-height:62vh}#card .main,#ok{background:var(--on);color:var(--onk);box-shadow:none}#ok{margin-left:auto}#ok:disabled{opacity:.5;cursor:default}
 .kinds{display:grid;grid-template-columns:repeat(auto-fill,minmax(98px,1fr));gap:5px;margin-top:8px}.kinds button{display:flex;flex-direction:column;justify-content:center;min-height:58px;padding:5px 7px;border-radius:12px;background:var(--soft);text-align:left;font-size:13px;line-height:1.15;color:var(--mute)}.kinds b{font-size:17px;color:var(--ink)}.kinds [aria-pressed=true],.kinds [aria-pressed=true] b{background:#c62828;color:#fff}
-#re i{display:inline-block;width:11px;height:11px;border-radius:50%;background:#e0409f;margin-right:7px}.re{margin-top:8px;padding:8px 10px;border-radius:12px;background:var(--re);font-size:14px;line-height:1.35}.re b,.re span{display:block}
+
 #tip{position:fixed;left:0;top:0;z-index:3;pointer-events:none;background:var(--on);color:var(--onk);font-size:14px;font-weight:600;line-height:20px;padding:3px 9px;border-radius:7px;white-space:nowrap}
 #scale{display:flex;flex-wrap:wrap;gap:4px;align-self:flex-start;background:var(--pan);border-radius:12px;padding:6px 8px;box-shadow:inset 0 0 0 1px var(--line);font-size:14px;line-height:26px;font-weight:600}#scale button{color:#1c1f23;border-radius:8px;padding:0 9px;min-height:32px;font-weight:600;transition:opacity .2s}#scale.one button{opacity:.4}#scale.one [aria-pressed=true]{opacity:1;box-shadow:0 0 0 2px var(--pan),0 0 0 4px var(--ink)}#scale b{line-height:32px}#scale b{padding:0 4px}
 #load{position:fixed;inset:0;display:grid;place-items:center;text-align:center;padding:24px;background:var(--bg);color:var(--mute);z-index:4}
@@ -86,7 +86,7 @@ h1{font-size:17px;line-height:1.2;margin:0;background:var(--ov);border-radius:10
 {% if not index %}<div id="load"><div><b>3D-модели для точек сварки не установлены.</b><br>Положите папку <code>weldmap3d</code> в папку данных сервера рядом с базой и обновите страницу.</div></div>{% else %}
 <canvas id="c"></canvas><div id="lab"></div><svg id="lines" aria-hidden="true"></svg><div id="tip" hidden></div>
 <div id="top"><a class="b" id="back" href="{{ '/explorer' if ctx == 'view' else '/defects' }}">← {{ 'Обзор' if ctx == 'view' else 'Дефекты' }}</a><h1 id="ttl"></h1><select id="mdl" class="b" aria-label="Модель" hidden></select><input id="q" inputmode="numeric" placeholder="№ точки" aria-label="Найти точку по номеру" autocomplete="off"><div id="nav"><div id="parts" hidden><span id="mine">Парт</span><div id="prt" class="seg" role="group" aria-label="Парт"></div></div><div id="sta" role="group" aria-label="Участок и станция" hidden></div><div id="now" hidden></div></div></div>
-<div id="bot"><div id="card" hidden></div><div id="scale" hidden></div><div id="bar"><button id="home" class="b sq" aria-label="Весь кузов">⟲</button><button id="boom" class="b" aria-pressed="false">Разобрать</button><button id="glass" class="b" aria-pressed="false">Насквозь</button><button id="thick" class="b" aria-pressed="false" hidden>Толщина</button><button id="total" class="b" aria-pressed="false" hidden>Сумма толщин</button><button id="freq" class="b" aria-pressed="false" hidden>Частые дефекты</button><button id="check" class="b" aria-pressed="false" hidden></button><button id="re" class="b" hidden></button><button id="next" class="b good2" hidden>Следующая точка</button><button id="miss" class="b" hidden></button><button id="ok" class="b main" hidden></button></div></div>
+<div id="bot"><div id="card" hidden></div><div id="scale" hidden></div><div id="bar"><button id="home" class="b sq" aria-label="Весь кузов">⟲</button><button id="boom" class="b" aria-pressed="false">Разобрать</button><button id="glass" class="b" aria-pressed="false">Насквозь</button><button id="thick" class="b" aria-pressed="false" hidden>Толщина</button><button id="total" class="b" aria-pressed="false" hidden>Сумма толщин</button><button id="freq" class="b" aria-pressed="false" hidden>Частые дефекты</button><button id="check" class="b" aria-pressed="false" hidden></button><button id="next" class="b good2" hidden>Следующая точка</button><button id="miss" class="b" hidden></button><button id="ok" class="b main" hidden></button></div></div>
 <div id="load">Загружаем кузов…</div>
 {% endif %}
 </body>

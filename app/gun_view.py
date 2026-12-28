@@ -19,6 +19,9 @@ GUN_TABLES = frozenset({'gun', 'gun_transformer_assignment', 'welding_setup', 'p
 # Колонки о клещах и режиме в остальных таблицах и документах Редактора
 GUN_COLUMNS = frozenset({'gun_id', 'g_num', 'gun_type', 'gun_mntc', 'k_g', 'parameter_id', 'snap_g_num', 'snap_gun_type',
                          'snap_mode', 'snap_pressure', 'snap_heat_1', 'snap_heat_2', 'snap_turn_R'})
+# Парты УЗК: таблицы и настройки в Редакторе и журнале правок — только WeldTeam и администратору
+PARTS_TABLES = frozenset({'uzk_part', 'uzk_point', 'uzk_absent'})
+NO_PARTS_SETTINGS = "SUBSTR({}, 1, 4) <> 'uzk_'"
 # Параметры клещей: таблицы целиком и колонки в остальных таблицах
 PARAM_TABLES = GUN_TABLES - {'gun', 'equipment_item', 'equipment_link'}
 PARAM_COLUMNS = frozenset({'gun_type', 'item_type', 'parameter_id', 'snap_gun_type', 'snap_mode', 'snap_pressure',
@@ -46,8 +49,8 @@ def shows_params() -> bool:
 
 def _hidden_tables():
     if not shows_gun():
-        return GUN_TABLES
-    return frozenset() if shows_params() else PARAM_TABLES
+        return GUN_TABLES | PARTS_TABLES
+    return frozenset() if shows_params() else PARAM_TABLES | PARTS_TABLES
 
 
 def _hidden_columns():
@@ -101,6 +104,8 @@ def documents(docs):
     УЗК, кроме того: в Перечне без строк клещей, в остальных без колонок о клещах."""
     if shows_params():
         return docs
+    if 'defect_config' in docs:
+        docs = {**docs, 'defect_config': {**docs['defect_config'], 'where': NO_PARTS_SETTINGS.format('c.key')}}
     if shows_gun():
         return {doc_id: {**cfg, 'columns': [_mask(c) for c in cfg['columns']]}
                 for doc_id, cfg in docs.items() if doc_id not in ('parameters', 'maintenance')}

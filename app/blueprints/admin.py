@@ -96,6 +96,20 @@ def _require_table(db, name: str, write=False):
 _STUD_RECORDS = ('stud_defect', 'stud_china', 'stud_history', 'stud_photo')
 
 
+def _parts_settings_denied():
+    return jsonify({'status': 'error', 'message': 'Настройки партов УЗК здесь меняют WeldTeam и администратор'}), 403
+
+
+@bp.before_request
+def _guard_parts_settings():
+    """Строки uzk_… в «Параметрах дефектов» — настройки партов УЗК: остальным отделам их не записать и отсюда."""
+    if request.method in ('POST', 'PUT', 'DELETE') and '/defect_config' in request.path and not gun_view.shows_params():
+        said = request.path + json.dumps(request.get_json(silent=True), ensure_ascii=False)
+        if 'uzk_' in said:
+            return _parts_settings_denied()
+    return None
+
+
 def _no_right(table: str, cols=(), deleting=False):
     """Ответ 403, если правка таблицы обходит личные права (их даёт администратор на «Пользователях»), иначе None."""
     if not session.get('is_admin') and RIGHTS_COLUMNS.get(table, frozenset()) & set(cols):
@@ -111,6 +125,10 @@ def _no_right(table: str, cols=(), deleting=False):
 
 def _no_undo_right(db, where: str, value):
     """То же для отката истории: отменить добавление записи — значит удалить её."""
+    if not gun_view.shows_params() and db.execute(
+            f"SELECT 1 FROM change_log WHERE ({where}) AND (table_name LIKE 'uzk~_%' ESCAPE '~' OR "
+            "(table_name = 'defect_config' AND row_pk LIKE 'uzk~_%' ESCAPE '~')) LIMIT 1", (value,)).fetchone():
+        return _parts_settings_denied()
     for table, op in db.execute(f'SELECT DISTINCT table_name, op FROM change_log WHERE {where}', (value,)):
         denied = _no_right(table, deleting=op == 'INSERT')
         if denied:
@@ -163,6 +181,8 @@ def read_table(name):
     direction = 'DESC' if request.args.get('dir', 'asc').lower() == 'desc' else 'ASC'
 
     conds, params = [], []
+    if name == 'defect_config' and not gun_view.shows_params():
+        conds.append(gun_view.NO_PARTS_SETTINGS.format('key'))
     if q:
         conds.append('(' + ' OR '.join(f'{_q(c)} || \'\' LIKE ?' for c in cols) + ')')
         params += [f'%{q}%'] * len(cols)
@@ -810,6 +830,7 @@ def history():
     if gun_view.hidden_tables():
         conds.append('table_name NOT IN (SELECT value FROM json_each(?))')
         params.append(json.dumps(gun_view.hidden_tables()))
+        conds.append(f"(table_name <> 'defect_config' OR {gun_view.NO_PARTS_SETTINGS.format('row_pk')})")
     if request.args.get('table', '').strip():
         conds.append('table_name=?'); params.append(request.args['table'].strip())
     if request.args.get('author', '').strip():

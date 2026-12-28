@@ -93,11 +93,10 @@ def test_part_outside_brand_is_refused(register_client, db):
     assert db.execute('SELECT COUNT(*) FROM uzk_part').fetchone()[0] == 0
 
 
-def test_only_those_who_register_defects_take_parts(register_client, anon_client):
-    pr = register_client(department='Производство')
-    ch = _brand(pr.get(URL).get_json(), 'Chery')['id']
-    assert _act(pr, ch, 1).status_code == 403
-    assert _act(register_client(department='WeldTeam'), ch, 1).status_code == 200
+def test_only_uzk_takes_parts(register_client, anon_client):
+    ch = _brand(register_client(department='ОТК').get(URL).get_json(), 'Chery')['id']
+    for dept in ('Производство', 'WeldTeam'):
+        assert _act(register_client(department=dept), ch, 1).status_code == 403
     assert anon_client.get(URL).status_code in (302, 401)
 
 

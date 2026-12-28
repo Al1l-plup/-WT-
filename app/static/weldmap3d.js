@@ -10,7 +10,7 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[m]));
-const {index: INDEX, ctx: CTX, defect: DEFECT, params: PARAMS} = window.WM;      // PARAMS — показывать клещи и режим (технологам)
+const {index: INDEX, ctx: CTX, defect: DEFECT, params: PARAMS, parts: UZK} = window.WM;      // PARAMS — показывать клещи и режим (технологам), UZK — показывать парты
 const REC = CTX === 'record', VIEW = CTX === 'view';
 let host = null;                                   // страница «Дефекты», если карта открыта во фрейме
 try { host = window.parent !== window ? window.parent.WeldMap3D || null : null; } catch { host = null; }
@@ -21,7 +21,7 @@ const UNITS = ['FR', 'DP', 'FF', 'RF', 'WHL', 'WHR', 'BSL', 'BSR', 'ROOF', 'RP']
 const LOOK = {FR: [-.3, 0, 1], DP: [-.5, .1, .9], FF: [-.4, .2, .9], RF: [.4, .2, .9], WHL: [.2, -1, .3], WHR: [.2, 1, .3],
               BSL: [-.25, -1, .25], BSR: [-.25, 1, .25], ROOF: [-.3, -.3, 1], RP: [1, .2, .3]};
 const DEPT = {'ОТК': 'УЗК'};
-const C = {plain: '#2a78d6', b: '#1d1f24', pick: '#e0670c', ok: '#1f9d57', re: '#e0409f', gun: '#7b3fe4', bad: '#d32020', dim: '#a3a7ac'};
+const C = {plain: '#2a78d6', b: '#1d1f24', pick: '#e0670c', ok: '#1f9d57', gun: '#7b3fe4', bad: '#d32020', dim: '#a3a7ac'};
 // раскраска по толщине: [от, до мм, цвет]. Красного нет — он только у дефектов; точки на ней чёрные, «В» — белые
 const C_TH = {...C, gun: '#1d1f24', plain: '#1d1f24', b: '#ffffff'};
 const SCALE = [[.7, .7, '#ffe04a'], [.8, .8, '#b3dc3f'], [.9, 1, '#55c46a'], [1.2, 1.3, '#27b3a6'], [1.4, 1.5, '#3a93dc'], [1.6, 1.8, '#6a6bd8'], [2, 2.3, '#a857c4'], [2.5, 3.5, '#8a5636']];
@@ -49,7 +49,6 @@ let boom = 0, boomTo = 0, boomT = null, only = '';                          // 0
 let PALE = new Set();                                                       // узлы без точек выбранного парта — бледные
 let GUN = null;                                                             // подсвечены точки одних клещей: {gun, type, set, bad}
 let DONE = new Map(), OWN = [], checking = false, guided = false;           // отметки «проверено»: место точки → парты; мои парты сегодня; режим проверки
-let RE = new Map(), REOK = new Set();              // точки после ремонта: место → закрытые дефекты; что из них уже проверили сейчас
 let FREQ = null;                                                            // карта частых дефектов: {n: Map, days, total, off, max}
 let SHOW = new Map();                                                       // узел → 2 целиком, 1 прозрачный, нет — скрыт
 const picked = new Map();                           // место точки → код вида дефекта
@@ -230,26 +229,25 @@ function shadow(){
 
 const inPart = p => !part || (part === 'm' ? p.parts.some(k => MINE.includes(k)) : part === '0' ? !p.parts.length : p.parts.includes(+part));
 const doneIn = p => (DONE.get(p.i) || []).some(k => part && part !== 'm' && part !== '0' ? k === +part : OWN.length ? OWN.includes(k) : true);
-const isRe = p => RE.has(p.i) && !REOK.has(p.i);
 const kindOf = p => {
   if (!SHOW.has(p.unit)) return '';
   if (GUN) return !GUN.set.has(p.i) ? '' : GUN.bad.has(p.i) ? 'bad' : 'gun';
   if (FREQ) return FREQ.n.has(p.i) && inPart(p) ? 'bad' : p.i === sel ? 'plain' : '';
   if (REC && picked.has(p.i)) return 'pick';
-  if (REC || VIEW) return (!area || p.area === area) && (!station || p.station === station) && inPart(p) ? (VIEW && BYPT.has(p.i) ? 'bad' : REC && isRe(p) ? 're' : REC && doneIn(p) ? 'ok' : p.b ? 'b' : 'plain') : '';
+  if (REC || VIEW) return (!area || p.area === area) && (!station || p.station === station) && inPart(p) ? (VIEW && BYPT.has(p.i) ? 'bad' : REC && doneIn(p) ? 'ok' : p.b ? 'b' : 'plain') : '';
   return BYPT.has(p.i) && inPart(p) ? 'bad' : p.i === sel ? 'plain' : '';
 };
 // в виде «Сумма толщин» выбранный цвет шкалы оставляет только свои точки
 const stateOf = p => {
   let s = kindOf(p);
   if (packs && !s && !REC && !VIEW && !GUN && SHOW.has(p.unit) && inPart(p)) s = 'plain';      // «Сумма толщин» — по всем точкам
-  return !packs || !thOnly || s === 'bad' || s === 'pick' || s === 're' || p.i === sel || thOnly === (bandSum(p.tot) || 'no') ? s : '';
+  return !packs || !thOnly || s === 'bad' || s === 'pick' || p.i === sel || thOnly === (bandSum(p.tot) || 'no') ? s : '';
 };
 function paint(){
   const col = pg.attributes.color, big = pg.attributes.big, c = new THREE.Color();
   P.forEach((p, i) => {
     const s = stateOf(p);
-    const own = packs && s && s !== 'bad' && s !== 'pick' && s !== 're';
+    const own = packs && s && s !== 'bad' && s !== 'pick';
     c.set(own ? (bandSum(p.tot) || [0, 0, NODATA])[2] : (thick ? C_TH : C)[s] || C.dim);
     col.setXYZ(i, c.r, c.g, c.b);
     big.setX(i, !s ? 0 : s === 'plain' || s === 'b' || s === 'ok' ? (i === sel ? 2 : own && s === 'ok' ? 1.2 : 1) : 2);
@@ -408,11 +406,10 @@ function takeChecks(d){
 function setDone(p, on){
   const was = DONE.get(p.i) || [], own = OWN.filter(k => p.parts.includes(k));
   DONE.set(p.i, on ? [...new Set([...was, ...own])] : was.filter(k => !own.includes(k)));
-  if (RE.has(p.i)) REOK[on ? 'add' : 'delete'](p.i);
 }
 const myPart = () => part && part !== 'm' && part !== '0' ? (OWN.includes(+part) ? [+part] : []) : part === '0' ? [] : OWN;       // '' и 'm' — все мои
 const toCheck = p => { const own = myPart(); return p.parts.filter(k => own.includes(k)); };
-const checked = p => { const k = toCheck(p), d = DONE.get(p.i) || []; return k.length > 0 && !isRe(p) && k.every(v => d.includes(v)); };
+const checked = p => { const k = toCheck(p), d = DONE.get(p.i) || []; return k.length > 0 && k.every(v => d.includes(v)); };
 function progress(){
   const can = REC && OWN.length > 0 && !GUN && myPart().length > 0;
   if (!can && checking) checking = false;
@@ -423,18 +420,9 @@ function progress(){
   $('check').innerHTML = `<b>${checking ? 'Проверено' : 'Проверять точки'}</b> ${n} из ${list.length}`;
   $('check').style.setProperty('--p', list.length ? n / list.length : 0);
   $('next').hidden = !checking || n === list.length;
-  const re = REC && !GUN ? P.filter(p => isRe(p) && inPart(p)) : [];
-  $('re').hidden = !re.length;
-  $('re').innerHTML = `<i></i>После ремонта: ${re.length}`;
 }
-// точки, где дефект недавно закрыли: проверить, не вернулся ли он
-$('re').onclick = () => {
-  const re = P.filter(p => isRe(p) && inPart(p)), p = re[(re.findIndex(q => q.i === sel) + 1) % re.length];
-  if (area || station){ area = station = ''; stations(); }
-  only = ''; pickUnits(); sel = p.i; guided = false; pointCard(p); paint(); fly(p);
-};
 async function check(p, on, then){
-  const was = DONE.get(p.i), ok = REOK.has(p.i);
+  const was = DONE.get(p.i);
   setDone(p, on);                                                          // сразу на экране, потом на сервер
   progress(); paint();
   try {
@@ -445,7 +433,6 @@ async function check(p, on, then){
     if (!r.ok){ if (d.mine) takeChecks(d); throw new Error(d.message || ''); }
   } catch (e){
     if (was) DONE.set(p.i, was); else DONE.delete(p.i);
-    REOK[ok ? 'add' : 'delete'](p.i);
     progress(); pickUnits(); paint(); guided = false; sel = p.i;
     card(`<h2>Отметка не сохранилась</h2><p>№ ${esc(p.no)}. ${esc(e.message && !/fetch|JSON|load/i.test(e.message) ? e.message : 'Нет связи с сервером, попробуйте ещё раз')}</p>`);
     return;
@@ -458,7 +445,7 @@ function nextPoint(){
   const from = P[sel] || P[lastSel], left = P.filter(p => toCheck(p).length && !checked(p) && p.i !== sel && (!area || p.area === area) && (!station || p.station === station));
   if (!left.length){ card(`<h2>${area ? 'На этом участке всё проверено' : 'Все точки проверены'}</h2>`); return; }
   const o = from ? from.pos : [-700, 0, 0], d = p => Math.hypot(p.pos[0] - o[0], p.pos[1] - o[1], p.pos[2] - o[2]) + (from && p.station !== from.station ? 1e5 : 0);
-  const first = left.filter(isRe), p = (first.length ? first : left).reduce((a, b) => d(b) < d(a) ? b : a);      // после ремонта — первыми
+  const p = left.reduce((a, b) => d(b) < d(a) ? b : a);
   if (only || (FREQ && !SHOW.has(p.unit))){ only = ''; pickUnits(); }
   sel = p.i; guided = true; pointCard(p); paint(); fly(p);
 }
@@ -812,14 +799,13 @@ function pointCard(p, one){
   };
   const mark = () => checking && toCheck(p).length
     ? checked(p) ? '<button class="b" id="mark">Снять отметку</button>' : `<button class="b good2" id="mark">${guided ? 'Проверена, дальше' : 'Проверена'}</button>` : '';
-  const re = () => isRe(p) ? `<div class="re"><b>Проверьте после ремонта</b>${RE.get(p.i).map(v => `<span>${esc(v.code)}${v.name ? ' · ' + esc(v.name) : ''}, закрыт ${day(v.day)}${v.did ? '. Что сделали: ' + esc(v.did) : ''}</span>`).join('')}</div>` : '';
   const rec = () => REC ? `<button class="b${picked.has(p.i) || checking ? '' : ' main'}" id="kind">${picked.has(p.i) ? (picked.get(p.i) ? 'Дефект: ' + esc(picked.get(p.i)) : 'Выберите вид дефекта') : 'Записать дефект'}</button>${picked.has(p.i) ? '<button class="b" id="undo">Убрать</button>' : ''}` : '';
   const show = (d, bad) => {
     if (choice){ kinds(d, bad); return; }
     const list = d ? d.defects : one ? [] : BYPT.get(p.i) || [], now = one ? [one, ...list.filter(v => v.id !== one.id)] : list;
     const n = d ? d.closed - (one && one.status === 'closed' ? 1 : 0) : 0;
     const dz = now.length ? `<div class="bads">${now.map(v => defectRow(v, v === one)).join('')}</div>` : d ? '<p class="good">Текущих дефектов нет</p>' : '';
-    card(`${headOf(d)}${re()}<div class="body">${stackOf(d)}
+    card(`${headOf(d)}<div class="body">${stackOf(d)}
       ${dz}${n ? `<p>Закрыто раньше: ${n}</p>` : ''}
       ${bad ? '<p>Данные точки не загрузились</p>' : !PARAMS ? '' : !d ? '<div class="facts wait"><div></div><div></div><div></div></div>' : d.weld.length ? d.weld.map(w => weldHtml(p, w)).join('') : '<p>Клещи и режим: нет данных на сайте</p>'}
       ${p.approx ? '<p>Место на кузове примерное, сверьте номер</p>' : ''}</div><div class="row">${mark()}${rec()}<button class="b" id="more" aria-expanded="${more}">${more ? 'Короче' : 'Подробнее'}</button></div>`);
@@ -911,7 +897,7 @@ function stations(){
     ? `<button class="chip up" data-a="" aria-label="Все участки">‹</button>` + chip('data-s=""', !station, area, n.get(area), 'Весь участок ' + area)
       + [...new Set(P.filter(p => p.area === area).map(p => p.station))].filter(s => n.get('=' + s)).map(s => chip(`data-s="${esc(s)}"`, s === station, s, n.get('=' + s), s)).join('')
     : all.map(a => chip(`data-a="${esc(a)}"`, false, a, n.get(a), 'Участок ' + a)).join('')
-      + (out && (!part || part === '0') && P.some(p => p.parts.length) ? chip('data-o', part === '0', 'Вне партов', out, 'Точки вне партов') : '');
+      + (UZK && out && (!part || part === '0') && P.some(p => p.parts.length) ? chip('data-o', part === '0', 'Вне партов', out, 'Точки вне партов') : '');
 }
 $('sta').onclick = e => {
   const b = e.target.closest('button');
@@ -936,7 +922,7 @@ function setPart(v){
 $('prt').onclick = e => { const b = e.target.closest('button'); if (b) setPart(b.dataset.v); };
 function partList(){
   const nums = [...new Set(P.flatMap(p => p.parts))].sort((a, b) => a - b);
-  if (!nums.length || DEFECT) return;
+  if (!UZK || !nums.length || DEFECT) return;
   MINE = REC ? (OWN.length || !host ? OWN : host.parts()).filter(k => nums.includes(k)) : [];
   const seg = [['', 'Все', 'Все парты'], ...(MINE.length > 1 ? [['m', 'Мои', 'Мои парты: ' + MINE.join(', ')]] : []),
     ...nums.map(k => [String(k), k, MINE.includes(k) ? `Мой парт: ${k}` : `Парт ${k}`])];
@@ -1028,7 +1014,6 @@ async function start(){
     $('mdl').onchange = () => { location.replace('#' + $('mdl').value); location.reload(); };
   }
   if (REC) try { KINDS = (await get('/defects/3d/kinds.json', 'json')).kinds; } catch { /* карточка скажет, что виды не загрузились */ }
-  if (REC) try { RE = new Map(Object.entries((await get(`/defects/3d/recheck.json?m=${encodeURIComponent(MODEL)}`, 'json')).points).map(([i, l]) => [+i, l])); } catch { /* без выделения «после ремонта» */ }
   if (REC) try { takeChecks(await get(`/defects/3d/check.json?m=${encodeURIComponent(MODEL)}`, 'json')); } catch { /* без отметок карта работает как раньше */ }
   shadow(); scale(); partList(); $('freq').hidden = REC || !!DEFECT; $('sta').hidden = !(REC || VIEW); setPart(part);
   $('q').hidden = !!DEFECT;

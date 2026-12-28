@@ -89,6 +89,12 @@ def can_see_guns(dept: str | None, is_admin: bool) -> bool:
     return bool(is_admin) or dept != 'ОТК'
 
 
+def sees_uzk_parts(dept: str | None) -> bool:
+    """Парты УЗК (блок «Парты УЗК» в «Дефектах», парты и отметки «Проверено» на 3D) — только для УЗК.
+    Кто из УЗК настраивает и раздаёт — app/uzk_shift.py (is_senior, can_manage)."""
+    return dept == 'ОТК'
+
+
 # Права отдела на разделы: 'w' — чтение+запись, 'r' — только чтение,
 # отсутствие ключа — раздел недоступен вовсе.
 _ALL_R = {a: 'r' for a in AREAS if a != 'maintenance'}   # «ТО» — это замеры и уставки клещей: только WeldTeam
