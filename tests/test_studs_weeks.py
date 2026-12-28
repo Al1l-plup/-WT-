@@ -11,11 +11,13 @@ from pathlib import Path
 import pytest
 from test_studs import ADMIN_EMAIL
 from test_studs_china import _post
-from test_studs_history import LAST, MONDAY, TODAY, _book, _db, _line, _send, _site
+from test_studs_history import LAST, TODAY, _book, _db, _line, _send, _site
+
+from tests.conftest import studs_js
 
 ROOT = Path(__file__).resolve().parents[1]
 STUDS = (ROOT / 'app/templates/studs.html').read_text(encoding='utf-8')
-STUDS_JS = (ROOT / 'app/static/studs.js').read_text(encoding='utf-8')
+STUDS_JS = studs_js()
 MAP_JS = (ROOT / 'app/static/stud_analytics.js').read_text(encoding='utf-8')
 STRIP = ROOT / 'app/static/week-strip.js'
 TABS = {'all': lambda r: True, 'ga': lambda r: r['line'] == 'TRIM', 'bs': lambda r: r['line'] == 'FL',
@@ -29,7 +31,8 @@ def test_days_equal_the_journal_tabs(app, client, register_client):
     boss = register_client(department='WeldTeam', login=ADMIN_EMAIL)
     _site(app, client, 278, LAST)
     _site(app, client, 278, LAST, vin='MXMDB21B0TK000003', line='FL')
-    nobody = _site(app, client, 278, MONDAY, vin='MXMDB21B0TK000004')
+    tue = LAST - dt.timedelta(days=2)                         # не сегодня: сегодня ещё шпильки поставщика
+    nobody = _site(app, client, 278, tue, vin='MXMDB21B0TK000004')
     assert _post(client).get_json()['status'] == 'success'
     wed = LAST - dt.timedelta(days=1)
     _send(boss, _book(ga=[_line(vin='0650', day=wed, stud=280, qty=3), _line(vin='0651', day=wed, stud=None, source='Поставщик/Китай')],
@@ -46,8 +49,7 @@ def test_days_equal_the_journal_tabs(app, client, register_client):
             day[tab] += (rec.get('qty') or 1) if rule(rec) else 0
     assert r['days'] == want
     assert (want[wed.isoformat()]['all'], want[wed.isoformat()]['cn'], want[wed.isoformat()]['bs']) == (6, 1, 2)
-    # записи поставщика (_post) — сегодняшним днём и тоже без участка: по понедельникам их день совпадает с MONDAY
-    assert want[MONDAY.isoformat()]['none'] == 1 + (TODAY == MONDAY)
+    assert want[tue.isoformat()]['none'] == 1
 
 
 def test_no_records_no_days(client):
@@ -228,7 +230,7 @@ def test_bars_are_big_and_the_caption_stands_by_the_buttons():
 def test_today_week_month_stay_pressed():
     """«Сегодня», «Неделя», «Месяц» остаются выбранными: раньше после них выделялись «Свои даты»."""
     js = (ROOT / 'app/static/week-strip.js').read_text(encoding='utf-8')
-    page = (ROOT / 'app/static/studs.js').read_text(encoding='utf-8')
+    page = studs_js()
     assert "own.setAttribute('aria-pressed', String(days && !named));" in js
     assert 'const named = presets.find(b => { const r = opts.preset(b.dataset.p); return r[0] === S.from && r[1] === S.to; });' in js
     assert 'WeekStrip.create($(\'logWeeks\'), { onChange: setDates, preset: periodOf })' in page
@@ -249,7 +251,7 @@ def test_own_dates_are_two_wheels_on_the_phone():
     for key in ('ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'):
         assert key in js, key
     assert '@media (prefers-reduced-motion:reduce)' in css and "matchMedia('(prefers-reduced-motion:reduce)')" in js
-    assert '/static/week-strip.js?v=6' in STUDS and '/static/week-strip.css?v=5' in STUDS
+    assert '/static/week-strip.js?v=7' in STUDS and '/static/week-strip.css?v=5' in STUDS
 
 
 def test_own_dates_are_a_calendar_on_the_computer():

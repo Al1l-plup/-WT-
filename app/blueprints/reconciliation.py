@@ -9,9 +9,11 @@ WB — единственный источник станции точки и п
 документов Редактора и при открытии страницы; решения ИТО при этом не затираются.
 """
 import json
+import sqlite3
 
 from flask import Blueprint, current_app, jsonify, render_template, request, session
 
+from app import gun_view
 from app.db import get_db
 from app.errors import api_error
 from app.wb_source import (
@@ -45,9 +47,14 @@ def list_issues():
     история станций WB видит изменения, внесённые мимо Редактора)."""
     db = get_db()
     try:
+        db.execute('BEGIN IMMEDIATE')   # открыли несколько человек сразу — пересборка по очереди
         record_station_history(db)
         rebuild_issues(db)
         db.commit()
+    except sqlite3.OperationalError as e:
+        db.rollback()
+        if 'locked' not in str(e):      # база занята другим — отдаём прошлую пересборку
+            return api_error(e)
     except Exception as e:  # noqa: BLE001
         db.rollback()
         return api_error(e)
@@ -77,14 +84,19 @@ def list_issues():
                            "WHERE department='ИТО' AND is_active=1 ORDER BY surname").fetchall()
     # где исправлять: место для группировки и документы Редактора со строками проблемы
     index, issues = IssueRows(db), []
+    seen = set(gun_view.issue_kinds(ISSUE_KINDS))       # УЗК — без строк о самих клещах
+    by_kind = {k: n for k, n in by_kind.items() if k in seen}
     for r in rows:
+        if r['kind'] not in seen:
+            continue
         it = dict(r)
         found = index.rows(it)
         it['cluster'], it['targets'] = index.cluster(it, found), index.targets(found)
-        issues.append(it)
+        issues.append(gun_view.issue(it))
     # jsonify сортирует ключи словарей — порядок статусов «по ходу разбора» отдаём списком
-    return jsonify({'issues': issues, 'help': ISSUE_HELP,
-                    'kinds': ISSUE_KINDS, 'statuses': ISSUE_STATUSES, 'status_order': list(ISSUE_STATUSES),
+    return jsonify({'issues': issues, 'help': {k: v for k, v in ISSUE_HELP.items() if k in seen},
+                    'kinds': {k: v for k, v in ISSUE_KINDS.items() if k in seen},
+                    'statuses': ISSUE_STATUSES, 'status_order': list(ISSUE_STATUSES),
                     'open_by_kind': by_kind, 'open_total': sum(by_kind.values()),
                     'engineers': [dict(e) for e in engineers], 'can_edit': _can_edit(),
                     'health': wb_health(db), 'sync': _sync_view(current_app.config.get('WB_SYNC_LAST'))})
@@ -118,7 +130,7 @@ def sync_now():
 @bp.route('/api/wb-issues/summary')
 def issues_summary():
     """Счётчик открытых строк Сверки (для навигации) — без пересборки, дёшево."""
-    return jsonify({'open': open_issue_count(get_db())})
+    return jsonify({'open': open_issue_count(get_db(), gun_view.issue_kinds(ISSUE_KINDS))})
 
 
 def _issue_patch(db, data):

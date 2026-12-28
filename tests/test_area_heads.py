@@ -121,7 +121,7 @@ def test_repeat_on_point_messages_heads(register_client, app):
     texts = [t for chat, _k, t in _rows(db, 'area_new') if chat == '603']
     assert len(texts) == 1
     assert 'Повтор на точке' in texts[0] and 'Выявлений на этой точке: <b>2</b>' in texts[0]
-    assert '<i>Опять</i>' in texts[0]
+    assert '<i>Вид: LP. Опять</i>' in texts[0]
 
     db.execute("UPDATE defects SET status='closed', current_stage_dept=NULL WHERE UniqueID=?", (first['defect_id'],))
     db.execute('UPDATE defect_stage SET left_at=?, outcome=? WHERE defect_id=? AND left_at IS NULL',

@@ -47,6 +47,7 @@ _ENDPOINT_AREA = {
     'pages.analytics_page': 'analytics',
     'pages.workers_page': 'workers',
     'pages.explorer_page': 'explorer',
+    'weld_map3d.view_page': 'explorer',   # /explorer/3d — тот же кузов для технологов
     'admin.admin_page': 'editor',
     'admin.history_page': 'editor',
     'analytics.stats': 'home',   # /api/stats — плитки на Главной, нужны всем вошедшим
@@ -56,21 +57,41 @@ _ENDPOINT_AREA = {
 _BP_AREA = {
     'maintenance': 'maintenance',
     'defects': 'defects',
+    'uzk_parts': 'defects',    # парты УЗК на день: кто какой парт бренда проверяет
     'studs': 'studs',          # «Шпильки»: оператор сборки записывает, ИТО/УЗК разбирают
     'analytics': 'analytics',
     'stud_map': 'studs',       # 3D-карта шпилек на странице «Шпильки» (запись и карта дефектов)
     'stud_map3d': 'studs',     # 3D-карта шпилек по CAD (/studs/3d): точные места шпилек по моделям и участкам
     'workers': 'workers',
     'explorer': 'explorer',
+    'weld_map3d': 'defects',   # 3D-кузов с точками контактной сварки (/defects/3d): запись УЗК и место дефекта
     'admin': 'editor',
     'catalog': 'catalog',
     'admin_users': 'useradmin',
     'reconciliation': 'reconciliation',   # «Сверка» с WB: видят все, разбирает ИТО
 }
 
+# Параметры клещей (тип, режим, ток, усилие, времена, замеры ТО) видит только WeldTeam. Остальным отделам
+# остаётся номер клещей, а УЗК не видит и номера (can_see_guns). Что убирается — app/gun_view.py.
+WELD_PARAM_DEPARTMENTS = ('WeldTeam',)
+_WELD_PARAM_ENDPOINTS = {'weld_map3d.view_page', 'weld_map3d.gun_json',
+                         'catalog.get_parameters', 'catalog.get_gun_history', 'catalog.update_parameters_direct'}
+
+
+def can_see_weld_params(dept: str | None, is_admin: bool) -> bool:
+    """Показывать ли параметры клещей: тип, режим сварки, замеры ТО."""
+    return bool(is_admin) or dept in WELD_PARAM_DEPARTMENTS
+
+
+def can_see_guns(dept: str | None, is_admin: bool) -> bool:
+    """Показывать ли номера клещей на страницах сайта. Не показываем только УЗК (отдел ОТК): им
+    для работы нужны точка и станция. Что убирается — app/gun_view.py."""
+    return bool(is_admin) or dept != 'ОТК'
+
+
 # Права отдела на разделы: 'w' — чтение+запись, 'r' — только чтение,
 # отсутствие ключа — раздел недоступен вовсе.
-_ALL_R = {a: 'r' for a in AREAS}
+_ALL_R = {a: 'r' for a in AREAS if a != 'maintenance'}   # «ТО» — это замеры и уставки клещей: только WeldTeam
 _ALL_W = {a: 'w' for a in AREAS}
 # Дефекты 4M: Производство/WeldTeam/ИТО/ОТО участвуют в цепочке согласования,
 # поэтому все получают запись в раздел «Дефекты». КТО именно может действовать над
@@ -106,6 +127,10 @@ def can_access(dept: str | None, is_admin: bool, endpoint: str | None, method: s
     """Разрешён ли данному пользователю (отдел + флаг админа) вызов эндпоинта."""
     if is_admin:
         return True
+    if endpoint in _WELD_PARAM_ENDPOINTS and not can_see_weld_params(dept, is_admin):
+        return False
+    if endpoint == 'explorer.explorer_gun' and not can_see_guns(dept, is_admin):
+        return False
     area = area_for_endpoint(endpoint)
     if area is None:
         return True                      # неотнесённое — любому вошедшему

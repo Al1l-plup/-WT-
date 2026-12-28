@@ -7,6 +7,7 @@
 import io
 import shutil
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -125,3 +126,12 @@ def act(c, did, action, **data):
         form = {'action': action, **data, 'photo': (io.BytesIO(NAMEPLATE_JPEG), 'nameplate.jpg')}
         return c.post(f'/api/defects/{did}/plate-act', data=form, content_type='multipart/form-data')
     return c.post(f'/api/defects/{did}/act', json={'action': action, **data})
+
+
+def studs_js():
+    """Код раздела «Шпильки» целиком: чтение QR, запись, журнал, запуск — в порядке подключения на странице."""
+    static = Path(__file__).resolve().parent.parent / 'app' / 'static'
+    page = '\n'.join((static / name).read_text(encoding='utf-8') for name in ('studs.js', 'studs-log.js', 'studs-page.js'))
+    # отступ как у функций внутри qr-read.js: проверки ищут начало функции по двум пробелам
+    page = '\n'.join('  ' + line if line else line for line in page.split('\n'))
+    return (static / 'qr-read.js').read_text(encoding='utf-8') + page

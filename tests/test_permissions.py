@@ -25,12 +25,12 @@ def test_ito_views_all_edits_editor(register_client):
     c = register_client(department='ИТО')
     me = c.get('/api/me').get_json()
     assert me['readonly'] is False and me['can_edit_docs'] is True
-    # видит все основные вкладки (не только Редактор/Обзор)
-    assert set(me['pages']) >= {'/', '/maintenance', '/defects', '/analytics',
+    # видит все основные вкладки (не только Редактор/Обзор), кроме ТО: замеры и уставки клещей только у WeldTeam
+    assert '/maintenance' not in me['pages'] and c.get('/maintenance').status_code in (302, 403)
+    assert set(me['pages']) >= {'/', '/defects', '/analytics',
                                 '/workers', '/explorer', '/admin', '/history'}
     assert '/users' not in me['pages']
     # ранее закрытые вкладки теперь открываются в режиме просмотра
-    assert c.get('/maintenance').status_code == 200
     assert c.get('/defects').status_code == 200
     assert c.get('/analytics').status_code == 200
     # запись в Редакторе и Обзоре разрешена
@@ -45,8 +45,8 @@ def test_otk_defects_only(register_client):
     c = register_client(department='ОТК')
     me = c.get('/api/me').get_json()
     assert me['readonly'] is False and me['can_edit_docs'] is False   # запись только в Дефекты
-    assert '/maintenance' in me['pages'] and '/admin' in me['pages']
-    assert c.get('/maintenance').status_code == 200 and c.get('/admin').status_code == 200
+    assert '/maintenance' not in me['pages'] and '/admin' in me['pages']
+    assert c.get('/maintenance').status_code in (302, 403) and c.get('/admin').status_code == 200
     # фиксация дефекта разрешена (не 403 от щита; создаётся запись)
     assert c.post('/api/defects/register_manual', json={'g_num': 90777, 'problem_code': 'CR'}).status_code == 200
     # остальные области — только чтение (403 от щита прав)
@@ -74,7 +74,8 @@ def test_oto_defects_chain_only(register_client):
     c = register_client(department='ОТО')
     me = c.get('/api/me').get_json()
     assert me['readonly'] is False and me['can_edit_docs'] is False
-    assert set(me['pages']) >= {'/', '/maintenance', '/defects', '/analytics', '/explorer', '/admin', '/history'}
+    assert '/maintenance' not in me['pages']
+    assert set(me['pages']) >= {'/', '/defects', '/analytics', '/explorer', '/admin', '/history'}
     assert c.get('/defects').status_code == 200                       # просмотр открыт
     assert c.post('/api/defects/register_manual', json={'g_num': 90106, 'problem_code': 'CR'}).status_code == 403
     assert c.post('/api/admin/table/gun', json={'values': {'g_num': 90107, 'gun_type': 'X'}}).status_code == 403

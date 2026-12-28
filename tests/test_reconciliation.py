@@ -29,8 +29,10 @@ def test_everyone_sees_reconciliation_but_only_ito_edits(register_client, client
     otk = register_client(department='ОТК')
     assert otk.get('/reconciliation').status_code == 200
     d = otk.get('/api/wb-issues').get_json()
-    assert d['can_edit'] is False and d['open_by_kind'].get('gun_not_in_wb', 0) >= 1
-    assert any(i['g_num'] == 94001 and i['kind'] == 'gun_not_in_wb' for i in d['issues'])
+    assert d['can_edit'] is False and 'gun_not_in_wb' not in d['open_by_kind']   # строки о клещах УЗК не показываем
+    d_ito = register_client(department='Производство').get('/api/wb-issues').get_json()
+    assert d_ito['can_edit'] is False and d_ito['open_by_kind'].get('gun_not_in_wb', 0) >= 1
+    assert any(i['g_num'] == 94001 and i['kind'] == 'gun_not_in_wb' for i in d_ito['issues'])
     assert otk.get('/api/wb-issues/summary').get_json()['open'] == d['open_total']
     iid = _issue_id(app, gid)
     assert otk.put(f'/api/wb-issues/{iid}', json={'comment': 'x'}).status_code == 403

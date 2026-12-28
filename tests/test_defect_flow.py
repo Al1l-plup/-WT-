@@ -208,7 +208,7 @@ def test_occurrence_comment_kept_per_registration(app):
     assert r3['repeat'] == 'reopened' and r3['defect_id'] == r1['defect_id']
     rows = c.execute('SELECT registered_by, comment FROM defect_occurrence WHERE defect_id=? ORDER BY UniqueID',
                      (r1['defect_id'],)).fetchall()
-    assert rows == [(1, 'подрез с краю'), (2, None), (3, 'снова, 2 машины')]
+    assert rows == [(1, 'подрез с краю'), (2, 'Вид: LP.'), (3, 'снова, 2 машины')]
 
 
 def test_clean_comment():

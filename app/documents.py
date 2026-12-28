@@ -409,7 +409,11 @@ _DEFECT_CONFIG_DOC = {
                  'require_close_photo — 1: «Закрыть» только с фото точки после контрмеры '
                  '(кроме УЗК), 0: без фото. '
                  'require_cause_checklist — 1: итог этапа — через чек-лист причин (куда дефект '
-                 'пойдёт, решает сайт), 0: как раньше — «Закрыть / Дальше / В ОТО» текстом.'},
+                 'пойдёт, решает сайт), 0: как раньше — «Закрыть / Дальше / В ОТО» текстом. '
+                 'uzk_absent_by — кто отмечает «Не вышел» и раздаёт парты: any — любой УЗК, senior — только '
+                 'старшие (uzk_seniors). uzk_split — auto: сайт делит парты сам поровну, manual: вручную. '
+                 'uzk_recheck_days — сколько дней точка после ремонта выделена на 3D. Их удобнее менять '
+                 'в форме дефекта: «Парты на сегодня» → «Настройка».'},
     ],
 }
 
@@ -436,11 +440,11 @@ def get_documents(db) -> dict:
     return docs
 
 
-def doc_list(db):
+def doc_list(db, guns=True, params=True):
     """Документы для вкладок Редактора: группа и пояснение «откуда → куда» (app/data_map.py)."""
     out = []
     for k, v in get_documents(db).items():
-        a = about(k)
+        a = about(k, guns, params)
         out.append({'id': k, 'title': v['title'], 'wb_tab_id': v.get('wb_tab_id'),
                     'group': a['group'] if a else 'settings', 'about': a})
     return out

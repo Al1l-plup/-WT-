@@ -3,6 +3,8 @@ from flask import Blueprint, jsonify, request
 
 from app.db import get_db
 from app.errors import api_error
+from app.gun_view import shows_gun as _shows_gun
+from app.gun_view import shows_params, strip
 from app.wb_source import (
     GUN_TRANSFORMER_NAME,
     GUN_WB_BRAND_ID,
@@ -95,6 +97,9 @@ def explorer_gun(gun_id):
     maint_count = db.execute('SELECT COUNT(*) FROM maintenance WHERE gun_id=?', (gun_id,)).fetchone()[0]
     def_count   = db.execute('SELECT COUNT(*) FROM defects WHERE gun_id=?', (gun_id,)).fetchone()[0]
 
+    if not shows_params():                       # режимы, тип и ТО клещей видит только WeldTeam (app/gun_view.py)
+        return jsonify({'gun': strip(gun), 'spots': [dict(r) for r in spots], 'defects': [dict(r) for r in defects],
+                        'defect_count': def_count})
     return jsonify({
         'gun': dict(gun),
         'active_setups': [dict(r) for r in active_setups],
@@ -188,11 +193,16 @@ def explorer_station(station_id):
         GROUP BY mo.UniqueID ORDER BY mo.model_name
     """, (station_id,)).fetchall()
 
+    # УЗК клещи не показываем: ни списка, ни ТО по ним (can_see_guns)
+    gun_data = {'guns': [strip(r) for r in guns]} if _shows_gun() else {}
+    if not shows_params():                       # строки режимов сливаются: каждый номер клещей один раз
+        gun_data = {k: list({g['UniqueID']: g for g in v}.values()) for k, v in gun_data.items()}
+    else:
+        gun_data['recent_maintenance'] = [dict(r) for r in recent_maint]
     return jsonify({
         'station': dict(station),
-        'guns': [dict(r) for r in guns],
+        **gun_data,
         'defects_summary': [dict(r) for r in defects_summary],
-        'recent_maintenance': [dict(r) for r in recent_maint],
         'models': [dict(r) for r in models_on_station],
     })
 
@@ -283,13 +293,15 @@ def explorer_spot(spot_id):
             ORDER BY m.to_date DESC, m.UniqueId DESC LIMIT 5
         """, (active_link['gun_id'],)).fetchall()
 
-    return jsonify({
-        'spot': dict(spot),
-        'active_link': dict(active_link) if active_link else None,
-        'link_history': [dict(r) for r in link_history],
-        'defects': [dict(r) for r in defects],
-        'gun_maintenance': [dict(r) for r in gun_maint],
-    })
+    out = {'spot': dict(spot), 'defects': [dict(r) for r in defects]}
+    if _shows_gun():
+        out.update(active_link=strip(active_link) if active_link else None,
+                   link_history=[strip(r) for r in link_history])
+        if shows_params():
+            out['gun_maintenance'] = [dict(r) for r in gun_maint]
+    else:                                    # УЗК: вместо связки с клещами — только станция точки
+        out['station_name'] = active_link['station_name'] if active_link else None
+    return jsonify(out)
 
 
 @bp.route('/api/explorer/spot/<int:spot_id>', methods=['PUT'])

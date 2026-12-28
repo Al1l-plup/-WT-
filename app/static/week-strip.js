@@ -38,6 +38,8 @@
     for (; d <= last; d = add(d, 7)) out.push(weekOf(d));
     return out;
   }
+  // понедельник недели '2026-W52'
+  const mondayOf = key => { const jan4 = key.slice(0, 4) + '-01-04'; return add(weekOf(jan4).from, 7 * (+key.slice(6) - 1)); };
   const whole = (from, to) => !!from && !!to && weekOf(from).from === from && weekOf(to).to === to;
 
   // что выбрано после нажатия на неделю w
@@ -443,5 +445,5 @@
     return { set(o) { Object.assign(S, o); draw(); } };
   }
 
-  window.WeekStrip = { create, weekOf, weeks, next, whole, label, count, plural, dayList, wheelStart, push, dayName, monthDays, addMonth, tap };
+  window.WeekStrip = { create, weekOf, mondayOf, weeks, next, whole, label, count, plural, dayList, wheelStart, push, dayName, monthDays, addMonth, tap };
 })();
