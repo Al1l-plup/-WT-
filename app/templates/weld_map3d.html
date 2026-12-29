@@ -18,7 +18,7 @@ window.wmFail = () => {
 };
 window.WM={index:{{ index|tojson }},ctx:{{ ctx|tojson }},defect:{{ defect_id|tojson }},params:{{ params|tojson }},parts:{{ parts|tojson }}};</script>
 <script type="importmap">{"imports":{"three":"/studs/3d/js/vendor/three-r180/three.module.min.js","three/addons/":"/studs/3d/js/vendor/three-r180/addons/"}}</script>
-<script type="module" src="/defects/3d/js/weldmap3d.js?v=4" onerror="wmFail()"></script>
+<script type="module" src="/defects/3d/js/weldmap3d.js?v=5" onerror="wmFail()"></script>
 {% endif %}
 <style>
 :root{color-scheme:light;--bg:#f2f3f5;--pan:#fff;--ov:#f2f3f5e6;--ink:#1c1f23;--mute:#5d636a;--line:#d6d9dd;--seg:#e2e5e9;--pill:#fff;--soft:#eef0f2;--off:#969ca3;--on:#1c1f23;--onk:#fff;--onm:#cfd4d9;--bad:#fdecea;--badk:#a81c1c;--good:#12694a;--link:#0a63d6;--cyc:#cfd9e6}
@@ -84,7 +84,7 @@ h1{font-size:17px;line-height:1.2;margin:0;background:var(--ov);border-radius:10
 {% if not index %}<div id="load"><div><b>3D-модели для точек сварки не установлены.</b><br>Положите папку <code>weldmap3d</code> в папку данных сервера рядом с базой и обновите страницу.</div></div>{% else %}
 <canvas id="c"></canvas><div id="lab"></div><svg id="lines" aria-hidden="true"></svg><div id="tip" hidden></div>
 <div id="top"><a class="b" id="back" href="{{ '/explorer' if ctx == 'view' else '/defects' }}">← {{ 'Обзор' if ctx == 'view' else 'Дефекты' }}</a><h1 id="ttl"></h1><select id="mdl" class="b" aria-label="Модель" hidden></select><input id="q" inputmode="numeric" placeholder="№ точки" aria-label="Найти точку по номеру" autocomplete="off"><div id="nav"><div id="parts" hidden><span id="mine">Парт</span><div id="prt" class="seg" role="group" aria-label="Парт"></div></div><div id="sta" role="group" aria-label="Участок и станция" hidden></div><div id="now" hidden></div></div></div>
-<div id="bot"><div id="card" hidden></div><div id="scale" hidden></div><div id="bar"><button id="home" class="b sq" aria-label="Весь кузов">⟲</button><button id="boom" class="b" aria-pressed="false">Разобрать</button><button id="glass" class="b" aria-pressed="false">Насквозь</button><button id="thick" class="b" aria-pressed="false" hidden>Толщина</button><button id="total" class="b" aria-pressed="false" hidden>Сумма толщин</button><button id="freq" class="b" aria-pressed="false" hidden>Частые дефекты</button><button id="miss" class="b" hidden></button><button id="ok" class="b main" hidden></button></div></div>
+<div id="bot"><div id="card" hidden></div><div id="scale" hidden></div><div id="bar"><button id="home" class="b sq" aria-label="Весь кузов">⟲</button><button id="boom" class="b" aria-pressed="false">Разобрать</button><button id="glass" class="b" aria-pressed="false">Насквозь</button><button id="thick" class="b" aria-pressed="false" hidden>Толщина</button><button id="total" class="b" aria-pressed="false" hidden>Сумма толщин</button><button id="bad" class="b" aria-pressed="false" hidden>Дефекты</button><button id="freq" class="b" aria-pressed="false" hidden>Частые дефекты</button><button id="miss" class="b" hidden></button><button id="ok" class="b main" hidden></button></div></div>
 <div id="load">Загружаем кузов…</div>
 {% endif %}
 </body>

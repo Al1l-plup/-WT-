@@ -47,6 +47,8 @@ const SH = UNITS.map(() => new THREE.Vector3()), BOX = {}, NODES = [];      // �
 let boom = 0, boomTo = 0, boomT = null, only = '';                          // 0 — собран, 1 — разобран; only — показан один узел
 let PALE = new Set();                                                       // узлы без точек выбранного парта — бледные
 let GUN = null;                                                             // подсвечены точки одних клещей: {gun, type, set, bad}
+let bad = !VIEW;                                                            // показывать дефекты: в «Обзоре» — по кнопке «Дефекты»
+const NONE = new Map(), bads = () => bad ? BYPT : NONE, gunBad = () => bad ? GUN.bad : NONE;
 let FREQ = null;                                                            // карта частых дефектов: {n: Map, days, total, off, max}
 let SHOW = new Map();                                                       // узел → 2 целиком, 1 прозрачный, нет — скрыт
 const picked = new Map();                           // место точки → код вида дефекта
@@ -228,10 +230,10 @@ function shadow(){
 const inPart = p => !part || (part === 'm' ? p.parts.some(k => MINE.includes(k)) : part === '0' ? !p.parts.length : p.parts.includes(+part));
 const kindOf = p => {
   if (!SHOW.has(p.unit)) return '';
-  if (GUN) return !GUN.set.has(p.i) ? '' : GUN.bad.has(p.i) ? 'bad' : 'gun';
+  if (GUN) return !GUN.set.has(p.i) ? '' : gunBad().has(p.i) ? 'bad' : 'gun';
   if (FREQ) return FREQ.n.has(p.i) && inPart(p) ? 'bad' : p.i === sel ? 'plain' : '';
   if (REC && picked.has(p.i)) return 'pick';
-  if (REC || VIEW) return (!area || p.area === area) && (!station || p.station === station) && inPart(p) ? (VIEW && BYPT.has(p.i) ? 'bad' : p.b ? 'b' : 'plain') : '';
+  if (REC || VIEW) return (!area || p.area === area) && (!station || p.station === station) && inPart(p) ? (VIEW && bads().has(p.i) ? 'bad' : p.b ? 'b' : 'plain') : '';
   return BYPT.has(p.i) && inPart(p) ? 'bad' : p.i === sel ? 'plain' : '';
 };
 // в виде «Сумма толщин» выбранный цвет шкалы оставляет только свои точки
@@ -360,7 +362,7 @@ function pickUnits(fade){
   if (fade) fading = {t0: performance.now(), end: () => pickUnits()};
   for (const m of shades.children) m.visible = SHOW.get(m.userData.u) === 2;
   $('now').hidden = !(GUN || only);
-  if (GUN) $('now').innerHTML = `<span><b>${gunNo(GUN.gun)}</b> ${GUN.set.size} ${plural(GUN.set.size, 'точка', 'точки', 'точек')}${GUN.bad.size ? ` · с дефектом ${GUN.bad.size}` : ''}</span><button aria-label="Показать все точки">×</button>`;
+  if (GUN) $('now').innerHTML = `<span><b>${gunNo(GUN.gun)}</b> ${GUN.set.size} ${plural(GUN.set.size, 'точка', 'точки', 'точек')}${gunBad().size ? ` · с дефектом ${GUN.bad.size}` : ''}</span><button aria-label="Показать все точки">×</button>`;
   else if (only) $('now').innerHTML = `<span><b>${esc(PARTS[only][0])}</b> ${(n => `${n} ${plural(n, 'точка', 'точки', 'точек')}`)(P.filter(p => p.unit === only && stateOf(p)).length)}</span><button aria-label="Показать все части">×</button>`;
   bar();
   $('boom').textContent = only ? 'Все части' : boomTo ? 'Собрать' : 'Разобрать';
@@ -425,6 +427,13 @@ $('freq').onclick = async () => {
   $('freq').setAttribute('aria-pressed', !!FREQ);
   $('sta').hidden = !(REC || VIEW) || !!FREQ;
   dirty();
+};
+
+// «Дефекты»: в «Обзоре» кузов открывается чистым, дефекты и «Не на кузове» появляются по кнопке
+$('bad').onclick = () => {
+  if (FREQ){ $('freq').onclick(); bad = true; } else bad = !bad;
+  $('bad').setAttribute('aria-pressed', bad);
+  closeCard(); missing(); pickUnits(); paint();
 };
 
 let atHome = false;                                // кузов вписан целиком и его не крутили: открылась карточка — вписываем заново
@@ -501,7 +510,7 @@ function labels(full){
   let k = 0;
   const [top, bot] = pad(), boxes = [];
   const near = cam.position.distanceTo(ctl.target) < 2600;
-  const own = (GUN ? [...GUN.bad] : REC ? [...picked.keys()] : FREQ ? [...FREQ.n.keys()] : [...BYPT.keys()].filter(i => stateOf(P[i]))).filter(i => SHOW.has(P[i].unit));
+  const own = (GUN ? [...gunBad().keys()] : REC ? [...picked.keys()] : FREQ ? [...FREQ.n.keys()] : [...bads().keys()].filter(i => stateOf(P[i]))).filter(i => SHOW.has(P[i].unit));
   if (sel >= 0 && !own.includes(sel)) own.push(sel);
   const now = performance.now();
   if (!own.length) ownSeen = new Set();
@@ -520,7 +529,7 @@ function labels(full){
     .filter(a => a[3] < 1 && a[1] > 0 && a[1] < W && a[2] > top && a[2] < H - bot)
     .sort((a, b) => (b[0].i === sel) - (a[0].i === sel) || own.includes(b[0].i) - own.includes(a[0].i) || a[3] - b[3]);
   for (const [p, x, y] of list){
-    const strong = own.includes(p.i), n = FREQ ? FREQ.n.get(p.i) || 0 : (BYPT.get(p.i) || []).length, text = p.no + (picked.get(p.i) ? ' · ' + picked.get(p.i) : n > 1 ? ' ×' + n : packs && p.tot ? ' · ' + num(p.tot) : '');
+    const strong = own.includes(p.i), n = FREQ ? FREQ.n.get(p.i) || 0 : (bads().get(p.i) || []).length, text = p.no + (picked.get(p.i) ? ' · ' + picked.get(p.i) : n > 1 ? ' ×' + n : packs && p.tot ? ' · ' + num(p.tot) : '');
     const w = text.length * 9 + 14, up = strong ? 26 : 18;
     // номер дефекта не пропадает: занято сверху — ставим снизу или сбоку от точки
     const spots = strong ? [[0, -up], [0, up], [w / 2 + 14, 0], [-w / 2 - 14, 0]].filter(([, b]) => y + b > top + 14 && y + b < H - bot - 12) : [[0, -up]];
@@ -902,7 +911,7 @@ function takeDefects(all){
 }
 function missing(){
   const miss = DEFECTS.filter(d => !(d.model === MODEL && d.pts.length));
-  $('miss').hidden = !miss.length;
+  $('miss').hidden = !bad || !miss.length;
   if (miss.length){                                  // ничего не прячем молча: чего нет на этом кузове
     $('miss').textContent = `Не на кузове: ${miss.length}`;
     $('miss').onclick = () => {
@@ -944,7 +953,7 @@ async function start(){
     $('mdl').onchange = () => { location.replace('#' + $('mdl').value); location.reload(); };
   }
   if (REC) try { KINDS = (await get('/defects/3d/kinds.json', 'json')).kinds; } catch { /* карточка скажет, что виды не загрузились */ }
-  shadow(); scale(); partList(); $('freq').hidden = REC || !!DEFECT; $('sta').hidden = !(REC || VIEW); setPart(part);
+  shadow(); scale(); partList(); $('freq').hidden = REC || !!DEFECT; $('bad').hidden = !VIEW; $('sta').hidden = !(REC || VIEW); setPart(part);
   $('q').hidden = !!DEFECT;
   if (!DEFECT) missing();
   size(); paint();
