@@ -202,6 +202,15 @@
     .cs-bar input[type=search]{flex:1 1 12rem;min-height:40px;font-size:16px}
     .cs-all{display:inline-flex;align-items:center;gap:.4rem;font-size:14px;min-height:44px;cursor:pointer}
     .cs-all input{width:20px;height:20px}
+    #dfilters.off{display:none}
+    .cs-per{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center;margin:.5rem 0;padding:0 .5rem;font-size:14px}
+    .cs-per .btn{min-height:44px;border-color:var(--border)}
+    .cs-per [aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
+    .cs-dates{display:flex;flex-wrap:wrap;gap:.35rem .6rem}
+    .cs-dates label{display:inline-flex;align-items:center;gap:.35rem}
+    .cs-dates input{min-height:44px;font-size:16px;padding:4px 8px;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--bg);color:inherit}
+    .cs-rest{display:flex;flex-wrap:wrap;gap:.4rem .6rem;align-items:center;margin-top:.6rem;font-size:14px}
+    .cs-rest .btn{min-height:44px}
     .cs-case{border:1px solid var(--border);border-radius:var(--r);margin:.5rem 0;background:var(--card2)}
     .cs-case.open{border-color:var(--accent)}
     .cs-head{display:flex;flex-wrap:wrap;gap:.35rem .6rem;align-items:center;width:100%;min-height:48px;padding:.55rem .75rem;
@@ -1147,6 +1156,7 @@ function renderFilterPanel(){
 }
 function renderList(){
   const host = $('defectList');
+  $('dfilters').classList.toggle('off', TAB === 'cases');   // даты и сортировка таблицы на кейсы не действуют — у кейсов свой период
   if (TAB === 'cases' && window.CaseView){ closeColFilter(); CaseView.render(host); saveDefUi(); return; }   // кейсы — своим видом
   const head = '<th class="rn" title="Номер строки в текущем списке">№</th>' + cols().map(c => {
     const arr = SORT.col === c.k ? `<span class="sarr"> ${SORT.dir === 1 ? '▲' : '▼'}</span>` : '';
@@ -2196,7 +2206,7 @@ function initRegistration(){
   manGunNum.addEventListener('keydown', e => { if (e.key==='Enter') $('manRegBtn').click(); });
 }
 </script>
-<script src="/static/defect-cases.js?v=6"></script>
+<script src="/static/defect-cases.js?v=7"></script>
 <script src="/static/sheet.js?v=15"></script>
 <script src="/static/editor-embed.js?v=4"></script>
 <script>
