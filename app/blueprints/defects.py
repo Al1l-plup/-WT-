@@ -15,8 +15,6 @@ from app.constants import NOT_DEFECT_CODES, dept_label
 from app.db import get_db
 from app.defect_handover import arrival, group_brief, own_words
 from app.errors import api_error
-from app.gun_view import shows_gun as _shows_gun
-from app.gun_view import shows_params as _shows_params
 from app.normalize import spot_key
 from app.snapshots import SNAP_CORRECTION, SNAP_REGISTRATION, snap_note, snapshot_defect
 from app.wb_source import point_gun, point_station
@@ -215,7 +213,7 @@ def _gun_label(db, gun_id):
 @bp.route('/api/defects/spot_check')
 def spot_check():
     """Подсказка формы фиксации по одной точке (модель + №): есть ли она в базе, каким ганом
-    варится (УЗК ган не показываем) и на какой станции — по Weld Balance."""
+    варится и на какой станции — по Weld Balance."""
     spot_number = (request.args.get('spot') or '').strip()
     try:
         model_id = int(request.args.get('model_id') or '')
@@ -232,8 +230,8 @@ def spot_check():
         r = db.execute('SELECT station_name FROM station WHERE UniqueID=?', (sid,)).fetchone() if sid else None
         station = r[0] if r else None
     gun_id = row['gun_id'] if row else None
-    gun = {'gun_id': gun_id, 'gun': _gun_label(db, gun_id)} if _shows_gun() else {}
-    return jsonify({'status': 'success', 'found': bool(row), 'station': station, **gun})
+    return jsonify({'status': 'success', 'found': bool(row), 'gun_id': gun_id,
+                    'gun': _gun_label(db, gun_id), 'station': station})
 
 
 _MAX_POINTS = 30   # точек за одну фиксацию — с запасом на «вся деталь в дефектах»
@@ -668,14 +666,8 @@ def defects_all():
     my_zone_pairs = {(brand_name.get(bid), seg) for (bid, seg) in my_zones}   # {(имя бренда, зона)}
     has_zones = bool(my_zones)
 
-    shows_gun, shows_params = _shows_gun(), _shows_params()
-
     def row(r):
         d = dict(r)
-        if not shows_gun:                                # УЗК клещи не показываем (can_see_guns)
-            del d['g_num']
-        if not shows_params:                             # тип клещей видит только WeldTeam (can_see_weld_params)
-            del d['gun_model']
         seg = df.defect_area(r['station_name'])
         d['segment'] = seg                               # участок (MB, BS-L, EC…) — для фильтра и зон
         d['model'] = _model_label(r['model_code'], r['model_name'], r['model_type'])   # A13T, CS55, A01 4WD
@@ -958,8 +950,6 @@ def register_defect_manual():
         when = _found_day(data)
     except ValueError as e:
         return jsonify({'status': 'error', 'message': str(e)}), 400
-    if not _shows_gun() and not data.get('g_num'):   # номер клещей прислала форма прежней версии — примем как раньше
-        return _register_manual_no_gun(uid, data, photos, when)
     g_num        = data.get('g_num')
     problem_code = str(data.get('problem_code', '')).strip().upper()
     if not g_num or not problem_code:
@@ -984,48 +974,6 @@ def register_defect_manual():
             _save_photos(db, res['defect_id'], photos, uid, _registration_target(res), saved)
             out = {'status': 'success', 'stage': res['stage'], 'serial': res['serial'], 'defect_id': res['defect_id'],
                     'message': f'Дефект {problem_code} на пистолете №{g_num} зафиксирован → отдел «{dept_label(res["stage"])}»'}
-            _remember(db, out)
-            db.commit()
-        except Exception as e:
-            db.rollback()
-            for fname in saved:
-                _del_photo_file(fname)
-            return api_error(e)
-        return out
-    return _once(uid, data, photos, record)
-
-
-def _register_manual_no_gun(uid, data, photos, when=None):
-    """Ручной ввод УЗК: модель и код, номер клещей не нужен. Номер точки — если его видно (точка есть
-    в базе — обычная фиксация по ней); если нет — место на кузове словами в комментарии."""
-    code = str(data.get('problem_code') or '').strip().upper()
-    num = str(data.get('spot_number') or '').strip()
-    comment = df.clean_comment(data.get('comment'))
-    try:
-        model_id = int(data.get('model_id') or '')
-    except (TypeError, ValueError):
-        return jsonify({'status': 'error', 'message': 'Выберите модель авто'}), 400
-    if not code:
-        return jsonify({'status': 'error', 'message': 'Выберите код дефекта'}), 400
-    if not num and not comment:
-        return jsonify({'status': 'error', 'message': 'Укажите номер точки или опишите место на кузове'}), 400
-    db = get_db()
-    err = _code_error(code) or _photo_required_error(db, photos)
-    if err:
-        return err
-    if num:
-        point = {'spot_number': num, 'problem_code': code}
-        return _once(uid, data, photos, lambda: _record_points(db, model_id, [point], photos, uid, comment, when))
-
-    def record():
-        saved = []
-        try:
-            res = df.register_occurrence(db, problem_code=code, registered_by=uid, comment=comment, when=when,
-                                         manual_model_id=model_id)
-            _save_photos(db, res['defect_id'], photos, uid, _registration_target(res), saved)
-            out = {'status': 'success', 'stage': res['stage'], 'serial': res['serial'], 'defect_id': res['defect_id'],
-                    'message': f'Дефект {code} без номера точки зафиксирован → отдел «{dept_label(res["stage"])}». '
-                               'Место уточнят при рассмотрении.'}
             _remember(db, out)
             db.commit()
         except Exception as e:
@@ -1112,8 +1060,6 @@ def defect_claim(defect_id):
 
 @bp.route('/api/defects/claim/<int:claim_id>/nameplate')
 def defect_nameplate_get(claim_id):
-    if not _shows_gun():                                 # на шильдике номер клещей (can_see_guns)
-        return jsonify({'status': 'error', 'message': 'Фото шильдика вашему отделу не показываем'}), 403
     r = get_db().execute('SELECT nameplate_path FROM defect_claim WHERE UniqueID=?', (claim_id,)).fetchone()
     if not r or not r[0]:
         return jsonify({'status': 'error', 'message': 'Фото шильдика нет: удалено после закрытия дефекта'}), 404
@@ -1157,10 +1103,6 @@ def defect_detail(defect_id):
     if not d:
         return jsonify({'status': 'error', 'message': 'Дефект не найден'}), 404
     defect = dict(d)
-    if not _shows_gun():                                 # УЗК клещи не показываем (can_see_guns)
-        del defect['g_num']
-    if not _shows_params():                              # тип клещей видит только WeldTeam (can_see_weld_params)
-        del defect['gun_type']
     defect['model'] = _model_label(d['model_code'], d['model_name'], d['model_type'])
     defect['model_full'] = _model_full(d['model_code'], d['model_name'], d['model_type'])
     stages = db.execute("""
@@ -1228,8 +1170,7 @@ def defect_detail(defect_id):
                     'photo_target': target,   # куда ляжет новое фото из карточки (None — добавлять нельзя)
                     'claims': [{'id': c['UniqueID'], 'stage_id': c['stage_id'], 'by': c['by_name'],
                                 'at': c['claimed_at'], 'released_at': c['released_at'],
-                                'photo': bool(c['photo']) and _shows_gun(),       # шильдик УЗК не показываем
-                                'purged': bool(c['purged']) and _shows_gun()} for c in claims],
+                                'photo': bool(c['photo']), 'purged': bool(c['purged'])} for c in claims],
                     # фото при сохранении этапа: «Передать дальше» / «В ОТО» — шильдик, «Закрыть» — точка
                     'plate_needed': df.plate_needed(db, defect_id, dept, is_admin),
                     'close_photo_required': not is_admin and df.close_photo_required(db, dept),

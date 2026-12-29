@@ -440,11 +440,11 @@ def get_documents(db) -> dict:
     return docs
 
 
-def doc_list(db, guns=True, params=True):
+def doc_list(db):
     """Документы для вкладок Редактора: группа и пояснение «откуда → куда» (app/data_map.py)."""
     out = []
     for k, v in get_documents(db).items():
-        a = about(k, guns, params)
+        a = about(k)
         out.append({'id': k, 'title': v['title'], 'wb_tab_id': v.get('wb_tab_id'),
                     'group': a['group'] if a else 'settings', 'about': a})
     return out

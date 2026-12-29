@@ -729,11 +729,9 @@ ISSUE_STATUSES = {'new': 'Новое', 'in_review': 'У инженера', 'assi
 OPEN_ISSUE_STATUSES = ('new', 'in_review', 'assigned')
 
 
-def open_issue_count(db, kinds=None):
-    """Открытые строки Сверки; kinds — только этих типов."""
-    kinds = list(ISSUE_KINDS if kinds is None else kinds)
-    return db.execute(f"SELECT COUNT(*) FROM wb_issue WHERE status IN ({','.join('?' * len(OPEN_ISSUE_STATUSES))}) "
-                      f"AND kind IN ({','.join('?' * len(kinds))})", (*OPEN_ISSUE_STATUSES, *kinds)).fetchone()[0]
+def open_issue_count(db):
+    ph = ','.join('?' * len(OPEN_ISSUE_STATUSES))
+    return db.execute(f'SELECT COUNT(*) FROM wb_issue WHERE status IN ({ph})', OPEN_ISSUE_STATUSES).fetchone()[0]
 
 
 def rebuild_issues(db):

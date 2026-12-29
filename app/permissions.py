@@ -71,22 +71,14 @@ _BP_AREA = {
     'reconciliation': 'reconciliation',   # «Сверка» с WB: видят все, разбирает ИТО
 }
 
-# Параметры клещей (тип, режим, ток, усилие, времена, замеры ТО) видит только WeldTeam. Остальным отделам
-# остаётся номер клещей, а УЗК не видит и номера (can_see_guns). Что убирается — app/gun_view.py.
-WELD_PARAM_DEPARTMENTS = ('WeldTeam',)
-_WELD_PARAM_ENDPOINTS = {'weld_map3d.view_page', 'weld_map3d.gun_json',
-                         'catalog.get_parameters', 'catalog.get_gun_history', 'catalog.update_parameters_direct'}
+# Параметры сварки на 3D-кузове (клещи, режим, ток, давление, времена) видит только WeldTeam.
+# На остальных страницах они открыты, как и раньше.
+_WELD_PARAM_ENDPOINTS = {'weld_map3d.view_page', 'weld_map3d.gun_json'}
 
 
 def can_see_weld_params(dept: str | None, is_admin: bool) -> bool:
-    """Показывать ли параметры клещей: тип, режим сварки, замеры ТО."""
-    return bool(is_admin) or dept in WELD_PARAM_DEPARTMENTS
-
-
-def can_see_guns(dept: str | None, is_admin: bool) -> bool:
-    """Показывать ли номера клещей на страницах сайта. Не показываем только УЗК (отдел ОТК): им
-    для работы нужны точка и станция. Что убирается — app/gun_view.py."""
-    return bool(is_admin) or dept != 'ОТК'
+    """Показывать ли параметры сварки в карточке точки на 3D-кузове."""
+    return bool(is_admin) or dept == 'WeldTeam'
 
 
 def sees_uzk_parts(dept: str | None) -> bool:
@@ -97,7 +89,7 @@ def sees_uzk_parts(dept: str | None) -> bool:
 
 # Права отдела на разделы: 'w' — чтение+запись, 'r' — только чтение,
 # отсутствие ключа — раздел недоступен вовсе.
-_ALL_R = {a: 'r' for a in AREAS if a != 'maintenance'}   # «ТО» — это замеры и уставки клещей: только WeldTeam
+_ALL_R = {a: 'r' for a in AREAS}
 _ALL_W = {a: 'w' for a in AREAS}
 # Дефекты 4M: Производство/WeldTeam/ИТО/ОТО участвуют в цепочке согласования,
 # поэтому все получают запись в раздел «Дефекты». КТО именно может действовать над
@@ -134,8 +126,6 @@ def can_access(dept: str | None, is_admin: bool, endpoint: str | None, method: s
     if is_admin:
         return True
     if endpoint in _WELD_PARAM_ENDPOINTS and not can_see_weld_params(dept, is_admin):
-        return False
-    if endpoint == 'explorer.explorer_gun' and not can_see_guns(dept, is_admin):
         return False
     area = area_for_endpoint(endpoint)
     if area is None:

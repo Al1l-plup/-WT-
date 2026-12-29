@@ -9,7 +9,7 @@ import uuid
 
 from flask import Blueprint, current_app, jsonify, render_template, request, session
 
-from app import gun_view
+from app import parts_view
 from app.audit import (
     RIGHTS_COLUMNS,
     create_restore_point,
@@ -23,14 +23,13 @@ from app.audit import (
     strip_secrets,
     table_meta,
 )
-from app.data_map import ABOUT, about_key, groups, site_map
+from app.data_map import ABOUT, GROUPS, about_key, site_map
 from app.db import get_db
 from app.documents import TOKEN_RE, close_removed_wb_rows, doc_list, get_documents, resolve_weld_point_links
 from app.equipment import sync_register
 from app.errors import api_error
 from app.snapshots import SNAP_CORRECTION, SNAP_MANUAL, snapshot_defect
 from app.wb_source import (
-    ISSUE_KINDS,
     OPEN_ISSUE_STATUSES,
     ModelResolver,
     issue_doc_ids,
@@ -81,15 +80,13 @@ def _author() -> str:
     return (unquote(hdr) if hdr else None) or data.get('author') or 'anonymous'
 
 
-def _require_table(db, name: str, write=False):
+def _require_table(db, name: str):
     """Вернуть (pk, columns) или None, если таблица недоступна для редактирования.
     Секретных колонок (хеш пароля) в списке нет: их не прочитать и не записать через Редактор."""
-    if name not in gun_view.tables(editable_tables(db)):
+    if name not in parts_view.tables(editable_tables(db)):
         return None
     pk, cols = table_meta(db, name)
-    cols = public_columns(name, cols)
-    # Тип клещей при добавлении клещей обязателен: ИТО его вписывает, но прочитать не может
-    return pk, [c for c in cols if c in gun_view.columns(cols) or (write and name == 'gun' and gun_view.shows_gun())]
+    return pk, public_columns(name, cols)
 
 
 # Записи журнала «Шпильки»: удаляют только те, кому администратор дал «Удаление записей», и не в обход — Редактором
@@ -103,7 +100,7 @@ def _parts_settings_denied():
 @bp.before_request
 def _guard_parts_settings():
     """Строки uzk_… в «Параметрах дефектов» — настройки партов УЗК: остальным отделам их не записать и отсюда."""
-    if request.method in ('POST', 'PUT', 'DELETE') and '/defect_config' in request.path and not gun_view.shows_params():
+    if request.method in ('POST', 'PUT', 'DELETE') and '/defect_config' in request.path and not parts_view.allowed():
         said = request.path + json.dumps(request.get_json(silent=True), ensure_ascii=False)
         if 'uzk_' in said:
             return _parts_settings_denied()
@@ -125,7 +122,7 @@ def _no_right(table: str, cols=(), deleting=False):
 
 def _no_undo_right(db, where: str, value):
     """То же для отката истории: отменить добавление записи — значит удалить её."""
-    if not gun_view.shows_params() and db.execute(
+    if not parts_view.allowed() and db.execute(
             f"SELECT 1 FROM change_log WHERE ({where}) AND (table_name LIKE 'uzk~_%' ESCAPE '~' OR "
             "(table_name = 'defect_config' AND row_pk LIKE 'uzk~_%' ESCAPE '~')) LIMIT 1", (value,)).fetchone():
         return _parts_settings_denied()
@@ -159,7 +156,7 @@ def history_page():
 def list_tables():
     db = get_db()
     out = []
-    for t in gun_view.tables(editable_tables(db)):
+    for t in parts_view.tables(editable_tables(db)):
         cnt = db.execute(f'SELECT COUNT(*) FROM {_q(t)}').fetchone()[0]
         out.append({'name': t, 'rows': cnt})
     return jsonify(out)
@@ -181,8 +178,8 @@ def read_table(name):
     direction = 'DESC' if request.args.get('dir', 'asc').lower() == 'desc' else 'ASC'
 
     conds, params = [], []
-    if name == 'defect_config' and not gun_view.shows_params():
-        conds.append(gun_view.NO_PARTS_SETTINGS.format('key'))
+    if name == 'defect_config' and not parts_view.allowed():
+        conds.append(parts_view.NO_PARTS_SETTINGS.format('key'))
     if q:
         conds.append('(' + ' OR '.join(f'{_q(c)} || \'\' LIKE ?' for c in cols) + ')')
         params += [f'%{q}%'] * len(cols)
@@ -213,7 +210,7 @@ def _stamp_commit(db, since, batch):
 @bp.route('/api/admin/table/<name>', methods=['POST'])
 def insert_row(name):
     db = get_db()
-    meta = _require_table(db, name, write=True)
+    meta = _require_table(db, name)
     if not meta:
         return jsonify({'status': 'error', 'message': 'Таблица недоступна'}), 404
     _pk, cols = meta
@@ -252,7 +249,7 @@ def insert_row(name):
 @bp.route('/api/admin/table/<name>/<pk_val>', methods=['PUT'])
 def update_row(name, pk_val):
     db = get_db()
-    meta = _require_table(db, name, write=True)
+    meta = _require_table(db, name)
     if not meta:
         return jsonify({'status': 'error', 'message': 'Таблица недоступна'}), 404
     pk, cols = meta
@@ -290,7 +287,7 @@ def update_row(name, pk_val):
 @bp.route('/api/admin/table/<name>/<pk_val>', methods=['DELETE'])
 def delete_row(name, pk_val):
     db = get_db()
-    meta = _require_table(db, name, write=True)
+    meta = _require_table(db, name)
     if not meta:
         return jsonify({'status': 'error', 'message': 'Таблица недоступна'}), 404
     pk, _cols = meta
@@ -319,7 +316,7 @@ def delete_row(name, pk_val):
 @bp.route('/api/admin/table/<name>/batch', methods=['POST'])
 def batch_apply(name):
     db = get_db()
-    meta = _require_table(db, name, write=True)
+    meta = _require_table(db, name)
     if not meta:
         return jsonify({'status': 'error', 'message': 'Таблица недоступна'}), 404
     pk, cols = meta
@@ -389,15 +386,13 @@ def batch_apply(name):
 # ── документы (Перечень оборудования / Weld Balance / Параметры) ─────────────
 @bp.route('/api/admin/docs')
 def list_docs():
-    db = get_db()
-    seen = gun_view.documents(get_documents(db))
-    return jsonify([d for d in doc_list(db, gun_view.shows_gun(), gun_view.shows_params()) if d['id'] in seen])
+    return jsonify(doc_list(get_db()))
 
 
 def _doc_issues(db, doc_id, cfg):
     """Открытые строки Сверки, относящиеся к документу (+ ссылка на Сверку с этим фильтром).
     Вкладка WB — только своя модель (по коду модели вкладки)."""
-    kinds = gun_view.issue_kinds(ABOUT.get(about_key(doc_id), {}).get('issue_kinds') or [])
+    kinds = ABOUT.get(about_key(doc_id), {}).get('issue_kinds') or []
     if not kinds:
         return {}
     sql = (f"SELECT COUNT(*) FROM wb_issue WHERE status IN ({','.join('?' * len(OPEN_ISSUE_STATUSES))}) "
@@ -417,15 +412,15 @@ def data_map():
     """«Карта данных» Редактора: какие вкладки сайта что берут из документов + живые цифры
     (строк в документе, открытых строк Сверки по нему). Тексты — app/data_map.py."""
     db = get_db()
-    docs = gun_view.documents(get_documents(db))
+    docs = parts_view.documents(get_documents(db))
     out = {}
     for doc_id, cfg in docs.items():
         where = f" WHERE {cfg['where']}" if cfg.get('where') else ''
         out[doc_id] = {'title': cfg['title'],
                        'rows': db.execute(f"SELECT COUNT(*) {cfg['base']}{where}").fetchone()[0],
                        **_doc_issues(db, doc_id, cfg)}
-    return jsonify({'groups': groups(gun_view.shows_gun()),
-                    'tabs': site_map(docs, gun_view.shows_gun(), gun_view.shows_params()), 'docs': out, 'open_issues': open_issue_count(db, gun_view.issue_kinds(ISSUE_KINDS))})
+    return jsonify({'groups': [{'key': k, 'title': t, 'about': a} for k, t, a in GROUPS],
+                    'tabs': site_map(docs), 'docs': out, 'open_issues': open_issue_count(db)})
 
 
 @bp.route('/api/admin/wb-tabs', methods=['POST'])
@@ -672,7 +667,7 @@ def _doc_read(db, cfg, args):
 @bp.route('/api/admin/doc/<doc_id>')
 def read_doc(doc_id):
     db = get_db()
-    cfg = gun_view.documents(get_documents(db)).get(doc_id)
+    cfg = parts_view.documents(get_documents(db)).get(doc_id)
     if not cfg:
         return jsonify({'status': 'error', 'message': 'Документ не найден'}), 404
     return jsonify(_doc_read(db, cfg, request.args))
@@ -681,7 +676,7 @@ def read_doc(doc_id):
 @bp.route('/api/admin/doc/<doc_id>/batch', methods=['POST'])
 def batch_doc(doc_id):
     db = get_db()
-    cfg = gun_view.documents(get_documents(db)).get(doc_id)
+    cfg = parts_view.documents(get_documents(db)).get(doc_id)
     if not cfg:
         return jsonify({'status': 'error', 'message': 'Документ не найден'}), 404
     editable = {c['field']: c for c in cfg['columns'] if c.get('edit')}
@@ -812,9 +807,7 @@ def field_labels():
               'gun_transformer_assignment': {'transformer_id': 'Трансформатор', 'gun_id': 'Пистолет',
                                              'is_active': 'Активна', 'start_date': 'С', 'end_date': 'По',
                                              'comments': 'Комментарий'}}
-    if not gun_view.shows_gun():
-        labels = {'trans': labels['trans']}
-    for cfg in gun_view.documents(get_documents(get_db())).values():
+    for cfg in get_documents(get_db()).values():
         for c in cfg['columns']:
             if c.get('table') and c.get('col'):
                 labels.setdefault(c['table'], {})[c['col']] = c['label']
@@ -827,10 +820,10 @@ def history():
     limit = min(int(request.args.get('limit', 100)), 1000)
     offset = int(request.args.get('offset', 0))
     conds, params = [], []
-    if gun_view.hidden_tables():
+    if parts_view.hidden_tables():
         conds.append('table_name NOT IN (SELECT value FROM json_each(?))')
-        params.append(json.dumps(gun_view.hidden_tables()))
-        conds.append(f"(table_name <> 'defect_config' OR {gun_view.NO_PARTS_SETTINGS.format('row_pk')})")
+        params.append(json.dumps(parts_view.hidden_tables()))
+        conds.append(f"(table_name <> 'defect_config' OR {parts_view.NO_PARTS_SETTINGS.format('row_pk')})")
     if request.args.get('table', '').strip():
         conds.append('table_name=?'); params.append(request.args['table'].strip())
     if request.args.get('author', '').strip():
@@ -848,8 +841,8 @@ def history():
     entries = []
     for r in rows:
         e = dict(r)
-        e['before_json'] = gun_view.snapshot(strip_secrets(e['table_name'], e['before_json']))
-        e['after_json'] = gun_view.snapshot(strip_secrets(e['table_name'], e['after_json']))
+        e['before_json'] = strip_secrets(e['table_name'], e['before_json'])
+        e['after_json'] = strip_secrets(e['table_name'], e['after_json'])
         entries.append(e)
     return jsonify({'total': total, 'entries': entries})
 

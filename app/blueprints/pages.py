@@ -1,8 +1,8 @@
 """HTML-страницы (навигация по разделам)."""
-from flask import Blueprint, render_template
+from flask import Blueprint, render_template, session
 
 from app.blueprints.weld_map3d import models
-from app.gun_view import shows_gun, shows_params
+from app.permissions import can_see_weld_params
 
 bp = Blueprint('pages', __name__)
 
@@ -16,7 +16,7 @@ def maintenance(): return render_template('maintenance.html')
 
 
 @bp.route('/defects')
-def defects_page(): return render_template('defects.html', guns=shows_gun())
+def defects_page(): return render_template('defects.html')
 
 
 @bp.route('/analytics')
@@ -29,4 +29,5 @@ def workers_page(): return render_template('workers.html')
 
 @bp.route('/explorer')
 def explorer_page():
-    return render_template('explorer.html', weld3d=bool(models()) and shows_params(), guns=shows_gun(), params=shows_params())
+    see = can_see_weld_params(session.get('dept'), bool(session.get('is_admin')))
+    return render_template('explorer.html', weld3d=bool(models()) and see)

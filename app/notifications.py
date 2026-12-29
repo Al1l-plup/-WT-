@@ -944,8 +944,6 @@ def _compose_actual(conn, worker_id):
     scope, rows = actual_for(conn, worker_id)
     site = _site_base()
     from app.tg_actions import ACT_DEPTS
-    if _dept(conn, worker_id) == 'ОТК':                  # УЗК клещи не показываем (permissions.can_see_guns)
-        rows = [{**r, 'g': None} for r in rows]
     act = _dept(conn, worker_id) in ACT_DEPTS            # WeldTeam: /d<номер> — карточка с действиями в боте
     if not rows:
         return f'✅ <b>Актуальных дефектов нет</b>\n<i>{_e(scope)}</i>'

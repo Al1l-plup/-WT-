@@ -503,23 +503,16 @@
       <button class="btn btn-ghost btn-sm" id="toggleManualBtn" style="font-size:11px">Точка не найдена в БД? Ввести вручную →</button>
     </div>
     <div id="manualRegForm" class="hidden" style="margin-top:.5rem;padding-top:.75rem;border-top:1px solid var(--border)">
-      <div style="font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:.5rem">{% if guns %}Мануальный ввод — по номеру пистолета{% else %}Мануальный ввод — если точку не нашли{% endif %}</div>
+      <div style="font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:.5rem">Мануальный ввод — по номеру пистолета</div>
       <div class="g3-reg">
-        {% if guns %}<div class="fgroup" style="margin:0">
+        <div class="fgroup" style="margin:0">
           <label class="lbl">Бренд (опц.)</label>
           <select id="manBrandSelect"><option value="">— не указан —</option></select>
         </div>
         <div class="fgroup" style="margin:0">
           <label class="lbl">Номер пистолета (G.XXX)</label>
           <input type="number" id="manGunNum" placeholder="Например: 11" min="1">
-        </div>{% else %}<div class="fgroup" style="margin:0">
-          <label class="lbl">Модель авто</label>
-          <select id="manModel"><option value="">Выберите модель...</option></select>
         </div>
-        <div class="fgroup" style="margin:0">
-          <label class="lbl">Номер точки (если видно)</label>
-          <input type="text" id="manSpot" inputmode="numeric" maxlength="20" placeholder="Например: 237">
-        </div>{% endif %}
         <div class="fgroup" style="margin:0">
           <label class="lbl">Код дефекта</label>
           <select id="manCodeInput"><option value="">Выберите код...</option></select>
@@ -533,8 +526,8 @@
         <span class="text-sm text-muted" id="manPhotoName" style="margin-left:.5rem">фото обязательно</span>
       </div>
       <div class="fgroup reg-comment">
-        <label class="lbl" for="manComment">{% if guns %}Комментарий <span class="text-muted">(необязательно)</span>{% else %}Место на кузове <span class="text-muted">(если номера точки нет)</span>{% endif %}</label>
-        <textarea id="manComment" rows="2" maxlength="500" placeholder="{% if guns %}Что увидели — попадёт в карточку дефекта{% else %}Например: левая стойка, снизу{% endif %}"></textarea>
+        <label class="lbl" for="manComment">Комментарий <span class="text-muted">(необязательно)</span></label>
+        <textarea id="manComment" rows="2" maxlength="500" placeholder="Что увидели — попадёт в карточку дефекта"></textarea>
       </div>
       <div id="manRegAlert" class="hidden mt-alert"></div>
     </div>
@@ -551,8 +544,8 @@
 
     <div class="dtabs" id="dtabs">
       <button class="dtab mine active" data-tab="mine"><span class="lng">📥 Мои входящие</span><span class="sht">Мои</span> <span class="cnt" id="c-mine">0</span></button>
-      {% if guns %}      <button class="dtab" data-tab="cases" title="Открытые карточки одного гана — отработка группой: один чек-лист, одно фото, один шильдик"><span class="lng">🧩 Кейсы по гану</span><span class="sht">Кейсы</span> <span class="cnt" id="c-cases">0</span></button>
-      {% endif %}      <button class="dtab" data-tab="all"><span class="lng">Все открытые</span><span class="sht">Все</span> <span class="cnt" id="c-all">0</span></button>
+      <button class="dtab" data-tab="cases" title="Открытые карточки одного гана — отработка группой: один чек-лист, одно фото, один шильдик"><span class="lng">🧩 Кейсы по гану</span><span class="sht">Кейсы</span> <span class="cnt" id="c-cases">0</span></button>
+      <button class="dtab" data-tab="all"><span class="lng">Все открытые</span><span class="sht">Все</span> <span class="cnt" id="c-all">0</span></button>
       <button class="dtab" data-tab="serial"><span class="lng">🔁 Серийные</span><span class="sht">Серийные</span> <span class="cnt" id="c-serial">0</span></button>
       <button class="dtab" data-tab="unresolved"><span class="lng">⚠ Не выявленные</span><span class="sht">Не выявл.</span> <span class="cnt" id="c-unres">0</span></button>
       <button class="dtab" data-tab="closed"><span class="lng">✓ Закрытые</span><span class="sht">Закрытые</span> <span class="cnt" id="c-closed">0</span></button>
@@ -979,7 +972,7 @@ function loadBoard(){
     BOARD = d;
     $('c-mine').textContent = d.open.filter(x => x.mine).length;
     $('c-all').textContent = d.open.length;
-    if (window.CaseView && $('c-cases')) $('c-cases').textContent = CaseView.count();   // кейсы с моими входящими
+    if (window.CaseView) $('c-cases').textContent = CaseView.count();   // кейсы с моими входящими
     $('c-serial').textContent = d.open.filter(x => x.is_serial).length;
     $('c-unres').textContent = d.unresolved.length;
     $('c-closed').textContent = d.closed.length;
@@ -1048,11 +1041,10 @@ function dateCell(d){
   return `<span class="lng">${esc(v)}</span><span class="sht" title="${esc(v)}">${m ? m[2] + '.' + m[1] : esc(v)}</span>`;
 }
 const _norm = v => (v == null || v === '—') ? '' : String(v);   // «—» из бэка трактуем как пусто (для поиска/сорта)
-const GUNS = !!document.getElementById('manGunNum');   // поле клещей есть в форме только у тех, кому они видны
 const COLS = [
   {k:'code',    label:'Код',       num:false, get:d=>d.problem_code||'',   cell:d=>`<b class="code">${esc(d.problem_code||'')}</b> ${flagsHtml(d)}`},
   {k:'spot',    label:'Точка',     num:true,  get:d=>d.spot_number||''},
-  ...(GUNS ? [{k:'g',       label:'G-№',       num:true,  get:d=>d.g_num||''}] : []),   // УЗК клещи не показываем
+  {k:'g',       label:'G-№',       num:true,  get:d=>d.g_num||''},
   {k:'seg',     label:'Участок',   num:false, get:d=>d.segment||''},
   {k:'brand',   label:'Бренд',     num:false, get:d=>_norm(d.brand)},
   // модель: у бренда бывает несколько (Changan — CS55/CS65, GWM — Jolion/Tank), а номер точки — внутри модели
@@ -2021,7 +2013,7 @@ function initRegistration(){
   });
   // ── Строки «точка + код»: много дефектов на одной детали — каждая точка в своём поле.
   // Код новой строки — как у первой (можно поменять); меняют код первой — за ним идут строки,
-  // где код не меняли руками. Под точкой — станция по WB (и ган, кроме УЗК). Точки разных ганов
+  // где код не меняли руками. Под точкой — ган и станция по WB. Точки разных ганов
   // можно фиксировать вместе: сервер разложит их по группам сам.
   const rowsOf = () => [...regPoints.querySelectorAll('.rp-row')];
   function fillCodes(sel){
@@ -2188,29 +2180,20 @@ function initRegistration(){
   $('toggleManualBtn').addEventListener('click', () => {
     const form = $('manualRegForm'), vis = !form.classList.toggle('hidden');
     $('toggleManualBtn').textContent = vis ? '← Скрыть мануальный ввод' : 'Точка не найдена в БД? Ввести вручную →';
-    if (vis && !GUNS && manModel.options.length < 2){   // те же модели, что в форме выше, и та же выбранная
-      [...regModelSelect.options].filter(o => o.value).forEach(o => manModel.add(new Option(o.text, o.value)));
-      manModel.value = regModelSelect.value;
-    }
-    if (vis && GUNS && manBrandSelect.options.length < 2)
+    if (vis && manBrandSelect.options.length < 2)
       fetch('/api/brands').then(r=>r.json()).then(bs => bs.forEach(b => manBrandSelect.add(new Option(b.brand, b.UniqueID))));
   });
   manPhoto.addEventListener('change', () => { manPhotoName.textContent = manPhoto.files.length ? `выбрано фото: ${manPhoto.files.length}` : MAN_HINT; });
   $('manRegBtn').addEventListener('click', () => {
-    const a = $('manRegAlert'), code = manCodeInput.value, comment = $('manComment').value.trim();
-    const num = GUNS ? manGunNum : manSpot;
-    const fields = GUNS ? {g_num: num.value.trim(), problem_code: code, comment}
-                        : {model_id: manModel.value, spot_number: num.value.trim(), problem_code: code, comment};
-    if (GUNS && (!fields.g_num || !code)){ showAlert(a, 'warn', 'Укажите пистолет и код'); return; }
-    if (!GUNS && (!fields.model_id || !code)){ showAlert(a, 'warn', 'Выберите модель и код'); return; }
-    if (!GUNS && !fields.spot_number && !comment){ showAlert(a, 'warn', 'Укажите номер точки или опишите место на кузове'); return; }
+    const a = $('manRegAlert'), gnum = manGunNum.value.trim(), code = manCodeInput.value;
+    if (!gnum || !code){ showAlert(a, 'warn', 'Укажите пистолет и код'); return; }
     if (reqPhoto && !manPhoto.files.length){ showAlert(a, 'warn', 'Приложите фото дефекта — при фиксации это обязательно'); return; }
-    submitDefect($('manRegBtn'), a, '/api/defects/register_manual', fields, manPhoto, res => {
+    submitDefect($('manRegBtn'), a, '/api/defects/register_manual', {g_num: gnum, problem_code: code, comment: $('manComment').value.trim()}, manPhoto, res => {
       showAlert(a, res.status==='success' ? 'success' : 'danger', res.message);
-      if (res.status==='success'){ num.value=''; manCodeInput.value=''; $('manComment').value=''; manPhoto.value=''; manPhotoName.textContent=MAN_HINT; loadBoard(); }
+      if (res.status==='success'){ manGunNum.value=''; manCodeInput.value=''; $('manComment').value=''; manPhoto.value=''; manPhotoName.textContent=MAN_HINT; loadBoard(); }
     });
   });
-  (GUNS ? manGunNum : manSpot).addEventListener('keydown', e => { if (e.key==='Enter') $('manRegBtn').click(); });
+  manGunNum.addEventListener('keydown', e => { if (e.key==='Enter') $('manRegBtn').click(); });
 }
 </script>
 <script src="/static/defect-cases.js?v=6"></script>

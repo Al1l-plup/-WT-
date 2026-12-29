@@ -5,7 +5,6 @@ from app.constants import NOT_DEFECT_CODES
 from app.db import get_db
 from app.defect_flow import OPEN_STATUSES
 from app.errors import api_error
-from app.gun_view import shows_gun, shows_params, strip
 from app.wb_source import (
     GUN_TRANSFORMER_NAME,
     LOST_GUNS_STATION_ID,
@@ -63,7 +62,7 @@ def get_guns(station_id):
             FROM weld_point w JOIN gun g ON g.UniqueID = w.gun_id
             WHERE w.station_id = ?
             ORDER BY g.g_num""", (station_id,)).fetchall()
-    return jsonify([strip(r) for r in rows] if shows_gun() else [])
+    return jsonify([dict(r) for r in rows])
 
 
 @bp.route('/api/parameters/<int:gun_id>')
@@ -86,8 +85,6 @@ def get_gun_by_number(g_num):
     gun = db.execute('SELECT UniqueID, g_num, gun_type as model FROM gun WHERE g_num=?', (g_num,)).fetchone()
     if not gun:
         return jsonify({'status': 'empty', 'message': f'Пистолет №{g_num} не найден'})
-    if not shows_params():                       # режимы — только WeldTeam (app/gun_view.py)
-        return jsonify({'status': 'success', 'gun': strip(gun), 'parameters': [], 'workers': []})
     params = db.execute("""
         SELECT DISTINCT p.UniqueID, COALESCE(p.mode,'?') as mode, p.pressure,
                p.squeeze_time, p.up_slope_time, p.weld_1, p.heat_1, p.cool_1,
@@ -247,10 +244,7 @@ def search_spot():
         WHERE d.spot_id=? ORDER BY d.df_date DESC, d.UniqueID DESC
     """, (rows[0]['spot_id'],)).fetchall()
     all_d = [dict(d) for d in defects]
-    data = [strip(r) for r in rows]
-    if not shows_gun():                          # УЗК не видит и номер клещей
-        data = [{k: v for k, v in r.items() if k not in ('g_num', 'gun_id')} for r in data]
-    return jsonify({'status': 'success', 'data': data,
+    return jsonify({'status': 'success', 'data': [dict(r) for r in rows],
                     'workers': [dict(w) for w in workers],
                     'open_defects':   [d for d in all_d if d['status'] in OPEN_STATUSES],
                     'closed_defects': [d for d in all_d if d['status'] == 'closed']})
@@ -265,7 +259,7 @@ def get_or_create_gun():
     db  = get_db()
     gun = db.execute('SELECT UniqueID, g_num, gun_type as model FROM gun WHERE g_num=?', (int(g_num),)).fetchone()
     if gun:
-        return jsonify({'status': 'found', 'gun': strip(gun)})
+        return jsonify({'status': 'found', 'gun': dict(gun)})
     try:
         cur = db.cursor()
         cur.execute("INSERT INTO gun (g_num, gun_type) VALUES (?, 'Ручной ввод')", (int(g_num),))

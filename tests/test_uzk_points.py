@@ -1,5 +1,4 @@
-"""УЗК: точки разных клещей одним нажатием, запись без номера клещей,
-повтор отправки без связи, «Не вышел» и итог смены."""
+"""УЗК: точки разных клещей одним нажатием, повтор отправки без связи, «Не вышел» и итог смены."""
 import json
 import sqlite3
 from datetime import date
@@ -45,7 +44,7 @@ def _uid(c):
     return c.get('/api/me').get_json()['uid']
 
 
-def test_points_of_two_guns_go_in_one_press_and_guns_are_not_named(register_client, app, db):
+def test_points_of_two_guns_go_in_one_press(register_client, app, db):
     otk = register_client(department='ОТК')
     model_id, guns = _guns(app)
     (g1, n1), (g2, n2) = list(guns.items())[:2]
@@ -56,8 +55,6 @@ def test_points_of_two_guns_go_in_one_press_and_guns_are_not_named(register_clie
     ids = [d['defect_id'] for d in r.get_json()['defects']]
     got = {x['gun_id'] for x in db.execute(f"SELECT gun_id FROM defects WHERE UniqueID IN ({','.join(map(str, ids))})")}
     assert len(ids) == 2 and got == {g1, g2}
-    text = r.get_data(as_text=True)
-    assert '"g_num"' not in text and '"gun_id"' not in text
 
 
 def test_same_send_number_is_recorded_once(register_client, app, db):

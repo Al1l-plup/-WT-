@@ -212,8 +212,7 @@ def test_nothing_found_passes_by_route_with_nameplate(people, app):
     assert r.status_code == 400 and r.get_json()['message'] == df.NAMEPLATE_MISSING      # передают — шильдик
     r = _check_plate(p['prod'], did)
     assert r.get_json()['message'] == 'Передано отделу «WeldTeam»' and _state(app, did) == ('in_review', 'WeldTeam', 0)
-    assert p['otk'].get(f'/api/defects/{did}').get_json()['claims'][0]['photo'] is False        # шильдик УЗК не показываем
-    det = p['prod'].get(f'/api/defects/{did}').get_json()
+    det = p['otk'].get(f'/api/defects/{did}').get_json()
     assert det['stages'][0]['note'] == 'Причин не нашли' and det['stages'][0]['causes'] == []
     assert det['claims'][0]['photo'] is True
 

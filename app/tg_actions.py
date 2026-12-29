@@ -169,10 +169,10 @@ def _next_prompt(conn, chat):
 
 
 def _plate_question(conn, defect_id):
-    g = conn.execute("""SELECT COALESCE(NULLIF(d.snap_g_num, 0), g.g_num)
+    g = conn.execute("""SELECT COALESCE(NULLIF(d.snap_g_num, 0), g.g_num), COALESCE(d.snap_gun_type, g.gun_type)
                         FROM defects d LEFT JOIN gun g ON g.UniqueID = d.gun_id WHERE d.UniqueID=?""",
                      (defect_id,)).fetchone()
-    gun = f' G.{g[0]}' if g and g[0] else ''        # тип клещей видит только WeldTeam (app/gun_view.py)
+    gun = (f' G.{g[0]}' + (f' ({_e(g[1])})' if g[1] else '')) if g and g[0] else ''
     return (f'Сфотографируйте <b>шильдик сварочного пистолета{gun}</b> и пришлите фото сюда: 📎 → Камера.\n'
             'Без фото передать дальше нельзя.')
 

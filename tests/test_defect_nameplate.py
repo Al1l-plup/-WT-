@@ -106,12 +106,10 @@ def test_pass_with_nameplate_is_recorded_and_shown(register_client, app):
         c = con.execute('SELECT * FROM defect_claim WHERE defect_id=?', (did,)).fetchone()
     assert c['stage_id'] == stage and c['dept'] == 'Производство' and c['released_at']
     assert c['nameplate_path'] in _plates(app)                            # файл — в uploads/nameplates
-    det = prod.get(f'/api/defects/{did}').get_json()
+    det = otk.get(f'/api/defects/{did}').get_json()
     assert det['claims'] == [{'id': c['UniqueID'], 'stage_id': stage, 'by': 'Шильдиков Е.', 'at': c['claimed_at'],
                               'released_at': c['released_at'], 'photo': True, 'purged': False}]
-    assert otk.get(f'/api/defects/claim/{c["UniqueID"]}/nameplate').status_code == 403
-    assert otk.get(f'/api/defects/{did}').get_json()['claims'][0]['photo'] is False   # УЗК клещи не показываем
-    img = prod.get(f'/api/defects/claim/{c["UniqueID"]}/nameplate')
+    img = otk.get(f'/api/defects/claim/{c["UniqueID"]}/nameplate')
     assert img.status_code == 200 and img.data == NAMEPLATE_JPEG
     # фото шильдика — не фото дефекта: в общем списке фото его нет, удалить его нельзя
     assert det['photos'] == []
@@ -243,10 +241,10 @@ def test_nameplate_file_removed_after_serial_window_mark_stays(register_client, 
         c = con.execute("""SELECT UniqueID, nameplate_path, nameplate_purged_at FROM defect_claim
                            WHERE defect_id=? AND dept='Производство'""", (old,)).fetchone()
     assert c['nameplate_path'] is None and c['nameplate_purged_at']
-    det = prod.get(f'/api/defects/{old}').get_json()
+    det = otk.get(f'/api/defects/{old}').get_json()
     assert det['claims'][0]['photo'] is False and det['claims'][0]['purged'] is True    # Производство: отметка
     assert det['claims'][1]['photo'] is False and det['claims'][1]['purged'] is False   # WeldTeam закрыл: снимка не было
-    assert prod.get(f'/api/defects/claim/{c["UniqueID"]}/nameplate').status_code == 404
+    assert otk.get(f'/api/defects/claim/{c["UniqueID"]}/nameplate').status_code == 404
 
 
 def test_purge_keeps_reopened_and_unfinished(app):
@@ -316,10 +314,7 @@ def test_card_shows_gun_type_next_to_g(register_client, app):
                                    'ORDER BY g_num LIMIT 1').fetchone()
     otk = register_client(department='ОТК')
     did = _reg(otk, g_num)
-    assert 'g_num' not in otk.get(f'/api/defects/{did}').get_json()['defect']       # УЗК клещи не показываем
-    d = register_client(department='ИТО').get(f'/api/defects/{did}').get_json()['defect']
-    assert d['g_num'] == g_num and 'gun_type' not in d                              # тип видит только WeldTeam
-    d = register_client(department='WeldTeam').get(f'/api/defects/{did}').get_json()['defect']
+    d = otk.get(f'/api/defects/{did}').get_json()['defect']
     assert d['g_num'] == g_num and d['gun_type'] == gtype
     html = (ROOT / 'app' / 'templates' / 'defects.html').read_text(encoding='utf-8')
     assert "const gunLabel = d => d.g_num ? 'G.' + d.g_num + (d.gun_type ? ' · ' + d.gun_type : '') : '';" in html

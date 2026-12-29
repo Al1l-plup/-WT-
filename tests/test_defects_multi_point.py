@@ -117,7 +117,7 @@ def test_deleting_photo_of_one_point_keeps_the_others(register_client, app):
 
 
 def test_points_on_different_guns_are_split_by_gun(register_client, app):
-    """УЗК клещей не видит: точки разных ганов сервер сам делит, у каждого дефекта свой ган."""
+    """Точки разных ганов сервер сам делит, у каждого дефекта свой ган."""
     otk = register_client(department='ОТК')
     model_id, guns = _guns(app)
     (g1, n1), (g2, n2) = list(guns.items())[:2]
@@ -182,13 +182,12 @@ def test_only_uzk_registers_several_points(register_client, app):
 
 
 def test_spot_check_tells_gun_for_the_form(register_client, app):
-    otk, ito = register_client(department='ОТК'), register_client(department='ИТО')
+    otk = register_client(department='ОТК')
     model_id, guns = _guns(app)
     gun, nums = list(guns.items())[0]
-    j = ito.get(f'/api/defects/spot_check?model_id={model_id}&spot={nums[0]}').get_json()
+    j = otk.get(f'/api/defects/spot_check?model_id={model_id}&spot={nums[0]}').get_json()
     assert j['found'] is True and j['gun_id'] == gun and j['gun'].startswith('G.')
-    assert 'gun' not in otk.get(f'/api/defects/spot_check?model_id={model_id}&spot={nums[0]}').get_json()
-    missing = ito.get(f'/api/defects/spot_check?model_id={model_id}&spot=987654').get_json()
+    missing = otk.get(f'/api/defects/spot_check?model_id={model_id}&spot=987654').get_json()
     assert missing['found'] is False and missing['gun_id'] is None
     assert otk.get('/api/defects/spot_check?model_id=x&spot=1').status_code == 400
     assert otk.get(f'/api/defects/spot_check?model_id={model_id}&spot=').status_code == 400

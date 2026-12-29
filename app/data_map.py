@@ -71,7 +71,7 @@ ABOUT = {
         'group': 'refs',
         'source': 'Вставка из Excel или вручную: одна строка — одна программа сварки.',
         'edit': 'Уставки («Режим», «Ток 1», «Ток 2», «Давление (N)»…) и «Клещи (G)», к которым программа относится.',
-        'who': 'WeldTeam',
+        'who': 'WeldTeam, ИТО',
         'note': 'Программа привязывается к пистолетам через колонку «Клещи (G)».',
         'feeds': [
             ('/maintenance', 'При замере: режимы на выбор — программы с этим «Клещи (G)»; замер сравнивается '
@@ -84,7 +84,7 @@ ABOUT = {
         'group': 'facts',
         'source': 'Вкладка ТО → «Ввести ТО» (замеры мастера).',
         'edit': 'Только исправление ошибки ввода: дата, пистолет, сотрудник, замеры. Всё пишется в Журнал.',
-        'who': 'WeldTeam',
+        'who': 'WeldTeam, ИТО',
         'note': 'Станция в записи — та, что была в момент ТО; правка WB старые записи не двигает.',
         'feeds': [
             ('/maintenance', 'История и аналитика ТО, выполнение плана.'),
@@ -147,42 +147,6 @@ ABOUT = {
     },
 }
 
-# То же для УЗК, которым клещи не показываем (app/gun_view.py): только отличия от GROUPS и ABOUT.
-GROUPS_NO_GUNS = {
-    'source': 'Weld Balance: откуда сайт берёт станцию точки.',
-    'refs': 'Перечень оборудования (Excel цеха) — вставка из Excel или вручную.',
-    'facts': 'Вводятся на вкладке Дефекты; здесь — только исправление ошибок ввода.',
-}
-ABOUT_NO_GUNS = {
-    'weld_balance': {
-        'edit': 'Точки сварки: «Модель (код)», «№ точки», «Станция», детали и толщины.',
-        'note': 'WB — эталон: станция точки на всём сайте берётся только отсюда.',
-        'feeds': [
-            ('/defects', 'Регистрация по модели и № точки: «Станция» берётся из строки WB с этой «Модель (код)» '
-                         '+ «№ точки». Станция запоминается в дефекте и потом не меняется.'),
-            ('/explorer', 'Карточка точки: детали, толщины, станция.'),
-            ('/reconciliation', 'Строки без «Станции», точка на двух станциях, станция, которой нет в справочнике.'),
-            ('/', 'Плитка «Точек сварки».'),
-        ],
-    },
-    'equipment': {
-        'edit': 'Оборудование цеха как в Excel: «ID», «Наименование», «Тип», «Бренд», «Участок», '
-                '«Станция», «Категория» и т.д.',
-        'note': '«Станция (по Перечню)» — справочно, дефекты работают по станции из WB.',
-        'feeds': [],
-    },
-    'defects': {
-        'edit': 'Только исправление ошибки ввода: дата, код, причина, решение. Всё пишется в Журнал.',
-        'note': 'Станция дефекта запомнена при регистрации — как было в тот день; правка WB её не меняет.',
-        'feeds': [
-            ('/defects', 'Доска дефектов и «Мои входящие».'),
-            ('/analytics', 'Графики по станциям, кодам и сериям.'),
-            ('/explorer', 'История дефектов точки и станции.'),
-            ('/', 'Плитка «Открытых дефектов».'),
-        ],
-    },
-}
-
 _TAB_TITLES = {path: label for path, _area, label in PAGES}
 
 
@@ -191,29 +155,17 @@ def about_key(doc_id: str) -> str:
     return 'weld_balance' if doc_id.startswith('weld_balance_') else doc_id
 
 
-def groups(guns: bool = True) -> list[dict]:
-    """Группы вкладок Редактора; guns=False — без слов о клещах."""
-    return [{'key': k, 'title': t, 'about': a if guns else GROUPS_NO_GUNS.get(k, a)} for k, t, a in GROUPS]
-
-
-def _about(key: str, guns: bool, params: bool = True) -> dict:
-    a = ABOUT[key] if guns else {**ABOUT[key], **ABOUT_NO_GUNS.get(key, {})}
-    # вкладку «ТО» и режимы сварки видит только WeldTeam (permissions.can_see_weld_params)
-    return a if params else {**a, 'feeds': [(h, w.replace('номер, тип клещей и трансформатор', 'номер и трансформатор'))
-                                            for h, w in a['feeds'] if h != '/maintenance']}
-
-
-def about(doc_id: str, guns: bool = True, params: bool = True) -> dict | None:
+def about(doc_id: str) -> dict | None:
     """Пояснение к документу для баннера: ссылки на вкладки — с их названиями на сайте."""
-    if about_key(doc_id) not in ABOUT:
+    a = ABOUT.get(about_key(doc_id))
+    if not a:
         return None
-    a = _about(about_key(doc_id), guns, params)
     return {**{k: v for k, v in a.items() if k != 'feeds'},
             'feeds': [{'href': href, 'tab': _TAB_TITLES.get(href, href), 'what': what}
                       for href, what in a['feeds']]}
 
 
-def site_map(docs: dict, guns: bool = True, params: bool = True) -> list[dict]:
+def site_map(docs: dict) -> list[dict]:
     """«Карта данных»: для каждой вкладки сайта — какие документы её питают и чем.
 
     docs — результат documents.get_documents(). Порядок — по группам (эталон → справочники →
@@ -228,7 +180,7 @@ def site_map(docs: dict, guns: bool = True, params: bool = True) -> list[dict]:
     for href in SITE_TABS:
         items = [{'docs': by_key[k], 'doc_title': 'Weld Balance' if k == 'weld_balance' else by_key[k][0]['title'],
                   'what': what}
-                 for k in keys for f_href, what in _about(k, guns, params)['feeds'] if f_href == href]
+                 for k in keys for f_href, what in ABOUT[k]['feeds'] if f_href == href]
         if items:
             out.append({'href': href, 'tab': _TAB_TITLES.get(href, href), 'items': items})
     return out
