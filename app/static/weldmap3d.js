@@ -21,8 +21,8 @@ const UNITS = ['FR', 'DP', 'FF', 'RF', 'WHL', 'WHR', 'BSL', 'BSR', 'ROOF', 'RP']
 const LOOK = {FR: [-.3, 0, 1], DP: [-.5, .1, .9], FF: [-.4, .2, .9], RF: [.4, .2, .9], WHL: [.2, -1, .3], WHR: [.2, 1, .3],
               BSL: [-.25, -1, .25], BSR: [-.25, 1, .25], ROOF: [-.3, -.3, 1], RP: [1, .2, .3]};
 const DEPT = {'ОТК': 'УЗК'};
-const C = {plain: '#2a78d6', b: '#1d1f24', pick: '#e0670c', gun: '#7b3fe4', bad: '#d32020', dim: '#a3a7ac'};
-// раскраска по толщине: [от, до мм, цвет]. Красного нет — он только у дефектов; точки на ней чёрные, «В» — белые
+const C = {plain: '#2a78d6', b: '#1d1f24', pick: '#e0670c', gun: '#7b3fe4', bad: '#d32020', gap: '#d32020', dim: '#a3a7ac'};
+// раскраска по толщине: [от, до мм, цвет]. Красного нет — он только у дефектов и точек без станции или пистолета; точки на ней чёрные, «В» — белые
 const C_TH = {...C, gun: '#1d1f24', plain: '#1d1f24', b: '#ffffff'};
 const SCALE = [[.7, .7, '#ffe04a'], [.8, .8, '#b3dc3f'], [.9, 1, '#55c46a'], [1.2, 1.3, '#27b3a6'], [1.4, 1.5, '#3a93dc'], [1.6, 1.8, '#6a6bd8'], [2, 2.3, '#a857c4'], [2.5, 3.5, '#8a5636']];
 // третий вид — сумма листов в точке: те же цвета, свои границы
@@ -53,6 +53,7 @@ let FREQ = null;                                                            // �
 let SHOW = new Map();                                                       // узел → 2 целиком, 1 прозрачный, нет — скрыт
 const picked = new Map();                           // место точки → код вида дефекта
 let KINDS = [];                                    // виды дефектов, частые сверху: [{code, name}]
+let gapOnly = false;                               // показаны только точки, у которых в Weld Balance нет станции или пистолета
 let part = '', MINE = [];                          // парт УЗК: '' — все, 'm' — мои на сегодня (если их несколько), '0' — вне партов, иначе номер
 // участок станции: FF2-10 → FF. Свои участки у EC и OTR не показываем: EC варят на FF, OTR — на боковинах (BS)
 const AREAS = ['FF', 'RF', 'BS', 'WH', 'UB', 'MB'], JOIN = {EC: 'FF', OTR: 'BS'};
@@ -152,7 +153,8 @@ function bodyHit(x, y){                                            // детал
 const thText = t => t > 0 ? num(t) + ' мм' : t < 0 ? 'крепёж' : 'толщина: нет данных';
 const ptText = p => p.t ? p.t.map(num).join(' + ') + (packs ? ' = ' + num(p.tot) : '') + ' мм' : '';
 
-// точки: big=0 — не показана, 1 — обычная, 1.2 — проверена (зелёный ободок, вид «Сумма толщин»), 2 — дефект или выбрана
+// точки: big=0 — не показана, 1 — обычная, 1.3 — нет станции или пистолета, 2 — дефект или выбрана
+// Точка — цветное кольцо с прозрачной серединой: за ней видно деталь. В «Сумме толщин» цвет точки и есть данные, там середина плотнее.
 // Закрыта ли точка, решает её центр: глубина металла из отдельного прохода (dep) ближе точки больше чем на 20 мм.
 // Видимая точка рисуется целым кружком, закрытая — никак, без половинок на краях деталей.
 const VS = `attribute vec3 color;attribute float idx;attribute float big;attribute float unit;uniform vec3 sh[10];uniform float px,lo,own,occ;uniform highp sampler2D dep;uniform vec2 nf,tx;varying vec3 vC,vI;varying float vB;
@@ -161,17 +163,17 @@ void main(){vec4 p=modelViewMatrix*vec4(position+sh[int(unit+.5)],1.);gl_Positio
 if(occ>.5){vec2 u=gl_Position.xy/gl_Position.w*.5+.5;cut=-p.z-20.;
 shut=hit(u)+hit(u+vec2(tx.x,0.))+hit(u-vec2(tx.x,0.))+hit(u+vec2(0.,tx.y))+hit(u-vec2(0.,tx.y))>2.5;}
 p.xyz*=1.-min(300.,-p.z*.3)/max(200.,length(p.xyz));gl_Position=projectionMatrix*p;
-float s=clamp(px*22./-p.z,lo,px*.022);if(big>1.5)s=max(s*1.5,lo*2.6);gl_PointSize=s;vB=big;vC=color;
+float s=clamp(px*16./-p.z,lo,px*.015);if(big>1.5)s=max(s*1.5,lo*2.3);else if(big>1.1)s=max(s*1.2,lo*1.5);gl_PointSize=s;vB=big;vC=color;
 vI=vec3(mod(idx+1.,256.),floor((idx+1.)/256.),0.)/255.;if(shut||big<.5||own>.5&&big<1.5)gl_Position=vec4(9.,9.,9.,1.);}`;
 const FS = `uniform float pick,tot;varying vec3 vC,vI;varying float vB;
 void main(){float r=length(gl_PointCoord*2.-1.);if(r>1.)discard;if(pick>.5){gl_FragColor=vec4(vI,1.);return;}
-bool done=vB>1.1&&vB<1.3;vec3 rim=done?vec3(.008,.24,.06):vec3(tot>.5&&vB<1.5||vC.r*vC.g*vC.b>.9?.015:1.);float e=done?.52:tot>.5&&vB<1.5?.78:.72;
-gl_FragColor=vec4(mix(vC,rim,smoothstep(e,e+.08,r)),1.);
+bool sum=tot>.5&&vB<1.1;vec3 rim=sum?vec3(.015):vC;float ring=smoothstep(.62,.72,r);
+gl_FragColor=vec4(mix(vC,rim,ring),mix(sum?.75:.18,1.,ring)*(1.-smoothstep(.92,1.,r)));
 #include <colorspace_fragment>
 }`;
 const U0 = {px: {value: 800}, lo: {value: 5}, pick: {value: 0}, tot: {value: 0}, own: {value: 0}, occ: {value: 1}, dep: {value: null}, nf: {value: new THREE.Vector2(cam.near, cam.far)}, tx: {value: new THREE.Vector2()}, sh: {value: SH}};
 // точку закрыл металл — её не видно; увидеть всё можно кнопкой «Насквозь»
-const mFront = new THREE.ShaderMaterial({vertexShader: VS, fragmentShader: FS, uniforms: U0, transparent: true});
+const mFront = new THREE.ShaderMaterial({vertexShader: VS, fragmentShader: FS, uniforms: U0, transparent: true, depthWrite: false});       // сквозь середину видно и соседнюю точку
 const pg = new THREE.BufferGeometry(), front = new THREE.Points(pg, mFront);
 front.renderOrder = 6; front.frustumCulled = false;
 S.add(front);
@@ -233,23 +235,23 @@ const kindOf = p => {
   if (GUN) return !GUN.set.has(p.i) ? '' : gunBad().has(p.i) ? 'bad' : 'gun';
   if (FREQ) return FREQ.n.has(p.i) && inPart(p) ? 'bad' : p.i === sel ? 'plain' : '';
   if (REC && picked.has(p.i)) return 'pick';
-  if (REC || VIEW) return (!area || p.area === area) && (!station || p.station === station) && inPart(p) ? (VIEW && bads().has(p.i) ? 'bad' : p.b ? 'b' : 'plain') : '';
+  if (REC || VIEW) return (!area || p.area === area) && (!station || p.station === station) && (!gapOnly || p.gap) && inPart(p) ? (VIEW && bads().has(p.i) ? 'bad' : p.gap ? 'gap' : p.b ? 'b' : 'plain') : '';
   return BYPT.has(p.i) && inPart(p) ? 'bad' : p.i === sel ? 'plain' : '';
 };
 // в виде «Сумма толщин» выбранный цвет шкалы оставляет только свои точки
 const stateOf = p => {
   let s = kindOf(p);
   if (packs && !s && !REC && !VIEW && !GUN && SHOW.has(p.unit) && inPart(p)) s = 'plain';      // «Сумма толщин» — по всем точкам
-  return !packs || !thOnly || s === 'bad' || s === 'pick' || p.i === sel || thOnly === (bandSum(p.tot) || 'no') ? s : '';
+  return !packs || !thOnly || s === 'bad' || s === 'gap' || s === 'pick' || p.i === sel || thOnly === (bandSum(p.tot) || 'no') ? s : '';
 };
 function paint(){
   const col = pg.attributes.color, big = pg.attributes.big, c = new THREE.Color();
   P.forEach((p, i) => {
     const s = stateOf(p);
-    const own = packs && s && s !== 'bad' && s !== 'pick';
+    const own = packs && s && s !== 'bad' && s !== 'gap' && s !== 'pick';
     c.set(own ? (bandSum(p.tot) || [0, 0, NODATA])[2] : (thick ? C_TH : C)[s] || C.dim);
     col.setXYZ(i, c.r, c.g, c.b);
-    big.setX(i, !s ? 0 : s === 'plain' || s === 'b' ? (i === sel ? 2 : 1) : 2);
+    big.setX(i, !s ? 0 : i === sel ? 2 : s === 'plain' || s === 'b' ? 1 : s === 'gap' && !gapOnly ? 1.3 : 2);
   });
   col.needsUpdate = big.needsUpdate = true;
   dirty();
@@ -286,7 +288,7 @@ function draw(){
   sun.position.copy(cam.position).add(new THREE.Vector3(0, 0, 2500));
   sun.target.position.copy(ctl.target);
   lens();
-  U0.px.value = H * R.getPixelRatio() * 1.6; U0.lo.value = (packs ? 8 : 5.6) * R.getPixelRatio(); U0.tot.value = packs ? 1 : 0;
+  U0.px.value = H * R.getPixelRatio() * 1.6; U0.lo.value = (packs ? 7 : 5) * R.getPixelRatio(); U0.tot.value = packs ? 1 : 0;
   depth();
   glow.visible = !!FREQ;
   shades.visible = !glass && cam.position.z > GROUND + 200;
@@ -403,7 +405,7 @@ async function freq(days){
   const n = new Map(Object.entries(d.pts).map(([i, v]) => [+i, v]));
   if (packs) look('');
   if (!FREQ) freqGlass = glass;
-  if (area || station){ area = station = ''; stations(); }             // дефекты показываем на всём кузове
+  if (area || station || gapOnly){ area = station = ''; gapOnly = false; stations(); }             // дефекты показываем на всём кузове
   FREQ = {n, days, total: d.total, off: d.off, max: Math.max(1, ...n.values())};
   const a = pg.attributes.heat;
   P.forEach((p, i) => a.setX(i, inPart(p) ? n.get(i) || 0 : 0));
@@ -434,6 +436,21 @@ $('bad').onclick = () => {
   if (FREQ){ $('freq').onclick(); bad = true; } else bad = !bad;
   $('bad').setAttribute('aria-pressed', bad);
   closeCard(); missing(); pickUnits(); paint();
+};
+
+// точки, у которых в Weld Balance нет станции или пистолета: кнопка оставляет на кузове только их
+function gapBar(){
+  const n = P.filter(p => p.gap && inPart(p)).length;
+  if (!n) gapOnly = false;                         // последнюю такую точку исправили в Weld Balance
+  $('gap').hidden = !VIEW || !n;
+  $('gap').textContent = `Без станции или гана: ${n}`;
+  $('gap').setAttribute('aria-pressed', gapOnly);
+}
+$('gap').onclick = () => {
+  if (GUN) gunOff();
+  if (FREQ) $('freq').onclick();
+  gapOnly = !gapOnly; only = '';
+  gapBar(); closeCard(); pickUnits(); paint();
 };
 
 let atHome = false;                                // кузов вписан целиком и его не крутили: открылась карточка — вписываем заново
@@ -481,12 +498,12 @@ function seen(own){                                // own — только вы�
   const w = Math.round(W / 1.5), h = Math.round(H / 1.5), px = U0.px.value, lo = U0.lo.value;
   RT.setSize(w, h); lens(); depth();
   U0.px.value = h * 1.6; U0.lo.value = 5; U0.pick.value = 1; U0.own.value = own ? 1 : 0;
-  body.visible = shades.visible = glow.visible = false; mFront.blending = THREE.NoBlending;
+  body.visible = shades.visible = glow.visible = false; mFront.blending = THREE.NoBlending; mFront.depthWrite = true;
   R.setRenderTarget(RT); R.setClearColor(0, 0); R.clear(); R.render(S, cam);
   const a = new Uint8Array(w * h * 4);
   R.readRenderTargetPixels(RT, 0, 0, w, h, a);
   R.setRenderTarget(null); field();
-  body.visible = true; mFront.blending = THREE.NormalBlending;
+  body.visible = true; mFront.blending = THREE.NormalBlending; mFront.depthWrite = false;
   U0.px.value = px; U0.lo.value = lo; U0.pick.value = U0.own.value = 0;
   const out = new Set();
   for (let i = 0; i < a.length; i += 4) if (a[i + 3]) out.add(a[i] + a[i + 1] * 256 - 1);
@@ -510,7 +527,7 @@ function labels(full){
   let k = 0;
   const [top, bot] = pad(), boxes = [];
   const near = cam.position.distanceTo(ctl.target) < 2600;
-  const own = (GUN ? [...gunBad().keys()] : REC ? [...picked.keys()] : FREQ ? [...FREQ.n.keys()] : [...bads().keys()].filter(i => stateOf(P[i]))).filter(i => SHOW.has(P[i].unit));
+  const own = (GUN ? [...gunBad().keys()] : gapOnly ? P.filter(p => p.gap && stateOf(p)).map(p => p.i) : REC ? [...picked.keys()] : FREQ ? [...FREQ.n.keys()] : [...bads().keys()].filter(i => stateOf(P[i]))).filter(i => SHOW.has(P[i].unit));
   if (sel >= 0 && !own.includes(sel)) own.push(sel);
   const now = performance.now();
   if (!own.length) ownSeen = new Set();
@@ -670,9 +687,10 @@ cv.addEventListener('pointermove', e => {
 });
 cv.addEventListener('pointerleave', () => { hover = null; tip.hidden = true; });
 function closeCard(){ sel = -1; $('card').hidden = true; document.body.classList.remove('oncard'); paint(); requestAnimationFrame(refit); }
+const twin = p => P.some(q => q.no === p.no && q.i !== p.i);      // номер стоит на кузове в двух местах: различаем их станцией карты УЗК
 function ask(list){
   sel = -1;
-  card(`<h2>Какая точка?</h2><div class="row">${list.map(p => `<button class="b" data-i="${p.i}">${esc(p.no)} · ${esc(p.station)}${picked.has(p.i) ? ' ✓' : ''}</button>`).join('')}</div>`);
+  card(`<h2>Какая точка?</h2><div class="row">${list.map(p => `<button class="b" data-i="${p.i}">${esc(p.no)} · ${esc(twin(p) ? p.place : p.station || 'нет станции')}${picked.has(p.i) ? ' ✓' : ''}</button>`).join('')}</div>`);
   $('card').querySelectorAll('[data-i]').forEach(b => { b.onclick = () => choose(P[+b.dataset.i]); });
   paint();
 }
@@ -692,11 +710,17 @@ const defectHtml = d => `<h2>${esc(d.code)}${d.name ? ' · ' + esc(d.name) : ''}
 $('card').addEventListener('click', e => { const a = e.target.closest('[data-d]'); if (a && host){ e.preventDefault(); host.openDefect(+a.dataset.d); } });
 const INFO = new Map(), LIVE = 1000;      // место точки → ответ сервера; данные могли измениться, поэтому каждый раз берём заново
 let more = false;                                  // «Подробнее» открыто — так и остаётся для следующих точек
+// ответ сервера о точке; строку Weld Balance поправили — меняется и сама точка на кузове
+function took(p, d){
+  INFO.set(p.i, {d, at: performance.now()});
+  if (JSON.stringify(d.wb) === JSON.stringify(p.wb)) return;
+  takeWb(p, d.wb); stations(); paint();
+}
 async function pointInfo(p){
   const c = INFO.get(p.i);
   if (c && performance.now() - c.at < LIVE) return c.d;
   const d = await get(`/defects/3d/point.json?m=${encodeURIComponent(MODEL)}&p=${p.i}`, 'json');
-  INFO.set(p.i, {d, at: performance.now()});
+  took(p, d);
   return d;
 }
 // листы в масштабе толщины, между ними ядро сварки
@@ -718,23 +742,32 @@ function cycle(w){
 const fact = (v, name) => `<div><b>${v}</b><span>${name}</span></div>`;
 const bare = s => String(s).replace(/[\s-]/g, '');      // «WH2-L10» и «WH2 L-10» — одна станция
 const gunNo = n => 'G.' + String(n).padStart(3, '0');
+// клещи точки — всем отделам; параметры сварки сервер присылает только WeldTeam (weldHtml)
+const GAP = {none: 'Точки нет в Weld Balance: станция и пистолет не указаны', station: 'В Weld Balance не указана станция',
+             gun: 'В Weld Balance не указан пистолет', both: 'В Weld Balance не указаны станция и пистолет'};
+function gunsHtml(p){
+  if (WBOFF) return '<p>Данные Weld Balance не загрузились: станция и листы с карты УЗК</p>';
+  const list = p.guns.map(x => {
+    const n = P.filter(q => q.guns.some(y => y.g === x.g)).length;
+    return `<div class="gun"><button data-g="${x.g}" aria-label="Показать все точки клещей ${gunNo(x.g)}"><b>${gunNo(x.g)}</b> ${esc(x.type)}<em>${n} ${plural(n, 'точка', 'точки', 'точек')} ›</em></button>${x.known ? '' : '<span>В Перечне этого пистолета нет</span>'}</div>`;
+  }).join('');
+  return list ? `<section>${list}</section>` : p.gap ? '' : `<p>Пистолет в Weld Balance не указан${p.wb && p.wb.kind ? ', тип сварки ' + esc(p.wb.kind) : ''}</p>`;
+}
 function weldHtml(p, w){
   const main = [w.heat_1 ? fact(`${w.heat_1} А`, 'Ток 1') : '', w.heat_2 ? fact(`${w.heat_2} А`, w.heat_1 ? 'Ток 2' : 'Ток') : '', w.pressure ? fact(`${Math.round(w.pressure / 10)} daN`, 'Давление') : '', w.weld_2 && !more ? fact(`${w.weld_2} мс`, 'Сварка') : ''].join('');
-  const gun = w.gun ? `<div class="gun"><button data-g="${w.gun}"${w.points ? '' : ' disabled'} aria-label="Показать все точки клещей ${gunNo(w.gun)}"><b>${gunNo(w.gun)}</b> ${esc(w.gun_type || '')}<em>${w.points} ${plural(w.points, 'точка', 'точки', 'точек')} ›</em></button>${w.station && bare(w.station) !== bare(p.station) ? `<span>Клещи записаны на станции ${esc(w.station)}</span>` : ''}</div>` : '';
+  const gun = w.gun && !p.guns.some(x => x.g === w.gun) ? `<p>Параметры записаны для ${gunNo(w.gun)}</p>` : '';
   const full = more ? cycle(w) + `<p>${[w.mode ? 'Режим ' + esc(w.mode) : '', w.turn ? 'К.Тр. ' + num(w.turn) : '', w.since ? 'с ' + day(w.since) : ''].filter(Boolean).join(' · ')}</p>` : '';
   return `<section>${gun}<div class="facts">${main}</div>${full}</section>`;
 }
 // one — дефект, ради которого открыли карту: он в карточке первым, даже если уже закрыт
 function pointCard(p, one){
-  // станция и толщина — из Weld Balance; в базе точки ещё нет — с карты УЗК. Расхождение видно словами
-  const wbSt = d => d && d.wb && d.wb.station && bare(d.wb.station) !== bare(p.station) ? d.wb.station : '';
-  const headOf = d => { const other = wbSt(d); return `<h2>№ ${esc(p.no)}</h2><div class="tags"><span>${esc(p.area)}</span>${other || p.station !== p.area ? `<span>${esc(other || p.station)}</span>` : ''}${p.parts.length ? `<span>парт ${p.parts.join(', ')}</span>` : ''}${p.b ? '<span class="dark">В</span>' : ''}</div>${other ? `<p>На карте УЗК станция ${esc(p.station)}, в Weld Balance ${esc(other)}</p>` : ''}`; };
-  const stackOf = d => {
-    const base = d && d.wb && d.wb.t, t = base || p.t, sum = a => num(Math.round(a.reduce((x, y) => x + y, 0) * 10) / 10);
+  // станция и толщина — из Weld Balance. Расхождение с картой УЗК видно словами
+  const headOf = () => { const st = p.station; return `<h2>№ ${esc(p.no)}</h2><div class="tags"><span>${esc(p.area)}</span>${st && st !== p.area ? `<span>${esc(st)}</span>` : ''}${p.parts.length ? `<span>парт ${p.parts.join(', ')}</span>` : ''}${p.b ? '<span class="dark">В</span>' : ''}</div>${p.gap ? `<p class="gap">${GAP[p.gap]}</p>` : ''}${bare(st) !== bare(p.place) ? `<p>На карте УЗК станция ${esc(p.place)}${st ? ', в Weld Balance ' + esc(st) : ''}</p>` : ''}`; };
+  const stackOf = () => {
+    const t = p.t, map = p.map.t, sum = a => num(Math.round(a.reduce((x, y) => x + y, 0) * 10) / 10);
     if (!t) return '<p>Толщины листов: нет данных</p>';
-    const differs = base && p.t && base.map(num).join() !== p.t.map(num).join();
     return `<div class="stack">${stackSvg(t)}<div><b>${sum(t)} мм</b><span>${t.length} ${plural(t.length, 'лист', 'листа', 'листов')}</span></div></div>`
-      + (differs ? `<p>На карте УЗК листы ${p.t.map(num).join(' и ')} мм, показаны данные Weld Balance</p>` : '');
+      + (map && t.map(num).join() !== map.map(num).join() ? `<p>На карте УЗК листы ${map.map(num).join(' и ')} мм, показаны данные Weld Balance</p>` : '');
   };
   let choice = false;                               // вместо данных точки — плитки видов дефекта
   const kinds = (d, bad) => {
@@ -749,9 +782,9 @@ function pointCard(p, one){
     const list = d ? d.defects : one ? [] : BYPT.get(p.i) || [], now = one ? [one, ...list.filter(v => v.id !== one.id)] : list;
     const n = d ? d.closed - (one && one.status === 'closed' ? 1 : 0) : 0;
     const dz = now.length ? `<div class="bads">${now.map(v => defectRow(v, v === one)).join('')}</div>` : d ? '<p class="good">Текущих дефектов нет</p>' : '';
-    card(`${headOf(d)}<div class="body">${stackOf(d)}
+    card(`${headOf()}<div class="body">${stackOf()}${gunsHtml(p)}
       ${dz}${n ? `<p>Закрыто раньше: ${n}</p>` : ''}
-      ${bad ? '<p>Данные точки не загрузились</p>' : !PARAMS ? '' : !d ? '<div class="facts wait"><div></div><div></div><div></div></div>' : d.weld.length ? d.weld.map(w => weldHtml(p, w)).join('') : '<p>Клещи и режим: нет данных на сайте</p>'}
+      ${bad ? '<p>Данные точки не загрузились</p>' : !PARAMS ? '' : !d ? '<div class="facts wait"><div></div><div></div><div></div></div>' : d.weld.length ? d.weld.map(w => weldHtml(p, w)).join('') : '<p>Параметры сварки: нет данных на сайте</p>'}
       ${p.approx ? '<p>Место на кузове примерное, сверьте номер</p>' : ''}</div><div class="row">${rec()}<button class="b" id="more" aria-expanded="${more}">${more ? 'Короче' : 'Подробнее'}</button></div>`);
     $('card').classList.toggle('full', PARAMS && more);
     if ($('kind')) $('kind').onclick = () => { choice = true; show(d, bad); };      // точка с видом уйдёт в форму по «Готово»
@@ -775,7 +808,7 @@ function bar(){
   $('ok').textContent = picked.size ? `Готово · ${picked.size}` : any ? 'Готово' : 'Выберите точку';
 }
 $('ok').onclick = () => {
-  if (host) host.picked([...picked].map(([i, code]) => ({no: P[i].no, station: P[i].station, code, twin: P.some(q => q.no === P[i].no && q.i !== i)})));
+  if (host) host.picked([...picked].map(([i, code]) => ({no: P[i].no, station: P[i].place, code, twin: twin(P[i])})));
 };
 $('back').addEventListener('click', e => { if (host){ e.preventDefault(); host.close(); } });
 // ── кнопки ───────────────────────────────────────────────────────────────────
@@ -829,12 +862,13 @@ function stations(){
   for (const p of P) if (inPart(p)) for (const k of [p.area, '=' + p.station]) n.set(k, (n.get(k) || 0) + 1);
   if (area && !n.get(area)) area = station = '';
   if (station && !n.get('=' + station)) station = '';
+  gapBar();
   const out = P.filter(p => !p.parts.length).length, chip = (attr, on, text, k, name) =>
     `<button class="chip" ${attr} aria-pressed="${on}"${k ? '' : ' disabled'} aria-label="${esc(name)}: ${k || 0}"><b>${esc(text)}</b><small>${k || 0}</small></button>`;
   row.classList.toggle('in', !!area);
   row.innerHTML = area
     ? `<button class="chip up" data-a="" aria-label="Все участки">‹</button>` + chip('data-s=""', !station, area, n.get(area), 'Весь участок ' + area)
-      + [...new Set(P.filter(p => p.area === area).map(p => p.station))].filter(s => n.get('=' + s)).map(s => chip(`data-s="${esc(s)}"`, s === station, s, n.get('=' + s), s)).join('')
+      + [...new Set(P.filter(p => p.area === area).map(p => p.station))].filter(s => s && n.get('=' + s)).map(s => chip(`data-s="${esc(s)}"`, s === station, s, n.get('=' + s), s)).join('')
     : all.map(a => chip(`data-a="${esc(a)}"`, false, a, n.get(a), 'Участок ' + a)).join('')
       + (UZK && out && (!part || part === '0') && P.some(p => p.parts.length) ? chip('data-o', part === '0', 'Вне партов', out, 'Точки вне партов') : '');
 }
@@ -882,7 +916,7 @@ function find(){
   $('q').blur();
   if (GUN) gunOff();
   if (!hits.every(inPart)) setPart('');                          // точка из чужого парта — тоже показываем
-  if (area || station){ area = station = ''; stations(); }
+  if (area || station || gapOnly){ area = station = ''; gapOnly = false; stations(); }
   only = ''; pickUnits();
   if (hits.length > 1){ ask(hits); return; }
   choose(hits[0]);
@@ -896,7 +930,17 @@ function size(){ W = innerWidth; H = innerHeight; R.setSize(W, H, false); dirty(
 addEventListener('resize', () => { const turned = W > H !== innerWidth > innerHeight; size(); if (turned && boomTo){ boomT = null; shift(1); } if (turned && sel < 0) home(true); });
 const get = (u, kind) => fetch(u).then(r => { if (!r.ok) throw new Error(u + ' ' + r.status); return r[kind](); });
 
-const takePoints = pts => { P = pts.points.map((p, i) => ({...p, i, area: areaOf(p.station), parts: p.parts || []})); };
+// Из файла карты — место на кузове и парт; place — станция этого места на карте УЗК, map — её листы и «В».
+// Станция, клещи, листы — из Weld Balance (takeWb). Без ответа сервера карта работает по данным карты УЗК, без красных отметок.
+const takePoints = pts => { P = pts.points.map((p, i) => ({...p, i, place: p.station, map: {t: p.t, tot: p.tot, b: p.b}, area: areaOf(p.station), parts: p.parts || [], guns: [], gap: ''})); };
+function takeWb(p, w){                             // w — строка Weld Balance этой точки, null — такой точки там нет
+  p.wb = w; p.gap = w ? w.gap : 'none'; p.guns = w ? w.guns : [];
+  p.station = w ? w.stations.join(' / ') : '';
+  p.area = areaOf(w && w.stations[0] || p.place);  // станции нет — точка остаётся на участке, где стоит
+  const t = w && w.t;
+  p.t = t || p.map.t; p.tot = t ? Math.round(t.reduce((a, b) => a + b, 0) * 10) / 10 : p.map.tot;
+  p.b = w && w.b || p.map.b;
+}
 function geom(){                                   // точки → видеокарта
   pg.setAttribute('position', new THREE.Float32BufferAttribute(P.flatMap(p => p.pos), 3));
   pg.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(P.length * 3), 3));
@@ -922,6 +966,7 @@ function missing(){
   }
 }
 // карточка открыта: раз в 10 секунд и сразу при возвращении на страницу сверяем её с сервером — поправили Weld Balance, видно и здесь
+let WBOFF = false;                                 // данные Weld Balance не загрузились
 let asking = false;
 async function news(){
   const i = sel, open = () => i === sel && !$('card').hidden && $('more');
@@ -929,7 +974,7 @@ async function news(){
   asking = true;
   try {
     const was = JSON.stringify(INFO.get(i).d), d = await get(`/defects/3d/point.json?m=${encodeURIComponent(MODEL)}&p=${i}`, 'json');
-    if (JSON.stringify(d) !== was){ INFO.set(i, {d, at: performance.now()}); if (open()) pointCard(P[i]); }
+    if (JSON.stringify(d) !== was){ took(P[i], d); if (open()) pointCard(P[i]); }
   } catch { /* нет связи: возьмём в следующий раз */ } finally { asking = false; }
 }
 
@@ -937,9 +982,11 @@ async function start(){
   const all = REC ? [] : (await get('/defects/3d/defects.json' + (DEFECT ? '?d=' + DEFECT : ''), 'json')).defects, codes = Object.keys(INDEX);
   MODEL = DEFECT && all[0].model || INDEX[HASH] ? DEFECT && all[0].model || HASH : codes.find(m => all.some(d => d.model === m)) || codes[0];
   const url = f => `/defects/3d/data/${MODEL}/${f}?v=${INDEX[MODEL].files[f]}`;
+  const wb = get(`/defects/3d/wb.json?m=${encodeURIComponent(MODEL)}`, 'json'); wb.catch(() => {});
   let pts;
   [pts, G, BIN] = await Promise.all([get(url('points.json'), 'json'), get(url('geo.json'), 'json'), get(url('geo.bin'), 'arrayBuffer')]);
   takePoints(pts);
+  try { (await wb).points.forEach((w, i) => takeWb(P[i], w)); } catch { WBOFF = true; }
   buildBody(url);
   for (const e of G){ const a = arr(Int16Array, e.pos), s = Math.max(3, Math.floor(a.length / 480) * 3); for (let i = 0; i < a.length; i += s) CLOUD.push([e.u, new THREE.Vector3(a[i] / 8, a[i + 1] / 8, a[i + 2] / 8)]); }
   for (const [u, v] of CLOUD) (BOX[u] ||= new THREE.Box3()).expandByPoint(v);
@@ -961,7 +1008,7 @@ async function start(){
   home(true);
   if (REC){                                          // номера, уже вписанные в форму
     for (const x of host ? host.already() : []){
-      const p = P.find(q => q.no === x.no && (!x.station || q.station === x.station));
+      const p = P.find(q => q.no === x.no && (!x.station || q.place === x.station));
       if (p){ picked.set(p.i, x.code || ''); had++; }
     }
     bar(); paint();
@@ -972,7 +1019,7 @@ async function start(){
     else {
       sel = p.i;
       if (d.pts.length === 1){ pointCard(p, d); fly(p, true); }
-      else card(defectHtml(d) + `<p>Номер есть на двух станциях: ${d.pts.map(i => esc(P[i].station)).join(' и ')}. Показаны обе</p>`);
+      else card(defectHtml(d) + `<p>Номер есть на двух станциях: ${d.pts.map(i => esc(P[i].place)).join(' и ')}. Показаны обе</p>`);
       paint();
     }
   }

@@ -1,16 +1,19 @@
-"""3D-кузов с точками контактной сварки: запись дефекта УЗК, место дефекта, все текущие дефекты; обзор для WeldTeam.
+"""3D-кузов с точками контактной сварки: запись дефекта УЗК, место дефекта, все текущие дефекты; обзор.
 
-Своих дефектов карта не хранит: записывает форма «Дефектов», станция и листы точки — из Weld Balance.
+Своих дефектов карта не хранит: записывает форма «Дефектов». Из файла карты берётся только место точки на кузове
+(и парт УЗК), а станция, клещи, листы и важность «В» — из Weld Balance. Точка, у которой в WB нет станции или
+пистолета, на карте красная (wb_points → gap).
 
 * /defects/3d                      — все текущие дефекты на кузове (модель — #A13T).
 * /defects/3d?ctx=record           — выбор точек и видов дефекта для формы УЗК.
 * /defects/3d?d=<id>               — место одного дефекта (кнопка в его карточке).
-* /explorer/3d                     — «Обзор»: все точки, клещи и режим; для WeldTeam (permissions.can_see_weld_params).
+* /explorer/3d                     — «Обзор»: все точки и клещи.
 * /defects/3d/info.json            — у каких моделей есть 3D; kinds.json — виды дефектов.
 * /defects/3d/defects.json         — текущие дефекты (не закрытые) с местом на кузове; ?d=<id> — один.
-* /defects/3d/point.json?m=A13T&p=5 — карточка точки (p — номер места в points.json): станция и листы из WB, дефекты,
-                                      а технологам ещё клещи и режим.
-* /defects/3d/gun.json?m=A13T&g=5  — все точки клещей на кузове и у каких из них сейчас есть дефект (технологам).
+* /defects/3d/wb.json?m=A13T       — данные Weld Balance по всем местам points.json, в том же порядке.
+* /defects/3d/point.json?m=A13T&p=5 — карточка точки (p — номер места в points.json): данные WB, дефекты,
+                                      а WeldTeam ещё параметры сварки (permissions.can_see_weld_params).
+* /defects/3d/gun.json?m=A13T&g=5  — все точки клещей на кузове (по WB) и у каких из них сейчас есть дефект.
 * /defects/3d/freq.json?m=A13T&days=30 — сколько раз на точках находили дефекты за период (days=0 — за всё время).
 * /defects/3d/data/<модель>/<файл> — points.json, geo.json, geo.bin, *.webp из папки данных сервера
                                      data/weldmap3d/<модель>/ (НЕ в git: сделаны из карт УЗК и CAD).
@@ -19,6 +22,7 @@
 Точка на карте = модель + № точки. Если номер есть на двух станциях (A13T: № 721 — RF2-20 и RF2-30),
 берётся точка станции дефекта, а если станция не записана — показываются обе.
 """
+import gzip
 import json
 import os
 import re
@@ -33,7 +37,7 @@ from app.blueprints.stud_map3d import _send_gz, _sha
 from app.db import get_db
 from app.normalize import code_key, spot_key, station_key
 from app.permissions import can_see_weld_params, sees_uzk_parts
-from app.wb_source import STUD_WELDING_TYPE
+from app.wb_source import SPOT_WELDING_TYPES, STUD_WELDING_TYPE
 
 bp = Blueprint('weld_map3d', __name__)
 
@@ -178,18 +182,15 @@ def defects_json():
     return _json(defects=out)
 
 
-# Действующие клещи и режим точки. Давление в базе в ньютонах, ток в амперах, времена в миллисекундах
+# Режим точки — для WeldTeam. Давление в базе в ньютонах, ток в амперах, времена в миллисекундах
 # (листы параметров WeldTeam дают их в периодах 50 Гц: 12 периодов = 240).
 _WELD_SQL = """
-    SELECT DISTINCT g.g_num AS gun, g.gun_type, st.station_name AS station, p.mode, p.pressure, p.squeeze_time AS squeeze,
-           p.up_slope_time AS up, p.weld_1, p.heat_1, p.cool_1, p.weld_2, p.heat_2, p.hold, p.turn_R AS turn, ws.start_date AS since
+    SELECT DISTINCT g.g_num AS gun, p.mode, p.pressure, p.squeeze_time AS squeeze, p.up_slope_time AS up,
+           p.weld_1, p.heat_1, p.cool_1, p.weld_2, p.heat_2, p.hold, p.turn_R AS turn, ws.start_date AS since
     FROM spot s
     JOIN welding_setup ws ON ws.spot_id = s.UniqueID AND ws.is_active = 1
+    JOIN parameters p ON p.UniqueID = ws.parameter_id
     LEFT JOIN gun g ON g.UniqueID = ws.gun_id
-    LEFT JOIN parameters p ON p.UniqueID = ws.parameter_id
-    LEFT JOIN gun_transformer_assignment ga ON ga.gun_id = g.UniqueID AND ga.is_active = 1
-    LEFT JOIN transformer_station_assignment ts ON ts.transformer_id = ga.transformer_id AND ts.is_active = 1
-    LEFT JOIN station st ON st.UniqueID = ts.station_id
     WHERE s.spot_number = ? AND s.model_id IN ({})
     ORDER BY g.g_num
 """
@@ -207,16 +208,6 @@ def _model_arg():
     return code, model
 
 
-def _gun_points(db, model, ids, gun):
-    """Места всех точек, которые варят эти клещи."""
-    if not ids:
-        return []
-    rows = db.execute(f"""SELECT DISTINCT s.spot_number FROM welding_setup ws JOIN spot s ON s.UniqueID = ws.spot_id
-                          JOIN gun g ON g.UniqueID = ws.gun_id
-                          WHERE ws.is_active = 1 AND g.g_num = ? AND s.model_id IN ({','.join('?' * len(ids))})""", (gun, *ids))
-    return sorted({i for r in rows for i in find_points(model, r[0])})
-
-
 def _json(**data):
     resp = jsonify(data)
     resp.headers['Cache-Control'] = 'no-cache'
@@ -227,15 +218,15 @@ def _json(**data):
 def gun_json():
     code, model = _model_arg()
     gun, db = request.args.get('g', type=int), get_db()
-    pts = _gun_points(db, model, _model_ids(db, code), gun) if gun is not None else []
-    if not pts:
+    guns = [(i, x) for i, w in enumerate(wb_points(db, code, model)) if w for x in w['guns'] if x['g'] == gun]
+    if not guns:
         abort(404)
+    pts = [i for i, _x in guns]
     marks, bad = ','.join('?' * len(CURRENT)), set()
     for r in db.execute(_SQL + f" WHERE COALESCE(d.status, 'registered') IN ({marks})", CURRENT).fetchall():
         if code_key(r['model_code']) == code_key(code):
             bad.update(find_points(model, r['spot'], r['station']))
-    kind = db.execute('SELECT gun_type FROM gun WHERE g_num = ?', (gun,)).fetchone()
-    return _json(gun=gun, type=kind[0] if kind else '', pts=pts, bad=sorted(bad.intersection(pts)))
+    return _json(gun=gun, type=guns[0][1]['type'], pts=pts, bad=sorted(bad.intersection(pts)))
 
 
 @bp.route('/defects/3d/freq.json')
@@ -277,22 +268,67 @@ def _sheets(layers):
     return t if 2 <= len(t) <= 4 and all(.3 <= v <= 6 for v in t) else None
 
 
-def from_wb(db, model, no, station):
-    """Станция и листы точки из Weld Balance: {'station': 'RF2-20' | None, 't': [0.7, 1.2] | None}; строки нет — None.
-    Номер стоит на нескольких станциях — берём строку станции с карты; её среди них нет — станцию не угадываем (None)."""
-    rows = db.execute('''SELECT k.weld_point_id, k.station_key FROM weld_point_key k JOIN weld_point w ON w.id = k.weld_point_id
-                         WHERE k.model_key = ? AND k.spot_key = ? AND UPPER(TRIM(COALESCE(w.welding_type, ''))) <> ?
-                         ORDER BY 1''', (code_key(model), spot_key(no), STUD_WELDING_TYPE)).fetchall()          # № шпильки может совпасть с № точки
-    rows = [r for r in rows if _bare(r[1]) == _bare(station)] or rows
+def _wb_rows(db, code, no=None):
+    """{№ точки: [строки Weld Balance]} модели, без шпилек: № шпильки может совпасть с № точки."""
+    where, args = ' AND k.spot_key = ?' if no else '', (code_key(code), *((spot_key(no),) if no else ()), STUD_WELDING_TYPE)
+    where += " AND UPPER(TRIM(COALESCE(w.welding_type, ''))) <> ?"
+    layers = {}
+    for wid, n, mm in db.execute(f"""SELECT l.weld_point_id, l.layer_no, l.thickness FROM weld_point_key k
+                                     JOIN weld_point w ON w.id = k.weld_point_id JOIN weld_point_part l ON l.weld_point_id = w.id
+                                     WHERE k.model_key = ?{where}""", args).fetchall():
+        layers.setdefault(wid, {})[n] = mm
+    out = {}
+    for r in db.execute(f"""SELECT k.weld_point_id AS id, k.spot_key AS spot, k.station_key AS station, k.g_num AS g,
+                                   UPPER(TRIM(COALESCE(w.welding_type, ''))) AS kind, w.gun_id, w.important,
+                                   COALESCE(NULLIF(TRIM(w.gun_type), ''), g.gun_type, '') AS type
+                            FROM weld_point_key k JOIN weld_point w ON w.id = k.weld_point_id LEFT JOIN gun g ON g.UniqueID = w.gun_id
+                            WHERE k.model_key = ?{where} ORDER BY 1""", args).fetchall():
+        out.setdefault(r['spot'], []).append({**dict(r), 't': _sheets(layers.get(r['id'], {}))})
+    return out
+
+
+def _accepted(db, code):
+    """{(вид, № точки)} — в «Сверке» решили «Принято как есть»: красным такую точку не отмечаем."""
+    return {(r[0], spot_key(r[2])) for r in db.execute(
+        "SELECT kind, model_code, spot_number FROM wb_issue WHERE status = 'accepted' AND kind IN ('wb_no_station', 'wb_spot_no_gun')")
+        if code_key(r[1]) == code_key(code)}
+
+
+def _wb_point(rows, no, place, accepted=()):
+    """Точка карты по строкам WB; строк нет — None. place — станция этого места на карте УЗК: номер стоит в WB
+    на нескольких станциях — берём строку своей станции, а нет такой — станцию не угадываем (station None).
+    gap — чего в WB не хватает, те же правила, что в «Сверке»: 'station', 'gun' (только контактная сварка), 'both'."""
+    rows = [r for r in rows or () if _bare(r['station']) == _bare(place)] or rows
     if not rows:
         return None
-    sheets = []
-    for wid, _st in rows:
-        t = _sheets(dict(db.execute('SELECT layer_no, thickness FROM weld_point_part WHERE weld_point_id = ?', (wid,)).fetchall()))
-        if t and t not in sheets:
-            sheets.append(t)
-    stations = {r[1] for r in rows if r[1]}
-    return {'station': stations.pop() if len(stations) == 1 else None, 't': sheets[0] if len(sheets) == 1 else None}
+    stations = sorted({r['station'] for r in rows if r['station']})
+    guns = {r['g']: {'g': r['g'], 'type': r['type'], 'known': r['gun_id'] is not None} for r in rows if r['g'] is not None}
+    sheets = [r['t'] for r in rows if r['t']]
+    kinds = sorted({r['kind'] for r in rows if r['kind']})
+    lost = [name for name, bad, issue in (('station', not stations, 'wb_no_station'),
+                                          ('gun', not guns and any(k in SPOT_WELDING_TYPES for k in kinds), 'wb_spot_no_gun'))
+            if bad and (issue, spot_key(no)) not in accepted]
+    return {'station': stations[0] if len(stations) == 1 else None, 'stations': stations, 'guns': [guns[g] for g in sorted(guns)],
+            'kind': ' / '.join(kinds), 't': sheets[0] if sheets and all(t == sheets[0] for t in sheets) else None,
+            'b': any(str(r['important'] or '').strip().upper() in ('B', 'В') for r in rows),       # буква бывает и русской
+            'gap': 'both' if len(lost) == 2 else lost[0] if lost else ''}
+
+
+def wb_points(db, code, model):
+    """Данные Weld Balance по местам карты, в порядке points.json; None — такой точки в WB нет."""
+    rows, accepted = _wb_rows(db, code), _accepted(db, code)
+    return [_wb_point(rows.get(no), no, place, accepted) for no, place in zip(model['nos'], model['stations'], strict=True)]
+
+
+@bp.route('/defects/3d/wb.json')
+def wb_json():
+    code, model = _model_arg()
+    resp = _json(points=wb_points(get_db(), code, model))
+    if 'gzip' in request.headers.get('Accept-Encoding', ''):           # две тысячи точек: 660 КБ → 8 КБ, важно телефонам
+        resp.set_data(gzip.compress(resp.get_data(), 5))
+        resp.headers['Content-Encoding'] = 'gzip'
+    resp.headers['Vary'] = 'Accept-Encoding'
+    return resp
 
 
 _KIND = re.compile(r'Вид: ([^\s.]+)\.')             # так df.register_occurrence помечает повтор другого вида
@@ -321,7 +357,7 @@ def shift_data(db, day):
 
 @bp.route('/defects/3d/point.json')
 def point_json():
-    """Данные одной точки для карточки: станция и листы из WB, что по ней записано, чем и на каком режиме её варят."""
+    """Данные одной точки для карточки: что о ней в WB, какие дефекты записаны, а для WeldTeam — параметры сварки."""
     code, i = request.args.get('m', ''), request.args.get('p', type=int)
     model = models().get(code)
     if not model or i is None or not 0 <= i < len(model['nos']):
@@ -331,9 +367,6 @@ def point_json():
     marks = ','.join('?' * len(ids))
     show = _params()
     weld = [dict(r) for r in db.execute(_WELD_SQL.format(marks), (no, *ids)).fetchall()] if ids and show else []
-    for w in weld:
-        w['station'] = station_key(w['station'])
-        w['points'] = len(_gun_points(db, model, ids, w['gun'])) if w['gun'] is not None else 0
     now, closed = [], 0
     rows = db.execute(f"SELECT * FROM ({_SQL}) WHERE LTRIM(TRIM(spot), '0') = ? ORDER BY day DESC, id DESC", (no.lstrip('0'),)).fetchall()
     for r in rows:
@@ -343,7 +376,7 @@ def point_json():
             now.append({**dict(r), 'spot': no, 'model': code, 'pts': find_points(model, no, r['station'])})
         else:
             closed += 1
-    return _json(defects=now, closed=closed, wb=from_wb(db, code, no, model['stations'][i]), **({'weld': weld} if show else {}))
+    return _json(defects=now, closed=closed, wb=_wb_point(_wb_rows(db, code, no).get(no), no, model['stations'][i], _accepted(db, code)), **({'weld': weld} if show else {}))
 
 
 @bp.route('/defects/3d/data/<model>/<fname>')

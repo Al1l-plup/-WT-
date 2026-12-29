@@ -71,11 +71,8 @@ _BP_AREA = {
     'reconciliation': 'reconciliation',   # «Сверка» с WB: видят все, разбирает ИТО
 }
 
-# Параметры сварки на 3D-кузове (клещи, режим, ток, давление, времена) видит только WeldTeam.
-# На остальных страницах они открыты, как и раньше.
-_WELD_PARAM_ENDPOINTS = {'weld_map3d.view_page', 'weld_map3d.gun_json'}
-
-
+# Параметры сварки на 3D-кузове (режим, ток, давление, времена) видит только WeldTeam; номер, тип и точки клещей — все.
+# На остальных страницах параметры открыты, как и раньше.
 def can_see_weld_params(dept: str | None, is_admin: bool) -> bool:
     """Показывать ли параметры сварки в карточке точки на 3D-кузове."""
     return bool(is_admin) or dept == 'WeldTeam'
@@ -125,8 +122,6 @@ def can_access(dept: str | None, is_admin: bool, endpoint: str | None, method: s
     """Разрешён ли данному пользователю (отдел + флаг админа) вызов эндпоинта."""
     if is_admin:
         return True
-    if endpoint in _WELD_PARAM_ENDPOINTS and not can_see_weld_params(dept, is_admin):
-        return False
     area = area_for_endpoint(endpoint)
     if area is None:
         return True                      # неотнесённое — любому вошедшему
