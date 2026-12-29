@@ -14,7 +14,6 @@ from PIL import Image
 
 from app import stud_export as ex
 from app import studs as st
-from tests.conftest import studs_js
 
 ROOT = Path(__file__).resolve().parents[1]
 SHEETS = ['data', 'Реестр дефектов GA', 'WEEKLY ANALYSIS GA', 'DASHBOARD GA', 'Реестр дефектов BS', 'WEEKLY ANALYSIS BS', 'DASHBOARD BS']
@@ -197,7 +196,7 @@ def test_endpoint_exports_whole_journal(app, client, anon_client):
 def test_button_in_journal(client):
     page = client.get('/studs').get_data(as_text=True)
     log = page[page.index('id="tabLog"'):]
-    assert '>Выгрузка в Excel</button>' in log and '.sp-rep button{display:block;width:100%;min-height:44px' in page
+    assert '>Выгрузка в Excel</button>' in log and '#fClearAll,#logExport,#repOpen,#volOpen{width:100%;min-height:44px}' in page
 
 
 def test_sheets_are_named_ga_and_bs_everywhere():
@@ -268,7 +267,7 @@ def test_endpoint_exports_chosen_weeks(client):
 
 def _export_js(tmp_path, code):
     """Окно выгрузки — на настоящем коде studs.js: недели, выбор и адрес файла."""
-    js = studs_js()
+    js = (ROOT / 'app/static/studs.js').read_text(encoding='utf-8')
     part = js[js.index("  // «Выгрузка в Excel»"):js.index("  // «Объём производства»")]
     src = tmp_path / 'exp.cjs'
     src.write_text("""
@@ -322,6 +321,6 @@ def test_window_is_on_the_page(client):
     for i in ('expClose', 'expQuick', 'expWeeks', 'expStatus', 'expMake'):
         assert f'id="{i}"' in win, i
     assert '#expDlg .sp-seg button{flex:auto;white-space:nowrap}' in page
-    js = studs_js()
+    js = (ROOT / 'app/static/studs.js').read_text(encoding='utf-8')
     assert "$('logExport').addEventListener('click', openExport);" in js
     assert re.search(r"closeDialogs = \(\) => \[[^\]]*'expDlg'", js)        # «назад» на телефоне закрывает окно, а не уводит со страницы

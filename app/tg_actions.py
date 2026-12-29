@@ -17,8 +17,7 @@ app/stage_photos.py), «→ Дальше» и «🔧 В ОТО» — фото ш
 (как на сайте; админов бот не различает — у них полный доступ на сайте). Остальные фото — на сайте.
 
 Диалог живёт в памяти процесса (бот — один поток сервера), 15 минут; команда или кнопка внизу
-чата его отменяет. Копия — в таблице bot_dialog (remember/restore): после перезапуска сервера
-человек продолжает с того же вопроса. Снимок в копию не попадает — его бот попросит ещё раз.
+чата его отменяет. Перезапуск сервера тоже отменяет — человек просто нажимает кнопку заново.
 """
 import json
 import time
@@ -191,31 +190,6 @@ def _checklist_on(conn, defect_id, dept):
     d = conn.execute('SELECT status, current_stage_dept, problem_code FROM defects WHERE UniqueID=?',
                      (defect_id,)).fetchone()
     return bool(d) and df.checklist_required(conn, defect_id, d[2], df.checklist_dept(d[1], dept), d[0])
-
-
-def remember(conn):
-    """Сохранить начатые диалоги: поллер зовёт после каждого сообщения."""
-    rows = [(str(chat), json.dumps({k: v for k, v in dlg.items() if k != 'photos'}, ensure_ascii=False))
-            for chat, dlg in _DIALOGS.items()]
-    if rows == [tuple(r) for r in conn.execute('SELECT chat, dialog FROM bot_dialog ORDER BY rowid')]:
-        return
-    conn.execute('DELETE FROM bot_dialog')
-    conn.executemany('INSERT INTO bot_dialog (chat, dialog) VALUES (?,?)', rows)
-    conn.commit()
-
-
-def restore(conn):
-    """Вернуть диалоги после перезапуска сервера. Истёкшие не нужны; снимок просим заново."""
-    for chat, raw in conn.execute('SELECT chat, dialog FROM bot_dialog').fetchall():
-        dlg = json.loads(raw)
-        if time.time() - dlg['ts'] > _TTL:
-            continue
-        for i, (field, _question) in enumerate(dlg['steps'][:dlg['i']]):
-            if field in _NEED_PHOTO:
-                dlg['i'] = i
-                dlg['data'].pop(field, None)
-                break
-        _DIALOGS.setdefault(int(chat), dlg)
 
 
 def _start(conn, chat, worker, action, defect_id, mid):

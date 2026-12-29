@@ -14,7 +14,6 @@ import pytest
 
 from app import stud_export
 from app import studs as st
-from tests.conftest import studs_js
 
 ROOT = Path(__file__).resolve().parents[1]
 ADMIN_EMAIL = 'al.galimov@astana-motors.kz'
@@ -411,7 +410,7 @@ def test_probable_source_window_and_catalog(client):
         assert cat['auto_sources'][line] == {c: stud_export.probable_source(c, line) for c in ('', *st.CATEGORIES)}
     page = client.get('/studs').get_data(as_text=True)
     assert '<label class="lbl" for="revPsrc">Предполагаемый источник</label><select id="revPsrc">' in page
-    js = studs_js()
+    js = (ROOT / 'app' / 'static' / 'studs.js').read_text(encoding='utf-8')
     assert "SRC_ORDER = [" + ', '.join(f"'{k}'" for k in st.PROBABLE_SOURCES) + ']' in js     # порядок — как в реестре
     assert "CAT_ORDER = [" + ', '.join(f"'{k}'" for k in st.CATEGORIES) + ']' in js
     assert "$('revCat').addEventListener('change', showAutoSource);" in js and "probable_source: $('revPsrc').value" in js
@@ -439,7 +438,7 @@ def test_photo_opens_large_and_zooms(client):
     assert 'id="revPhotoBtn" aria-label="Открыть фото крупно"' in page
     assert re.search(r'\.pz\{[^}]*touch-action:none', page)                    # страница под фото не увеличивается
     assert re.search(r'\.pz-x\{[^}]*width:48px;height:48px', page)                   # кнопка — под палец
-    js = studs_js()
+    js = (ROOT / 'app' / 'static' / 'studs.js').read_text(encoding='utf-8')
     assert "e.target.matches('.sp-thumb:only-child')) { PhotoZoom.open(" in js and "$('revPhotoBtn').addEventListener('click', () => PhotoZoom.open(" in js
     zoom = client.get('/static/photo-zoom.js').get_data(as_text=True)
     for part in ("addEventListener('wheel'", 'passive: false', "addEventListener('cancel'", 'e.stopImmediatePropagation()', 's > 1 ? 1 / s : TAP_ZOOM', 'Закрыть фото'):
@@ -460,7 +459,7 @@ def test_record_card_is_short_and_close_is_always_seen(client):
     assert text < card.index('id="revInfo"') < card.index('id="revForm"') < card.index('id="revStatus"') < buttons
     assert buttons < card.index('id="revDelete"') < card.index('id="revSave"')
     assert re.search(r'@media\(min-width:760px\)\{[^@]*#revDlg\.with-photo \.db\{display:grid', page)
-    js = studs_js()
+    js = (ROOT / 'app' / 'static' / 'studs.js').read_text(encoding='utf-8')
     assert "dlg.classList.toggle('with-photo', !!rec.has_photo);" in js                       # без фото — одна колонка
     assert "$('revFoot').hidden = $('revSave').hidden && $('revDelete').hidden;" in js        # нечего нажать — нет и полосы
     assert '`Шпилька ${rec.stud_label} · ${model}`' in js
@@ -524,7 +523,7 @@ def test_gallery_is_a_button_under_the_camera(client):
     page = client.get('/studs').get_data(as_text=True)
     sheet = page[page.index('id="sheet"'):page.index('id="fileQrCam"')]
     assert sheet.index('id="photoBtn"') < sheet.index('id="photoGalleryBtn" disabled>🖼️ Выбрать из галереи</button>')
-    js = studs_js()
+    js = (ROOT / 'app' / 'static' / 'studs.js').read_text(encoding='utf-8')
     assert 'id="filePhotoGal" accept="image/*" multiple hidden>' in page and "photos.forEach(f => fd.append('photo', f));" in js
     assert client.get('/api/studs/catalog').get_json()['photos_max'] == st.PHOTOS_MAX
 
@@ -632,7 +631,8 @@ def test_old_review_sources_are_not_shown(app, client):
 def test_journal_review_form_has_no_source_choice(app, client):
     page = client.get('/studs').get_data(as_text=True)
     assert 'id="revSrc"' not in page and '<th data-col="line">GA / BS</th>' in page
-    js = studs_js()
+    with open(os.path.join(app.static_folder, 'studs.js'), encoding='utf-8') as f:
+        js = f.read()
     assert "['GA / BS', rec.source_label ||" in js and "source: $('revSrc')" not in js
 
 
@@ -657,7 +657,8 @@ def test_only_admin_deletes_records(app, client, register_client):
 
 
 def test_delete_button_is_for_admin_only(app):
-    js = studs_js()
+    with open(os.path.join(app.static_folder, 'studs.js'), encoding='utf-8') as f:
+        js = f.read()
     assert 'const canDelete = () => !!(C && C.can_delete);' in js and 'own_delete' not in js
     assert "$('revDelete').hidden = !canDelete();" in js and '${canDelete() ? `<button' in js
 
@@ -743,7 +744,7 @@ def test_studs_js_syntax_and_vin_parsing():
     path = ROOT / 'app/static/studs.js'
     r = subprocess.run([shutil.which('node'), '--check', str(path)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
-    src = studs_js()
+    src = path.read_text(encoding='utf-8')
     assert "/^[A-HJ-NPR-Z0-9]{17}/" in src                    # то же правило, что app.studs.vin_from_qr
     assert 'const AUTO_MODEL = false' in src                  # модель пока выбирает оператор (решение 2026-11-10)
     # масштаб 1 = схема целиком в рамке; масштаб телефона выбирается, когда рамка уже видна

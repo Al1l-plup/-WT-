@@ -604,10 +604,7 @@ def register_occurrence(conn, *, problem_code, spot_id=None, gun_id=None, regist
     code = (problem_code or '').strip().upper()
     parent = find_serial_parent(conn, spot_id, code, when)
     if parent:
-        pstatus, pcode = conn.execute('SELECT COALESCE(status,""), problem_code FROM defects WHERE UniqueID=?',
-                                      (parent,)).fetchone()
-        if code != pcode:   # повтор другого вида: у выявления своего кода нет — вид остаётся в комментарии
-            comment = clean_comment(f'Вид: {code}. {comment or ""}')
+        pstatus = conn.execute('SELECT COALESCE(status,"") FROM defects WHERE UniqueID=?', (parent,)).fetchone()[0]
         if pstatus in ('closed', 'pending_otk', 'unresolved'):
             occ = reopen_as_serial(conn, parent, when, registered_by, comment)   # закрытый/не выявленный → переоткрыть
             repeat = 'reopened'

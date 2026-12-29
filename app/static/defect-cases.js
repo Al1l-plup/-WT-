@@ -3,18 +3,12 @@
 // Отдел отмечает в своей части карточки с одной причиной и отрабатывает их одним действием:
 // один чек-лист, одно фото точки, один шильдик. Что закроется, что уйдёт и куда, что останется
 // в кейсе — считает сервер (/api/cases/plan, то же правило, что при сохранении), страница только
-// показывает. Период (просьба Алибека 2026-12-29): в кейс собираются только карточки, где дефект последний раз
-// нашли в эти дни, — сегодняшние 4 из 59 можно взять и отработать отдельно, остальные ждут в кейсе.
-// На согласовании УЗК карточки видны в кейсе, но отрабатываются по одной, как раньше.
+// показывает. На согласовании УЗК карточки видны в кейсе, но отрабатываются по одной, как раньше.
 // Список кейсов собирается из доски (BOARD, поле gun_id) — отдельного запроса нет.
 // Пользуется общими функциями страницы defects.html: $, esc, toast, setBusy, isBusy, readJson,
 // jsonReq, compressImage, deptLabel, loadBoard, openDefectSheet, loadDetail, isCompact, CAUSE_GRP, cameChip.
 (function(){
-  const S = {open: null, all: false, q: '', sel: {}, group: null,   // open — ган раскрытого кейса; sel — ган → Set(id)
-             per: 'all', from: '', to: ''};                          // период: ключ PERIODS, для 'dates' — свои даты
-  const PERIODS = {all: 'Всё время', today: 'Сегодня', yesterday: 'Вчера', week: '7 дней', month: '30 дней', dates: 'Свои даты'};
-  const saved = window.PageState && PageState.load('defect-cases');  // переживает переход в другой раздел, как и остальные фильтры
-  if (saved && PERIODS[saved.per]) Object.assign(S, {per: saved.per, from: String(saved.from || ''), to: String(saved.to || '')});
+  const S = {open: null, all: false, q: '', sel: {}, group: null};   // open — ган раскрытого кейса; sel — ган → Set(id)
   const PART_ORDER = ['Производство', 'WeldTeam', 'ИТО', 'ОТО'];
   const OUT_LABEL = {close: 'закроются → на согласование УЗК', handover: 'уйдут отделу причины', to_oto: 'уйдут в ОТО',
                      pass: 'уйдут дальше по маршруту',
@@ -24,42 +18,15 @@
   const myDept = () => ME.dept;
   const canPart = dept => !!(ME.is_admin || ME.privileged || ME.dept === 'WeldTeam' || (ME.dept && ME.dept === dept));
 
-  // ── период ──
-  // [с, по] включительно; null — за всё время. Дата карточки — последнее выявление: повтор сегодня — сегодняшний дефект.
-  function range(){
-    const back = n => { const d = new Date(isoToday() + 'T12:00'); d.setDate(d.getDate() - n); return isoLocal(d); };
-    if (S.per === 'today') return [back(0), back(0)];
-    if (S.per === 'yesterday') return [back(1), back(1)];
-    if (S.per === 'week') return [back(6), back(0)];
-    if (S.per === 'month') return [back(29), back(0)];
-    if (S.per === 'dates' && (S.from || S.to)) return [dates()[0] || '0000-00-00', dates()[1] || '9999-12-31'];
-    return null;
-  }
-  const dates = () => S.from && S.to && S.from > S.to ? [S.to, S.from] : [S.from, S.to];       // «с» позже «по» — перепутали местами
-  const foundOn = d => String(d.last_date || d.df_date || '').slice(0, 10);
-  const dm = v => v.split('-').reverse().join('.');
-  function periodName(){
-    if (S.per !== 'dates') return {today: 'за сегодня', yesterday: 'за вчера', week: 'за 7 дней', month: 'за 30 дней'}[S.per] || 'за всё время';
-    const [f, t] = dates();
-    return f && t ? (f === t ? 'за ' + dm(f) : `с ${dm(f)} по ${dm(t)}`) : f ? 'с ' + dm(f) : t ? 'по ' + dm(t) : 'за всё время';
-  }
-  function setPeriod(per, from = S.from, to = S.to){
-    Object.assign(S, {per, from, to, sel: {}, group: null});         // отмеченное за другой период не должно уйти в группу
-    if (window.PageState) PageState.save('defect-cases', {per, from, to});
-  }
-
   // ── кейсы из доски ──
-  // rng — период: в кейсе только его карточки (c.total — сколько их у гана всего); кейсов без таких карточек нет
-  function cases(rng = range()){
+  function cases(){
     const by = new Map();
     BOARD.open.concat(BOARD.unresolved || []).forEach(d => {
       if (d.gun_id == null) return;
       if (!by.has(d.gun_id)) by.set(d.gun_id, []);
       by.get(d.gun_id).push(d);
     });
-    return [...by].map(([gun, all]) => {
-      const cards = rng ? all.filter(d => foundOn(d) >= rng[0] && foundOn(d) <= rng[1]) : all;
-      if (!cards.length) return null;
+    return [...by].map(([gun, cards]) => {
       const parts = {}, otk = [], unres = [];
       cards.forEach(d => {
         if (d.status === 'pending_otk') otk.push(d);
@@ -71,8 +38,8 @@
       const stations = [...new Set(cards.map(d => d.station_name).filter(s => s && s !== '—'))];
       const first = cards.reduce((m, d) => (!m || (d.df_date || '') < m) ? d.df_date : m, '');
       const mine = cards.filter(d => d.mine).length;
-      return {gun, g: cards[0].g_num, type: cards[0].gun_model, cards, total: all.length, parts, otk, unres, codes, stations, first, mine};
-    }).filter(Boolean);
+      return {gun, g: cards[0].g_num, type: cards[0].gun_model, cards, parts, otk, unres, codes, stations, first, mine};
+    });
   }
   function visible(){
     const q = S.q.trim().toLowerCase().replace(/^g\.?/, '');
@@ -80,7 +47,7 @@
         || c.stations.some(s => s.toLowerCase().includes(q))))
       .sort((a, b) => b.mine - a.mine || b.cards.length - a.cards.length || a.g - b.g);
   }
-  function count(){ return cases(null).filter(c => c.mine).length; }       // число на вкладке — за всё время
+  function count(){ return cases().filter(c => c.mine).length; }
 
   const chip = (txt, cls = '') => `<span class="cs-chip ${cls}">${txt}</span>`;
   const codeChips = codes => Object.entries(codes).sort((a, b) => b[1] - a[1])
@@ -93,35 +60,15 @@
     const list = visible();
     host.innerHTML = `<div class="zone-note">🧩 <b>Кейс</b> — открытые карточки одного гана. У каждого отдела своя часть.
         Отметьте карточки с одной причиной и отработайте их одним действием: один чек-лист, одно фото, один шильдик.
-        Остальные останутся в кейсе. Кейс закроется, когда уйдёт последняя карточка. Нужны только свежие или только старые
-        дефекты — выберите период (считается по дню, когда дефект нашли последний раз).</div>
+        Остальные останутся в кейсе. Кейс закроется, когда уйдёт последняя карточка.</div>
       <div class="dfm cs-bar">
         <input id="csSearch" type="search" placeholder="🔎 G или станция" aria-label="Поиск кейса по G или станции" autocomplete="off" value="${esc(S.q)}">
         <label class="cs-all"><input type="checkbox" id="csAll"${S.all ? ' checked' : ''}> Все кейсы, не только мои</label>
       </div>
-      <div class="cs-per" id="csPer" role="group" aria-label="За какой период собрать кейсы (день, когда нашли дефект)">
-        <span class="muted">Дефекты за:</span>
-        ${Object.entries(PERIODS).map(([k, t]) => `<button type="button" class="btn btn-ghost btn-sm" data-per="${k}" aria-pressed="${S.per === k}">${t}</button>`).join('')}
-        ${S.per === 'dates' ? `<span class="cs-dates"><label>с <input type="date" id="csFrom" value="${esc(S.from)}"></label> <label>по <input type="date" id="csTo" value="${esc(S.to)}"></label></span>` : ''}
-      </div>
-      <div id="csList">${listHtml(list)}</div>`;
-    $('csSearch').addEventListener('input', e => { S.q = e.target.value; relist(); });
+      <div id="csList">${list.length ? list.map(caseHtml).join('') : `<p class="muted" style="padding:1rem;text-align:center">${S.all ? 'Открытых кейсов нет' : 'В ваших входящих кейсов нет — отметьте «Все кейсы»'}</p>`}</div>`;
+    $('csSearch').addEventListener('input', e => { S.q = e.target.value; const l = $('csList'); if (l){ const v = visible(); l.innerHTML = v.map(caseHtml).join(''); bindCase(); } });
     $('csAll').addEventListener('change', e => { S.all = e.target.checked; render(host); });
-    $('csPer').addEventListener('click', e => {
-      const b = e.target.closest('[data-per]');
-      if (!b || b.dataset.per === S.per) return;
-      setPeriod(b.dataset.per); rerender();
-      const f = document.querySelector(`#csPer [data-per="${S.per}"]`); if (f) f.focus();
-    });
-    ['csFrom', 'csTo'].forEach(id => { const el = $(id); if (el) el.addEventListener('change', () => { setPeriod('dates', $('csFrom').value, $('csTo').value); relist(); }); });   // только список: дату набирают по цифре
     bindCase();
-  }
-  function relist(){ const l = $('csList'); if (l){ l.innerHTML = listHtml(visible()); bindCase(); } }   // без панели сверху: курсор остаётся в поле
-  function listHtml(list){
-    if (list.length) return list.map(caseHtml).join('');
-    const rng = range(), other = rng ? cases(null).filter(c => S.all || c.mine).length : 0;
-    return `<div class="muted" style="padding:1rem;text-align:center">${S.q.trim() ? 'По этому запросу кейсов нет' : S.all ? 'Открытых кейсов нет' : 'В ваших входящих кейсов нет'}${rng ? ' ' + periodName() : S.all || S.q.trim() ? '' : ' — отметьте «Все кейсы»'}${
-      other ? `<div style="margin-top:.6rem"><button type="button" class="btn btn-ghost btn-sm" data-alltime>Показать за всё время (${other})</button></div>` : ''}</div>`;
   }
   function caseHtml(c){
     const open = S.open === c.gun;
@@ -130,8 +77,8 @@
     return `<div class="cs-case${open ? ' open' : ''}" data-gun="${c.gun}">
       <button type="button" class="cs-head" aria-expanded="${open}" data-gun="${c.gun}">
         <span class="cs-g">G.${esc(String(c.g))}</span> <span class="muted">${esc(c.type && c.type !== '—' ? c.type : '')}</span>
-        <span class="cs-n">${c.cards.length < c.total ? `${c.cards.length} из ${c.total}` : `${c.cards.length} ${plural(c.cards.length)}`}</span>
-        <span class="cs-st muted">${esc(c.stations.slice(0, 2).join(', '))}${c.stations.length > 2 ? ' …' : ''}${c.first && !range() ? ' · с ' + esc(c.first) : ''}</span>
+        <span class="cs-n">${c.cards.length} ${plural(c.cards.length)}</span>
+        <span class="cs-st muted">${esc(c.stations.slice(0, 2).join(', '))}${c.stations.length > 2 ? ' …' : ''}${c.first ? ' · с ' + esc(c.first) : ''}</span>
         <span class="cs-chips">${parts}</span><span class="cs-chips">${codeChips(c.codes)}</span>
       </button>
       ${open ? `<div class="cs-body">${bodyHtml(c)}</div>` : ''}
@@ -146,8 +93,6 @@
     let html = sortedParts(c.parts).map(p => partHtml(c, p, sel)).join('');
     if (c.otk.length) html += `<div class="cs-part"><div class="cs-ph">На согласовании УЗК — ${c.otk.length} <span class="muted">(УЗК согласует каждую карточку отдельно, как раньше)</span></div>${c.otk.map(d => rowHtml(d, false)).join('')}</div>`;
     if (c.unres.length) html += `<div class="cs-part"><div class="cs-ph">Не выявлены — ${c.unres.length} <span class="muted">(недельный разбор)</span></div>${c.unres.map(d => rowHtml(d, false)).join('')}</div>`;
-    if (c.cards.length < c.total) html += `<div class="cs-rest muted">Показаны дефекты ${periodName()}. Ещё ${c.total - c.cards.length} ${plural(c.total - c.cards.length)} этого гана за другие дни — отработка их не затронет.
-      <button type="button" class="btn btn-ghost btn-sm" data-alltime>Показать все ${c.total}</button></div>`;
     return html;
   }
   function partHtml(c, p, sel){
@@ -199,7 +144,6 @@
     list.onclick = e => {
       const h = e.target.closest('.cs-head');
       if (h){ const gun = +h.dataset.gun; S.open = S.open === gun ? null : gun; S.group = null; rerender(); return; }
-      if (e.target.closest('[data-alltime]')){ setPeriod('all'); rerender(); return; }
       const o = e.target.closest('[data-open]');
       if (o){ openCard(+o.dataset.open); return; }
       const cl = e.target.closest('[data-claim]');

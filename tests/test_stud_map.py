@@ -14,7 +14,6 @@ import pytest
 
 from app import studs as st
 from app.blueprints import stud_map3d as sm3
-from tests.conftest import studs_js
 
 VIN = 'MXMDB21B1TK003922'                     # Chery Tiggo 2 Pro (схема A13T) — с контрольной карты
 VIN2, VIN3 = 'MXMDB21B1TK000002', 'MXMDB21B1TK000003'   # та же шпилька на одной машине — одна запись
@@ -498,7 +497,8 @@ def test_studs_page_uses_new_map(app, client):
     assert 'id="mapViews"' not in page and 'id="mapStations"' in page and 'id="mapNumGrid"' in page
     v = int(re.search(r'/static/studs\.js\?v=(\d+)', page).group(1))
     assert v >= 27
-    js = studs_js()
+    with open(os.path.join(app.static_folder, 'studs.js'), encoding='utf-8') as f:
+        js = f.read()
     # 3D — только когда машина выбрана и у модели есть 3D; до QR — кнопка «3D-карта шпилек» в шапке
     assert "$('mapCard').hidden = !three;" in js
     assert "'/studs/3d?ctx=record&lock=1' + FPSQ + '#' + mapModelOf(S.scheme)" in js
@@ -556,7 +556,8 @@ def test_3d_has_no_title_or_counter_small_chips_and_wh(app, client):
         assert '.chip{height:30px;' in html and '@media(pointer:coarse){.chip,.stn .chip{height:34px;min-width:34px}' in html
     with open(os.path.join(app.static_folder, 'studmap3d.js'), encoding='utf-8') as f:
         js = f.read()
-    page = studs_js()
+    with open(os.path.join(app.static_folder, 'studs.js'), encoding='utf-8') as f:
+        page = f.read()
     assert "$('#stats')" not in js and 'Арки' not in js and 'Арки' not in page
 
 
@@ -600,7 +601,8 @@ def test_record_picks_several_studs(app, client):
     # нажатая шпилька уходит странице, карта остаётся во весь экран; выбор страница возвращает через setPicked
     assert "if(REC&&m&&m.kind==='reg'){if(!quiet&&typeof window.__smRecordStud==='function')window.__smRecordStud({no:m.id});return}" in js
     assert 'setPicked:nums=>{PICK=new Set(' in js and "window.__smRecordGo()" in js and 'fullscreen(false);window.__smRecordStud' not in js
-    page = studs_js()
+    with open(os.path.join(app.static_folder, 'studs.js'), encoding='utf-8') as f:
+        page = f.read()
     assert 'function toggleStud(no)' in page and 'w.__smRecordGo = ' in page and 'w.__smRecordClear = clearPicks' in page
     assert 'batch = S.sels.slice();' in page and 'for (const no of batch)' in page and "fd.append('stud_no', String(no))" in page
     assert 'S.sel ' not in page.replace('S.sel ?', '')                                # одна шпилька — только при чтении старого

@@ -116,22 +116,18 @@ def test_deleting_photo_of_one_point_keeps_the_others(register_client, app):
     assert (pathlib.Path(app.config['DB_PATH']).parent / 'uploads' / 'defects' / other).is_file()
 
 
-def test_points_on_different_guns_are_split_by_gun(register_client, app):
-    """Точки разных ганов сервер сам делит, у каждого дефекта свой ган."""
+def test_point_on_other_gun_blocks_the_whole_registration(register_client, app):
     otk = register_client(department='ОТК')
     model_id, guns = _guns(app)
     (g1, n1), (g2, n2) = list(guns.items())[:2]
     code = _codes(app, 1)[0]
-    pts = [{'spot_number': n, 'problem_code': code} for n in (n1[0], n1[1], n2[0])]
+    before = _defect_count(app)
+    pts = [{'spot_number': n1[0], 'problem_code': code}, {'spot_number': n1[1], 'problem_code': code},
+           {'spot_number': n2[0], 'problem_code': code}]
     status, j = _register(otk, model_id, pts)
-    assert status == 200 and [d['spot_number'] for d in j['defects']] == [n1[0], n1[1], n2[0]]
-    db = _db(app)
-    try:
-        got = [db.execute('SELECT gun_id FROM defects WHERE UniqueID=?', (d['defect_id'],)).fetchone()[0]
-               for d in j['defects']]
-    finally:
-        db.close()
-    assert got == [g1, g1, g2]
+    assert status == 400 and j['bad'] == [n2[0]], j
+    assert f'№{n2[0]}' in j['message'] and 'другим ганом' in j['message']
+    assert _defect_count(app) == before                             # не записано ни одной
 
 
 def test_same_point_twice_in_list_is_rejected(register_client, app):

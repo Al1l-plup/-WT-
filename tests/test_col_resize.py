@@ -12,12 +12,10 @@ from pathlib import Path
 
 import pytest
 
-from tests.conftest import studs_js
-
 ROOT = Path(__file__).resolve().parents[1]
 TPL = ROOT / 'app' / 'templates'
 HELPER = ROOT / 'app' / 'static' / 'col-resize.js'
-STUDS_JS = studs_js()
+STUDS_JS = (ROOT / 'app' / 'static' / 'studs.js').read_text(encoding='utf-8')
 STUDS = (TPL / 'studs.html').read_text(encoding='utf-8')
 DEFECTS = (TPL / 'defects.html').read_text(encoding='utf-8')
 COMPACT_QUERY = '(max-width: 768px), (max-width: 950px) and (max-height: 500px) and (pointer: coarse)'
@@ -112,5 +110,5 @@ def test_defects_columns_resizable_on_phone():
     assert "ColResize.reset('defects')" in DEFECTS and 'id="fColReset"' in DEFECTS
     # лёжа шапка не закреплена, но позиционирована: ручки границ лежат внутри заголовков
     landscape = _block(DEFECTS, '@media (max-width: 950px) and (max-height: 500px) and (pointer: coarse){\n      .dtabs')
-    assert '.dtable thead th{position:relative;top:0}' in landscape
+    assert '.dtable thead th{position:relative}' in landscape
     assert 'thead th{position:static}' not in landscape

@@ -6,8 +6,8 @@ app/static/studs-report.js. Строки — записи сайта и прош
 """
 import datetime as dt
 
+from app import stud_export
 from app import studs as st
-from app.weeks import week_key
 
 TOP = 10                    # строк в «ТОП-10»
 PHOTOS = 8                  # фото — по одному на вид дефекта, 4 на странице
@@ -24,7 +24,7 @@ def parse_days(text, today):
         days = sorted({dt.date.fromisoformat(p) for p in str(text or '').split(',')})
     except ValueError:
         raise BadDays('Выберите дату отчёта') from None
-    if len({week_key(d) for d in days}) > 1:
+    if len({stud_export.week_key(d) for d in days}) > 1:
         raise BadDays('Дни отчёта — из одной недели')
     if days[0] > today:
         raise BadDays('Этот день ещё не наступил')
@@ -35,7 +35,7 @@ def period(days):
     """Подпись и имя файла: «08.12.2026», «W51 · 14.12–20.12.2026», «W51 · 14.12, 16.12.2026»."""
     if len(days) == 1:
         return f'{days[0]:%d.%m.%Y}', f'Шпильки_{days[0]:%Y-%m-%d}.pdf'
-    week = week_key(days[0])
+    week = stud_export.week_key(days[0])
     solid = (days[-1] - days[0]).days == len(days) - 1
     shown = f'{days[0]:%d.%m}–{days[-1]:%d.%m.%Y}' if solid else ', '.join(f'{d:%d.%m}' for d in days) + f'.{days[-1]:%Y}'
     part = '' if len(days) == 7 else f'_{days[0]:%d.%m}-{days[-1]:%d.%m}' if solid else '_' + '_'.join(f'{d:%d.%m}' for d in days)
@@ -57,7 +57,7 @@ def build(rows, days, volumes):
     rows = [r for r in rows if r['created_at'][:10] in wanted]
     qty = lambda rs: sum(r.get('qty') or 1 for r in rs)                       # noqa: E731
     cars = lambda rs: len({_car(r) for r in rs} - {None})                     # noqa: E731
-    week, full = week_key(days[0]), len(days) == 7
+    week, full = stud_export.week_key(days[0]), len(days) == 7
     title, name = period(days)
     lines = [*LINES, *([None] if any(r['line'] not in LINES for r in rows) else [])]
     split = lambda rs: [qty([r for r in rs if (r['line'] if r['line'] in LINES else None) == ln]) for ln in lines]  # noqa: E731

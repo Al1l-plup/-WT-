@@ -19,8 +19,6 @@ from app.blueprints import (
     stud_map,
     stud_map3d,
     studs,
-    uzk_parts,
-    weld_map3d,
     workers,
 )
 
@@ -30,8 +28,6 @@ _BLUEPRINTS = (
     catalog.bp,
     maintenance.bp,
     defects.bp,
-    weld_map3d.bp,
-    uzk_parts.bp,
     studs.bp,
     analytics.bp,
     stud_map.bp,

@@ -47,7 +47,6 @@ _ENDPOINT_AREA = {
     'pages.analytics_page': 'analytics',
     'pages.workers_page': 'workers',
     'pages.explorer_page': 'explorer',
-    'weld_map3d.view_page': 'explorer',   # /explorer/3d — тот же кузов для технологов
     'admin.admin_page': 'editor',
     'admin.history_page': 'editor',
     'analytics.stats': 'home',   # /api/stats — плитки на Главной, нужны всем вошедшим
@@ -57,32 +56,17 @@ _ENDPOINT_AREA = {
 _BP_AREA = {
     'maintenance': 'maintenance',
     'defects': 'defects',
-    'uzk_parts': 'defects',    # парты УЗК на день: кто какой парт бренда проверяет
     'studs': 'studs',          # «Шпильки»: оператор сборки записывает, ИТО/УЗК разбирают
     'analytics': 'analytics',
     'stud_map': 'studs',       # 3D-карта шпилек на странице «Шпильки» (запись и карта дефектов)
     'stud_map3d': 'studs',     # 3D-карта шпилек по CAD (/studs/3d): точные места шпилек по моделям и участкам
     'workers': 'workers',
     'explorer': 'explorer',
-    'weld_map3d': 'defects',   # 3D-кузов с точками контактной сварки (/defects/3d): запись УЗК и место дефекта
     'admin': 'editor',
     'catalog': 'catalog',
     'admin_users': 'useradmin',
     'reconciliation': 'reconciliation',   # «Сверка» с WB: видят все, разбирает ИТО
 }
-
-# Параметры сварки на 3D-кузове (режим, ток, давление, времена) видит только WeldTeam; номер, тип и точки клещей — все.
-# На остальных страницах параметры открыты, как и раньше.
-def can_see_weld_params(dept: str | None, is_admin: bool) -> bool:
-    """Показывать ли параметры сварки в карточке точки на 3D-кузове."""
-    return bool(is_admin) or dept == 'WeldTeam'
-
-
-def sees_uzk_parts(dept: str | None) -> bool:
-    """Парты УЗК (блок «Парты УЗК» в «Дефектах», парты и отметки «Проверено» на 3D) — только для УЗК.
-    Кто из УЗК настраивает и раздаёт — app/uzk_shift.py (is_senior, can_manage)."""
-    return dept == 'ОТК'
-
 
 # Права отдела на разделы: 'w' — чтение+запись, 'r' — только чтение,
 # отсутствие ключа — раздел недоступен вовсе.

@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from tests.conftest import studs_js
 from tests.test_studs import ADMIN_EMAIL, _post_record
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -114,11 +113,11 @@ def test_records_and_volumes_are_not_removed_around_the_rights(app, register_cli
 
 def test_page_hides_the_buttons_and_users_page_gives_access():
     page = (ROOT / 'app/templates/studs.html').read_text(encoding='utf-8')
-    js = studs_js()
-    menu = page[page.index('<details class="ff sp-rep" id="repMenu" hidden>'):]       # до ответа сервера кнопки не видно
-    menu = menu[:menu.index('</details>')]
-    assert all(f'id="{i}"' in menu for i in ('volOpen', 'logExport', 'repOpen'))        # одна кнопка «Отчёты», а не три
-    assert "$('repMenu').hidden = !C.can_tools;" in js
+    js = (ROOT / 'app/static/studs.js').read_text(encoding='utf-8')
+    for i in ('volOpen', 'logExport', 'repOpen'):
+        tag = page[page.index(f'id="{i}"'):]
+        assert tag[:tag.index('</button>')].split('>')[0].endswith(' hidden'), i     # до ответа сервера кнопок не видно
+    assert "['volOpen', 'logExport', 'repOpen'].forEach(id => { $(id).hidden = !C.can_tools; });" in js
     assert 'const canDelete = () => !!(C && C.can_delete);' in js
     users = (ROOT / 'app/templates/users.html').read_text(encoding='utf-8')
     assert '«Загрузить из Excel»' in users and 'Кнопки журнала' in users and 'Удаление записей' in users and 'saveRight(' in users

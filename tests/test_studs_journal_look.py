@@ -12,11 +12,10 @@ import pytest
 from test_stud_map_dark import _contrast, _rgb
 
 from app import studs as st
-from tests.conftest import studs_js
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGE = (ROOT / 'app/templates/studs.html').read_text(encoding='utf-8')
-JS = studs_js()
+JS = (ROOT / 'app/static/studs.js').read_text(encoding='utf-8')
 PICS = (ROOT / 'app/static/defect-pics.js').read_text(encoding='utf-8')
 node = pytest.mark.skipif(shutil.which('node') is None, reason='node недоступен')
 

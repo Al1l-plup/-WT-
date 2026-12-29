@@ -9,7 +9,6 @@ import uuid
 
 from flask import Blueprint, current_app, jsonify, render_template, request, session
 
-from app import parts_view
 from app.audit import (
     RIGHTS_COLUMNS,
     create_restore_point,
@@ -83,7 +82,7 @@ def _author() -> str:
 def _require_table(db, name: str):
     """Вернуть (pk, columns) или None, если таблица недоступна для редактирования.
     Секретных колонок (хеш пароля) в списке нет: их не прочитать и не записать через Редактор."""
-    if name not in parts_view.tables(editable_tables(db)):
+    if name not in editable_tables(db):
         return None
     pk, cols = table_meta(db, name)
     return pk, public_columns(name, cols)
@@ -91,20 +90,6 @@ def _require_table(db, name: str):
 
 # Записи журнала «Шпильки»: удаляют только те, кому администратор дал «Удаление записей», и не в обход — Редактором
 _STUD_RECORDS = ('stud_defect', 'stud_china', 'stud_history', 'stud_photo')
-
-
-def _parts_settings_denied():
-    return jsonify({'status': 'error', 'message': 'Настройки партов УЗК здесь меняют WeldTeam и администратор'}), 403
-
-
-@bp.before_request
-def _guard_parts_settings():
-    """Строки uzk_… в «Параметрах дефектов» — настройки партов УЗК: остальным отделам их не записать и отсюда."""
-    if request.method in ('POST', 'PUT', 'DELETE') and '/defect_config' in request.path and not parts_view.allowed():
-        said = request.path + json.dumps(request.get_json(silent=True), ensure_ascii=False)
-        if 'uzk_' in said:
-            return _parts_settings_denied()
-    return None
 
 
 def _no_right(table: str, cols=(), deleting=False):
@@ -122,10 +107,6 @@ def _no_right(table: str, cols=(), deleting=False):
 
 def _no_undo_right(db, where: str, value):
     """То же для отката истории: отменить добавление записи — значит удалить её."""
-    if not parts_view.allowed() and db.execute(
-            f"SELECT 1 FROM change_log WHERE ({where}) AND (table_name LIKE 'uzk~_%' ESCAPE '~' OR "
-            "(table_name = 'defect_config' AND row_pk LIKE 'uzk~_%' ESCAPE '~')) LIMIT 1", (value,)).fetchone():
-        return _parts_settings_denied()
     for table, op in db.execute(f'SELECT DISTINCT table_name, op FROM change_log WHERE {where}', (value,)):
         denied = _no_right(table, deleting=op == 'INSERT')
         if denied:
@@ -156,7 +137,7 @@ def history_page():
 def list_tables():
     db = get_db()
     out = []
-    for t in parts_view.tables(editable_tables(db)):
+    for t in editable_tables(db):
         cnt = db.execute(f'SELECT COUNT(*) FROM {_q(t)}').fetchone()[0]
         out.append({'name': t, 'rows': cnt})
     return jsonify(out)
@@ -178,8 +159,6 @@ def read_table(name):
     direction = 'DESC' if request.args.get('dir', 'asc').lower() == 'desc' else 'ASC'
 
     conds, params = [], []
-    if name == 'defect_config' and not parts_view.allowed():
-        conds.append(parts_view.NO_PARTS_SETTINGS.format('key'))
     if q:
         conds.append('(' + ' OR '.join(f'{_q(c)} || \'\' LIKE ?' for c in cols) + ')')
         params += [f'%{q}%'] * len(cols)
@@ -412,7 +391,7 @@ def data_map():
     """«Карта данных» Редактора: какие вкладки сайта что берут из документов + живые цифры
     (строк в документе, открытых строк Сверки по нему). Тексты — app/data_map.py."""
     db = get_db()
-    docs = parts_view.documents(get_documents(db))
+    docs = get_documents(db)
     out = {}
     for doc_id, cfg in docs.items():
         where = f" WHERE {cfg['where']}" if cfg.get('where') else ''
@@ -667,7 +646,7 @@ def _doc_read(db, cfg, args):
 @bp.route('/api/admin/doc/<doc_id>')
 def read_doc(doc_id):
     db = get_db()
-    cfg = parts_view.documents(get_documents(db)).get(doc_id)
+    cfg = get_documents(db).get(doc_id)
     if not cfg:
         return jsonify({'status': 'error', 'message': 'Документ не найден'}), 404
     return jsonify(_doc_read(db, cfg, request.args))
@@ -676,7 +655,7 @@ def read_doc(doc_id):
 @bp.route('/api/admin/doc/<doc_id>/batch', methods=['POST'])
 def batch_doc(doc_id):
     db = get_db()
-    cfg = parts_view.documents(get_documents(db)).get(doc_id)
+    cfg = get_documents(db).get(doc_id)
     if not cfg:
         return jsonify({'status': 'error', 'message': 'Документ не найден'}), 404
     editable = {c['field']: c for c in cfg['columns'] if c.get('edit')}
@@ -820,10 +799,6 @@ def history():
     limit = min(int(request.args.get('limit', 100)), 1000)
     offset = int(request.args.get('offset', 0))
     conds, params = [], []
-    if parts_view.hidden_tables():
-        conds.append('table_name NOT IN (SELECT value FROM json_each(?))')
-        params.append(json.dumps(parts_view.hidden_tables()))
-        conds.append(f"(table_name <> 'defect_config' OR {parts_view.NO_PARTS_SETTINGS.format('row_pk')})")
     if request.args.get('table', '').strip():
         conds.append('table_name=?'); params.append(request.args['table'].strip())
     if request.args.get('author', '').strip():

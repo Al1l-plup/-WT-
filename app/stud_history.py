@@ -27,7 +27,6 @@ from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 
 from app import studs as st
-from app.weeks import week_key
 
 # столбец реестра → начало его заголовка
 COLUMNS = {'reg_no': '№', 'vin': 'vin', 'model': 'модель', 'day': 'дата выявления', 'time': 'время выявления',
@@ -126,6 +125,11 @@ def _volumes(line, ws, weeks):
                 if week and isinstance(v, int | float) and 0 < v <= st.VOLUME_MAX:
                     out[week] = int(v)
     return {(line, w): v for w, v in out.items()}
+
+
+def week_key(day):
+    y, w, _ = dt.date.fromisoformat(day[:10]).isocalendar()
+    return f'{y}-W{w:02d}'
 
 
 def read_register(file):

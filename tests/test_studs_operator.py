@@ -15,10 +15,9 @@ from test_studs import _post_photos, _post_record
 from test_studs_china import _post as _post_china
 
 from app.blueprints import studs as bp
-from tests.conftest import studs_js
 
 ROOT = Path(__file__).resolve().parents[1]
-JS = studs_js()
+JS = (ROOT / 'app/static/studs.js').read_text(encoding='utf-8')
 PAGE = (ROOT / 'app/templates/studs.html').read_text(encoding='utf-8')
 node = pytest.mark.skipif(shutil.which('node') is None, reason='node недоступен')
 
@@ -46,7 +45,7 @@ const schemeByCode = { A13T: { title: 'Tiggo 2' } }, studByNo = {};
 let S = { vin: 'CAR-A', vinKey: 'CAR-A', qr: '', scheme: 'A13T', sels: [], cat: '', cn: false, area: '' };
 let pendingPhotos = null, sending = false, flying = [], carRecords = [], saved = 0, carRun = 0, lag = 20;
 let answer = () => ({ status: 'success', message: 'Записано' });
-const QrRead = { shrinkPhoto: async f => { await z(lag); return f; } };
+const shrinkPhoto = async f => { await z(lag); return f; };
 class FormData { constructor() { this.f = {}; } append(k, v) { this.f[k] = v; } }
 const upload = async (url, fd) => {
   log.push(['vin', 'stud_no', 'category', 'photo'].map(k => fd.f[k]).join(' '));

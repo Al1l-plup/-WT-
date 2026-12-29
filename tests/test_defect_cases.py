@@ -9,10 +9,7 @@
 import io
 import json
 import os
-import shutil
 import sqlite3
-import subprocess
-from pathlib import Path
 
 import pytest
 
@@ -321,38 +318,10 @@ def test_group_keeps_cards_with_a_cause_left_for_another_dept(people, case, app)
 
 
 def test_page_has_cases_view():
+    from pathlib import Path
     root = Path(__file__).resolve().parents[1]
     page = (root / 'app' / 'templates' / 'defects.html').read_text(encoding='utf-8')
     assert 'data-tab="cases"' in page and '/static/defect-cases.js?v=' in page
-    assert "$('dfilters').classList.toggle('off', TAB === 'cases')" in page      # один период на экране: даты таблицы на кейсы не действуют
     js = (root / 'app' / 'static' / 'defect-cases.js').read_text(encoding='utf-8')
     for api in ('/api/cases/checklist', '/api/cases/plan', '/api/cases/claim', '/api/cases/act'):
         assert api in js
-
-
-def test_work_only_fresh_cards_of_a_gun(people, case, app):
-    """Период в кейсе (просьба Алибека 2026-12-29): взяли и отработали только сегодняшние — старые карточки гана не тронуты."""
-    p, old, fresh = people, [case['sn1'], case['eo']], [case['sn2'], case['cr']]
-    with _db(app) as con:
-        for d in old:
-            con.execute("UPDATE defects SET df_date='2026-01-10' WHERE UniqueID=?", (d,))
-            con.execute("UPDATE defect_occurrence SET occ_date='2026-01-10' WHERE defect_id=?", (d,))
-    rows = {r['UniqueID']: r for r in p['prod'].get('/api/defects/all').get_json()['open']}
-    assert {rows[d]['last_date'][:10] for d in old} == {'2026-01-10'}      # по этой дате страница и собирает период
-    assert all(rows[d]['last_date'][:10] > '2026-01-10' for d in fresh)
-    assert p['prod'].post('/api/cases/claim', json={'ids': fresh}).status_code == 200
-    r = _act(p['prod'], fresh, plate=True)                                 # причин не нашли — дальше по маршруту
-    assert r.status_code == 200, r.get_json()
-    assert [_state(app, d) for d in fresh] == [('in_review', 'WeldTeam')] * 2
-    with _db(app) as con:
-        for d in old:
-            assert tuple(con.execute('SELECT current_stage_dept, assigned_worker_id FROM defects WHERE UniqueID=?',
-                                     (d,)).fetchone()) == ('Производство', None)
-
-
-@pytest.mark.skipif(shutil.which('node') is None, reason='node недоступен')
-def test_period_of_a_case():
-    """Период: какие карточки попадают в кейс, в «Взять часть» и в группу — tests/js/defect_cases.check.js."""
-    r = subprocess.run([shutil.which('node'), str(Path(__file__).parent / 'js' / 'defect_cases.check.js')],
-                       capture_output=True, text=True, encoding='utf-8')
-    assert r.returncode == 0, f'{r.stdout}\n{r.stderr}'

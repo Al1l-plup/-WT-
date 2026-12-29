@@ -7,11 +7,9 @@
 import re
 from pathlib import Path
 
-from tests.conftest import studs_js
-
 ROOT = Path(__file__).resolve().parents[1]
 STUDS = (ROOT / 'app' / 'templates' / 'studs.html').read_text(encoding='utf-8')
-STUDS_JS = studs_js()
+STUDS_JS = (ROOT / 'app' / 'static' / 'studs.js').read_text(encoding='utf-8')
 COLF = (ROOT / 'app' / 'static' / 'col-filter.js').read_text(encoding='utf-8')
 
 
@@ -19,7 +17,7 @@ def test_module_api_and_include_order():
     assert 'window.ColFilter = { open, close, compare }' in COLF
     col, js = STUDS.find('/static/col-filter.js?v='), STUDS.find('/static/studs.js?v=')
     assert -1 < col < js, 'col-filter.js подключается до studs.js'
-    assert '/static/studs.js?v=68' in STUDS, 'studs.js поменялся — подними ?v'
+    assert '/static/studs.js?v=67' in STUDS, 'studs.js поменялся — подними ?v'
 
 
 def test_every_log_column_can_be_sorted_and_filtered():

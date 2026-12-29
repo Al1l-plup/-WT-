@@ -160,7 +160,7 @@ function detailsText(i){
 function objectText(i){
   const p = [];
   if (i.model_code) p.push(i.model_code);
-  if (i.spot_number) p.push((i.kind.includes('stud') ? 'шпилька ' : 'точка ') + i.spot_number);
+  if (i.spot_number) p.push('точка ' + i.spot_number);
   if (i.g_num != null) p.push('G' + i.g_num);
   if (i.defect_id) p.push('дефект #' + i.defect_id);
   return p.join(' · ') || '—';

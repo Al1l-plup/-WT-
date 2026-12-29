@@ -326,7 +326,7 @@ def test_series_by_two_controllers_keeps_each_registration(register_client, app)
     assert r2['serial'] and r2['defect_id'] == r1['defect_id']
     did = r1['defect_id']
     occ = otk1.get(f'/api/defects/{did}').get_json()['occurrences']
-    assert [o['comment'] for o in occ] == ['подрез с краю', 'Вид: LP. снова, 2 машины подряд']
+    assert [o['comment'] for o in occ] == ['подрез с краю', 'снова, 2 машины подряд']
     assert all(o['date'] == today and o['by'] for o in occ)
     row = next(x for x in otk2.get('/api/defects/all').get_json()['open'] if x['UniqueID'] == did)
     assert [o['by'] for o in row['occ']] == [uid1, uid2]                  # оба выявления — в выдаче списка

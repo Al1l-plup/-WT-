@@ -203,7 +203,7 @@ async function load(){
       <td data-label="Отдел"><select class="u-dept" aria-label="Отдел" ${u.role==='admin'?'title="Админ определяется по почте"':''}>${deptOptions(u.department)}</select>
         <select class="u-line" aria-label="Участок шпилек — источник записей" title="Участок шпилек — источник записей оператора в «Журнале» шпилек">${lineOptions(u.stud_line)}</select></td>
       <td data-label="Зоны" class="ucol-zones">${zonesCell(u)}</td>
-      <td data-label="Роль">${role}${rightBox(u, 'stud_tools', 'Кнопки журнала')}${rightBox(u, 'stud_delete', 'Удаление записей')}${u.department === 'ОТК' ? `<label class="u-right"><input type="checkbox" data-right="uzk_senior" ${u.uzk_senior ? 'checked' : ''}>Старший УЗК</label>` : ''}</td>
+      <td data-label="Роль">${role}${rightBox(u, 'stud_tools', 'Кнопки журнала')}${rightBox(u, 'stud_delete', 'Удаление записей')}</td>
       <td data-label="Статус">${status}</td>
       <td data-label="Действия" class="ucol-acts"><div class="acts">
         ${roleBtn}
@@ -351,7 +351,7 @@ async function saveLine(id, line){
 async function saveRight(id, key, on){
   const what = key === 'stud_delete' ? 'Удаление записей шпилек' : 'Кнопки журнала шпилек';
   const [r, d] = await putUser(id, {[key]: on});
-  if (r.ok) alertMsg('success', key === 'uzk_senior' ? `Старший УЗК: ${on ? 'назначен' : 'снят'}` : `${what}: доступ ${on ? 'дан' : 'снят'}`); else alertMsg('danger', d.message || 'Ошибка');
+  if (r.ok) alertMsg('success', `${what}: доступ ${on ? 'дан' : 'снят'}`); else alertMsg('danger', d.message || 'Ошибка');
   load();
 }
 

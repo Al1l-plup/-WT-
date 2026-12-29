@@ -36,7 +36,6 @@ from flask import Blueprint, Response, abort, current_app, jsonify, render_templ
 from app import stud_history
 from app import studs as st
 from app.db import get_db
-from app.weeks import week_key
 
 bp = Blueprint('stud_map3d', __name__)
 
@@ -193,6 +192,11 @@ _SUPPLIER_SQL = """
            'supplier' AS probable_source, d.card_qr, d.source, w.stud_line AS operator_line, 1 AS supplier
     FROM stud_china d LEFT JOIN worker w ON w.UniqueID = d.created_by
 """
+
+
+def week_key(day):
+    y, w, _ = day.isocalendar()
+    return f'{y}-W{w:02d}'
 
 
 def period_start(weeks, today=None):

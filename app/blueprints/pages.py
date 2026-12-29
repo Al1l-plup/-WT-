@@ -1,8 +1,6 @@
 """HTML-страницы (навигация по разделам)."""
 from flask import Blueprint, render_template
 
-from app.blueprints.weld_map3d import models
-
 bp = Blueprint('pages', __name__)
 
 
@@ -27,5 +25,4 @@ def workers_page(): return render_template('workers.html')
 
 
 @bp.route('/explorer')
-def explorer_page():
-    return render_template('explorer.html', weld3d=bool(models()))
+def explorer_page(): return render_template('explorer.html')

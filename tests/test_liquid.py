@@ -8,8 +8,6 @@ from pathlib import Path
 
 import pytest
 
-from tests.conftest import studs_js
-
 ROOT = Path(__file__).resolve().parents[1]
 JS = ROOT / 'app/static/liquid.js'
 
@@ -70,7 +68,7 @@ def test_every_switch_of_the_studs_section_is_liquid(client):
             i = html.index(m)
             assert 'data-liquid' in html[html.rindex('<', 0, i):html.index('>', i)], (url, m)
     an = _read('app/templates/_stud_analytics.html')                            # приходит позже страницы — ползунок ставит studs.js
-    assert an.count('data-liquid') == 2 and "'#logAn [data-liquid]').forEach(Liquid.attach)" in studs_js()
+    assert an.count('data-liquid') == 2 and "'#logAn [data-liquid]').forEach(Liquid.attach)" in _read('app/static/studs.js')
     d3 = _read('app/templates/stud_map3d.html')
     assert re.search(r'id="mdl"[^>]*data-liquid', d3) and re.search(r'id="stn"[^>]*data-liquid', d3)
     assert re.search(r'id="views"[^>]*data-liquid', d3)                         # стороны участка: «Сверху / Снизу»

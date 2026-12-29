@@ -36,13 +36,11 @@ ABOUT = {
             ('/maintenance', 'Выбор станции → пистолеты: все «Клещи (G)», у которых в WB стоит эта «Станция».'),
             ('/explorer', 'Карточка точки (детали, толщины, станция), точки пистолета, пистолеты станции.'),
             ('/reconciliation', 'Строки без «Клещи (G)» или без «Станции», точка на двух станциях, '
-                                'G-номер или станция, которых нет в справочниках; шпильки (тип сварки SW), '
-                                'которые не сходятся с разделом «Шпильки».'),
+                                'G-номер или станция, которых нет в справочниках.'),
             ('/', 'Плитка «Точек сварки».'),
         ],
         'issue_kinds': ['wb_spot_no_gun', 'wb_no_station', 'point_two_stations',
-                        'station_not_in_directory', 'g_not_in_directory', 'gun_multi_station',
-                        'stud_two_stations', 'wb_stud_not_on_site'],
+                        'station_not_in_directory', 'g_not_in_directory', 'gun_multi_station'],
     },
     'equipment': {
         'group': 'refs',

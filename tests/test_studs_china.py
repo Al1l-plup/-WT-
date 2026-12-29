@@ -11,11 +11,10 @@ from test_stud_map3d import _model
 from test_studs import ADMIN_EMAIL, CS55_QR, JPEG, PNG, TOP_QR, VIN, _db, _post_record
 
 from app import studs as st
-from tests.conftest import studs_js
 
 ROOT = Path(__file__).resolve().parents[1]
 STUDS = (ROOT / 'app' / 'templates' / 'studs.html').read_text(encoding='utf-8')
-STUDS_JS = studs_js()
+STUDS_JS = (ROOT / 'app' / 'static' / 'studs.js').read_text(encoding='utf-8')
 
 
 def _post(c, vin=VIN, photo=JPEG, station='FRONT FLOOR', category='missing', **data):

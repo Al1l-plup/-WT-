@@ -3,7 +3,6 @@
 без фото; «✓ Закрыть» — с фото точки, «→ Дальше» / «🔧 В ОТО» — с фото шильдика (2026-12-15)."""
 import json
 import sqlite3
-import time
 from pathlib import Path
 
 import pytest
@@ -369,22 +368,3 @@ def test_actions_need_claim_first(env):
     db.commit()
     assert 'в работе у другого' in _press(db, '970', f'act:close:{did}')['toast']
     assert _state(db, did)[:2] == ('in_review', 'WeldTeam')
-
-
-def test_started_answer_survives_restart(client, app):
-    """Сервер перезапустили посреди ответа — бот продолжает с того же вопроса, снимок просит заново."""
-    db = _db(app)
-    ask = [['countermeasure', 'Что сделали?'], ['spot_photo', 'Фото точки'], ['vin', 'VIN']]
-    ta._DIALOGS[501] = {'did': 7, 'action': 'close', 'data': {'countermeasure': 'Заменили электрод', 'spot_photo': '📷'},
-                        'steps': ask, 'i': 2, 'ts': time.time(), 'mid': 10, 'photos': {'spot_photo': NAMEPLATE_JPEG}}
-    ta._DIALOGS[502] = {'did': 8, 'action': 'close', 'data': {}, 'steps': ask, 'i': 0, 'ts': time.time() - 3600, 'mid': 11}
-    ta.remember(db)
-    ta._DIALOGS.clear()                                                    # перезапуск
-    ta.restore(db)
-    assert list(ta._DIALOGS) == [501]                                      # час назад — уже не нужен
-    dlg = ta._DIALOGS[501]
-    assert dlg['data'] == {'countermeasure': 'Заменили электрод'} and dlg['steps'][dlg['i']][0] == 'spot_photo'
-    ta.cancel(501)
-    ta.remember(db)
-    assert db.execute('SELECT COUNT(*) FROM bot_dialog').fetchone()[0] == 0
-    db.close()

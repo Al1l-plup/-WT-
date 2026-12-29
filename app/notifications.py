@@ -36,7 +36,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import Counter
-from contextlib import closing
 from datetime import date, datetime, timedelta
 from datetime import time as dtime
 
@@ -1119,12 +1118,6 @@ def start_poller(app, timeout=25):
         ok, err = _tg_call(token, 'setMyCommands', commands=json.dumps(BOT_COMMANDS, ensure_ascii=False))
         if not ok:                                               # меню команд не обязательно
             log.warning('Меню команд бота не установлено: %s', err)
-        from app import tg_actions
-        try:
-            with closing(sqlite3.connect(db_path)) as conn:
-                tg_actions.restore(conn)                         # диалоги, начатые до перезапуска сервера
-        except Exception:                                        # noqa: BLE001
-            log.warning('Начатые диалоги бота не восстановлены', exc_info=True)
         offset = None
         while True:
             try:
@@ -1136,13 +1129,10 @@ def start_poller(app, timeout=25):
                         cb = bot_callback(conn, cq) if cq and str(cq.get('data', '')).startswith('brand:') else None
                         ops = None
                         if cq and not cb:
-                            ops = tg_actions.handle_callback(conn, cq)             # кнопки действий с дефектом
+                            from app.tg_actions import handle_callback
+                            ops = handle_callback(conn, cq)             # кнопки действий с дефектом
                         reply = None if cq else bot_reply(conn, upd,
                                                           fetch_file=lambda fid: _download_tg_file(token, fid))
-                        try:
-                            tg_actions.remember(conn)
-                        except sqlite3.Error:                    # копия не записалась — человеку всё равно отвечаем
-                            log.warning('Начатые диалоги бота не сохранены', exc_info=True)
                     finally:
                         conn.close()
                     if ops is not None:

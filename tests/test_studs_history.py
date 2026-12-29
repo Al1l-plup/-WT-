@@ -16,7 +16,6 @@ from test_studs import ADMIN_EMAIL, VIN, _db, _post_record
 
 from app import stud_history as sh
 from app import stud_link
-from tests.conftest import studs_js
 
 ROOT = Path(__file__).resolve().parents[1]
 HEAD = ['№ ', 'VIN CODE \nкузова', 'Модель автомобиля', 'Дата выявления', 'Время выявления', 'Время устранения',
@@ -397,7 +396,7 @@ def test_photo_migration():
 def test_load_button_is_in_the_extra_block():
     """Нужна очень редко (просьба 2026-12-23): не в ряду кнопок журнала, а в самом низу, в «Дополнительно»."""
     page = (ROOT / 'app' / 'templates' / 'studs.html').read_text(encoding='utf-8')
-    js = studs_js()
+    js = (ROOT / 'app' / 'static' / 'studs.js').read_text(encoding='utf-8')
     extra = page[page.index('id="logExtra"'):]
     extra = extra[:extra.index('</details>')]
     assert 'id="regCard" hidden' in extra and 'id="regOpen">Загрузить из Excel</button>' in extra

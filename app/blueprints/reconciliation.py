@@ -9,7 +9,6 @@ WB — единственный источник станции точки и п
 документов Редактора и при открытии страницы; решения ИТО при этом не затираются.
 """
 import json
-import sqlite3
 
 from flask import Blueprint, current_app, jsonify, render_template, request, session
 
@@ -46,14 +45,9 @@ def list_issues():
     история станций WB видит изменения, внесённые мимо Редактора)."""
     db = get_db()
     try:
-        db.execute('BEGIN IMMEDIATE')   # открыли несколько человек сразу — пересборка по очереди
         record_station_history(db)
         rebuild_issues(db)
         db.commit()
-    except sqlite3.OperationalError as e:
-        db.rollback()
-        if 'locked' not in str(e):      # база занята другим — отдаём прошлую пересборку
-            return api_error(e)
     except Exception as e:  # noqa: BLE001
         db.rollback()
         return api_error(e)
